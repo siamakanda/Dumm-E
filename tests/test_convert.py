@@ -174,8 +174,9 @@ def make_template(rows):
     return pd.DataFrame(rows, columns=TEMPLATE_COLUMNS, dtype=str)
 
 
-def good_row(prefix, inter="0.001", intra="0.001", ind="0.001", init="0", duration="12", inc="6"):
-    return [prefix, "NANPA", inter, intra, ind, init, duration, inc, "", ""]
+def good_row(prefix, inter="0.001", intra="0.001", ind="0.001", init="0", duration="12", inc="6",
+             grace="", date="2026-11-01"):
+    return [prefix, "NANPA", inter, intra, ind, init, duration, inc, grace, date]
 
 
 def codes(issues):
@@ -276,6 +277,105 @@ def test_explicit_none_defaults_fall_back():
 
     assert out.iloc[0]["init_duration"] == "12"      # not the string "None"
     assert out.iloc[0]["increment"] == "6"
+
+
+def test_cli_blocks_when_columns_cannot_be_mapped(tmp_path):
+    source = tmp_path / "odd.csv"
+    source.write_text("Foo,Bar,Baz\n1,2,3\n", encoding="utf-8")
+    out = tmp_path / "out.csv"
+
+    assert main([str(source), "-o", str(out)]) == 1
+    assert not out.exists()
+
+
+# --- hardening: cleaner ----------------------------------------------------
+
+def test_cleaner_normalises_excel_numeric_cells():
+    from cleaner import _cell
+
+    assert _cell(1201200.0) == "1201200"
+    assert _cell("1201200.0") == "1201200"          # xlsx read as text
+    assert _cell(0.0012) == "0.0012"
+    assert _cell("1E-05") == "0.00001"
+    assert _cell(None) == ""
+    assert _cell(float("nan")) == ""
+
+
+def test_cleaner_rejects_rows_with_extra_fields():
+    from cleaner import _split_header_and_rows
+
+    with pytest.raises(ValueError, match="check the delimiter"):
+        _split_header_and_rows([["Prefix", "Rate"], ["1201200", "0.001", "junk"]])
+
+
+def test_cleaner_tolerates_trailing_empty_fields():
+    from cleaner import _split_header_and_rows
+
+    _, rows = _split_header_and_rows([["Prefix", "Rate"], ["1201200", "0.001", ""]])
+    assert rows == [["1201200", "0.001"]]
+
+
+def test_cleaner_reads_utf16_csv(tmp_path):
+    path = tmp_path / "deck.csv"
+    path.write_bytes("Prefix,Inter Rate,Intra Rate\n1201200,0.001,0.001\n".encode("utf-16"))
+
+    frame = read_clean(path)
+
+    assert list(frame.columns) == ["Prefix", "Inter Rate", "Intra Rate"]
+    assert frame.iloc[0]["Prefix"] == "1201200"
+
+
+def test_cleaner_reads_the_largest_sheet(tmp_path):
+    path = tmp_path / "deck.xlsx"
+    with pd.ExcelWriter(path) as writer:
+        pd.DataFrame([["Notes"], ["see rates tab"]]).to_excel(
+            writer, sheet_name="cover", header=False, index=False)
+        pd.DataFrame([["Prefix", "Inter Rate", "Intra Rate"], ["1201200", "0.001", "0.001"]]).to_excel(
+            writer, sheet_name="rates", header=False, index=False)
+
+    frame = read_clean(path)
+
+    assert list(frame.columns) == ["Prefix", "Inter Rate", "Intra Rate"]
+    assert len(frame) == 1
+
+
+# --- hardening: validator --------------------------------------------------
+
+def test_validator_rejects_non_finite_rates():
+    assert "bad_rate" in codes(validate(make_template([good_row("1201200", inter="Infinity")])))
+    assert "bad_rate" in codes(validate(make_template([good_row("1201200", inter="NaN")])))
+
+
+def test_validator_rejects_non_ascii_prefix():
+    issues = validate(make_template([good_row("١٢٠١٢٠٠")]))
+    assert "bad_prefix" in codes(issues) and has_errors(issues)
+
+
+def test_validator_rejects_zero_row_deck():
+    issues = validate(make_template([]))
+    assert "empty_deck" in codes(issues) and has_errors(issues)
+
+
+def test_validator_checks_connect_fee_and_grace_time():
+    assert "bad_connect_fee" in codes(validate(make_template([good_row("1201200", init="free")])))
+    assert "bad_grace_time" in codes(validate(make_template([good_row("1201200", grace="abc")])))
+    assert validate(make_template([good_row("1201200", grace="0")])) == []
+
+
+def test_validator_flags_zero_to_nonzero_rate_change():
+    previous = make_template([good_row("1201200", inter="0", intra="0", ind="0")])
+    current = make_template([good_row("1201200", inter="0.001", intra="0.001", ind="0.001")])
+
+    issues = validate(current, previous=previous)
+
+    assert "rate_change" in codes(issues) and not has_errors(issues)
+
+
+def test_validator_flags_intra_only_change():
+    previous = make_template([good_row("1201200", inter="0.001", intra="0.001")])
+    current = make_template([good_row("1201200", inter="0.001", intra="0.05")])
+
+    assert "rate_change" in codes(validate(current, previous=previous))
 
 
 def test_rate_headers_with_rate_suffix():

@@ -13,7 +13,7 @@ from pathlib import Path
 import yaml
 
 from cleaner import read_clean
-from mapper import to_template
+from mapper import missing_required_columns, to_template
 from validator import has_errors, validate
 
 
@@ -36,7 +36,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     config = load_trunk_config(args.trunk_config)
-    result = to_template(read_clean(args.file), config)
+    raw = read_clean(args.file)
+
+    # same gate the engine uses: never let an unmapped column silently become blank text
+    missing = missing_required_columns(raw)
+    if missing:
+        print(f"[error] missing_columns: could not find {missing} in {Path(args.file).name} - "
+              f"add header aliases for this trunk or use Fix with AI", file=sys.stderr)
+        return 1
+
+    result = to_template(raw, config)
 
     previous = None
     if args.previous:

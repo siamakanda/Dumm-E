@@ -52,13 +52,17 @@ def _rate(text: object) -> Decimal | None:
 
 def _is_rate(text: object) -> bool:
     value = _rate(text)
-    return value is not None and value >= 0
+    return value is not None and value.is_finite() and value >= 0
 
 def _is_positive_int(text: object) -> bool:
-    try:
-        return int(str(text).strip()) > 0
-    except (TypeError, ValueError):
-        return False
+    raw = str(text).strip()
+    if not (raw.isascii() and raw.isdigit()):
+        return False                                   # rejects '+12', '1_0', non-ASCII digits
+    return 0 < int(raw) <= 86400
+
+def _is_whole_number(text: object) -> bool:
+    raw = str(text).strip()
+    return raw.isascii() and raw.isdigit() and int(raw) <= 86400
 
 def _parses_date(text: object) -> bool:
     try:
@@ -87,9 +91,13 @@ def validate(
         issues.append(Issue("error", "missing_columns", f"missing required columns: {missing}"))
         return issues
 
+    if len(df) == 0:
+        issues.append(Issue("error", "empty_deck", "the deck has no data rows"))
+        return issues
+
     prefix = _text(df["prefix"])
-    is_digits = prefix.str.isdigit()
-    is_npanxx = prefix.str.fullmatch(r"1\d{6}")
+    is_digits = prefix.str.fullmatch(r"[0-9]+").fillna(False).astype(bool)
+    is_npanxx = prefix.str.fullmatch(r"1[0-9]{6}").fillna(False).astype(bool)
     bad_digits = _rows(~is_digits)
     unusual_length = _rows(is_digits & ~is_npanxx)
     if bad_digits:
@@ -127,8 +135,28 @@ def validate(
                                 f"{column} must be a positive integer",
                                 _rows(values.isin(bad_values))))
 
+    if "connect_fee" in df.columns:
+        values = _text(df["connect_fee"])
+        bad_values = {value for value in pd.unique(values) if value != "" and not _is_rate(value)}
+        if bad_values:
+            issues.append(Issue("error", "bad_connect_fee",
+                                "connect_fee must be a number >= 0",
+                                _rows(values.isin(bad_values))))
+
+    if "grace_time" in df.columns:
+        values = _text(df["grace_time"])
+        bad_values = {value for value in pd.unique(values)
+                      if value != "" and not _is_whole_number(value)}
+        if bad_values:
+            issues.append(Issue("error", "bad_grace_time",
+                                "grace_time must be blank or a whole number of seconds",
+                                _rows(values.isin(bad_values))))
+
     if "effective_date" in df.columns:
         values = _text(df["effective_date"])
+        if bool(values.eq("").all()):
+            issues.append(Issue("warn", "missing_effective_date",
+                                "no effective date in the deck - set one before uploading"))
         bad_values = {value for value in pd.unique(values) if value and not _parses_date(value)}
         if bad_values:
             issues.append(Issue("error", "bad_effective_date",
@@ -149,15 +177,30 @@ def _compare_to_previous(df: pd.DataFrame, previous: pd.DataFrame, options: Mapp
 
     pct = float(options.get("rate_change_pct", DEFAULT_RATE_CHANGE_PCT))
     share = float(options.get("rate_change_share", DEFAULT_RATE_CHANGE_SHARE))
-    if previous_count and count and "inter_rate" in previous.columns:
-        prior = dict(zip(_text(previous["prefix"]), _text(previous["inter_rate"])))
-        old = pd.to_numeric(_text(df["prefix"]).map(prior), errors="coerce")
-        new = pd.to_numeric(_text(df["inter_rate"]), errors="coerce")
-        changed_mask = (old.notna() & new.notna() & old.ne(0)
-                        & ((new - old).abs() / old.abs() * 100 > pct))
-        changed = _rows(changed_mask)
-        if changed and len(changed) / count > share:
-            issues.append(Issue("warn", "rate_change",
-                                f"{len(changed)}/{count} prefixes changed by >{pct:g}% vs previous deck",
-                                changed))
+    if not (previous_count and count and "prefix" in previous.columns and "prefix" in df.columns):
+        return issues
+
+    current_prefix = _text(df["prefix"])
+    changed_rows: set[int] = set()
+    for column in RATE_COLUMNS:                    # every rate column, not just inter
+        if column not in previous.columns or column not in df.columns:
+            continue
+        prior = dict(zip(_text(previous["prefix"]), _text(previous[column])))
+        old = pd.to_numeric(current_prefix.map(prior), errors="coerce")
+        new = pd.to_numeric(_text(df[column]), errors="coerce")
+        known = old.notna() & new.notna()
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratio = ((new - old).abs() / old.abs()) * 100
+        moved = known & old.ne(0) & (ratio > pct)
+        # moving to or away from zero is a change even though the percentage is undefined
+        from_zero = known & old.eq(0) & new.ne(0)
+        to_zero = known & old.ne(0) & new.eq(0)
+        changed_rows.update(_rows(moved | from_zero | to_zero))
+
+    ordered = sorted(changed_rows)
+    if ordered and len(ordered) / count > share:
+        issues.append(Issue("warn", "rate_change",
+                            f"{len(ordered)}/{count} prefixes changed by >{pct:g}% vs previous deck "
+                            "(any inter/intra/indeterminate move)",
+                            ordered))
     return issues

@@ -9,7 +9,10 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import math
+import re
 import zipfile
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import pandas as pd
@@ -18,6 +21,10 @@ log = logging.getLogger(__name__)
 
 ARCHIVE_SUFFIXES = (".csv", ".xlsx", ".xls")
 EXCEL_SUFFIXES = (".xlsx", ".xls")
+
+# Excel hands numeric cells back as text; these two shapes must not survive into a deck.
+_INTEGER_FLOAT = re.compile(r"-?\d+\.0+")
+_EXPONENT = re.compile(r"-?\d+(?:\.\d+)?[eE][+-]?\d+")
 
 # Tokens used to recognise a header row. Needed because Fractel writes its header as a '#' line.
 HEADER_TOKENS = (
@@ -28,24 +35,62 @@ HEADER_TOKENS = (
 
 
 def _cell(value: object) -> str:
-    """Trim a single cell and drop any BOM character."""
-    return str(value).replace("\ufeff", "").strip()
+    """Normalise one cell to trimmed text, without inventing decimals that weren't there."""
+    if value is None:
+        return ""
+    if isinstance(value, float):
+        if math.isnan(value) or math.isinf(value):
+            return ""
+        if value.is_integer():
+            return str(int(value))
+        text = repr(value)
+    else:
+        text = str(value)
+    text = text.replace("\ufeff", "").strip()
+    if _INTEGER_FLOAT.fullmatch(text):
+        # "1201200.0" is an Excel artefact of an integer prefix, not a rate
+        text = text.split(".", 1)[0]
+    elif _EXPONENT.fullmatch(text):
+        try:
+            text = format(Decimal(text), "f")     # 1E-05 -> 0.00001
+        except InvalidOperation:
+            pass
+    return text
+
+
+def _decode(raw: bytes) -> str:
+    """Decode a CSV byte string, refusing to guess when the result would be mojibake."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16")
+    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = raw.decode(encoding)
+        except UnicodeDecodeError:  # pragma: no cover - latin-1 never fails
+            continue
+        if "\x00" in text:
+            continue                                # UTF-16/GBK would land here
+        return text
+    raise ValueError("file is not UTF-8/UTF-16/Windows-1252 - check the encoding before uploading")
 
 
 def _rows_from_csv(raw: bytes) -> list[list[str]]:
-    for encoding in ("utf-8-sig", "latin-1"):
-        try:
-            text = raw.decode(encoding)
-            break
-        except UnicodeDecodeError:  # pragma: no cover - latin-1 never fails
-            continue
-    else:  # pragma: no cover
-        text = raw.decode("utf-8", errors="replace")
+    text = _decode(raw)
     return [[_cell(c) for c in row] for row in csv.reader(io.StringIO(text))]
 
 
 def _rows_from_excel(raw: bytes) -> list[list[str]]:
-    frame = pd.read_excel(io.BytesIO(raw), dtype=str, header=None, keep_default_na=False)
+    book = pd.read_excel(io.BytesIO(raw), dtype=str, header=None, keep_default_na=False,
+                         sheet_name=None)
+    if isinstance(book, dict):                      # one frame per sheet
+        sheets = [(name, frame) for name, frame in book.items() if len(frame.index)]
+        if not sheets:
+            return []
+        if len(sheets) > 1:
+            log.warning("workbook has %d non-empty sheets; reading the largest (%s)",
+                        len(sheets), max(sheets, key=lambda item: len(item[1].index))[0])
+        frame = max(sheets, key=lambda item: (len(item[1].index), len(item[1].columns)))[1]
+    else:
+        frame = book
     return [[_cell(c) for c in row] for row in frame.itertuples(index=False, name=None)]
 
 
@@ -93,8 +138,18 @@ def _split_header_and_rows(rows: list[list[str]]) -> tuple[list[str], list[list[
     if header is None:
         return [], []
     width = len(header)
-    data = [r[:width] + [""] * (width - len(r)) for r in data]
-    return header, data
+    cleaned: list[list[str]] = []
+    for index, row in enumerate(data, start=2):
+        if len(row) > width:
+            extra = row[width:]
+            if any(cell != "" for cell in extra):
+                # silently dropping the tail is one way a rate disappears
+                raise ValueError(
+                    f"data row {index} has {len(row)} fields but the header has {width} - "
+                    "check the delimiter/quoting in the carrier file")
+            row = row[:width]
+        cleaned.append(row + [""] * (width - len(row)))
+    return header, cleaned
 
 
 def read_clean(path: str | Path) -> pd.DataFrame:
