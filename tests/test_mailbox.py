@@ -61,6 +61,7 @@ class FakeIMAP:
         self.user = None
         self.folder = None
         self.fetched = []
+        self.stored = []
 
     def login(self, user, password):
         self.user = user
@@ -78,6 +79,10 @@ class FakeIMAP:
     def fetch(self, number, spec):
         self.fetched.append(spec)
         return "OK", [(b"1 (RFC822 {5}", b"hello")]
+
+    def store(self, number, flag_op, flags):
+        self.stored.append((number, flag_op, flags))
+        return "OK", [b""]
 
     def list(self):
         return "OK", [b'(\\HasNoChildren) "/" "INBOX"', b'(\\HasNoChildren) "/" "Archive"']
@@ -129,6 +134,32 @@ def test_fetch_raw_peek_when_mark_seen_false(monkeypatch):
         box.fetch_raw()
 
     assert set(box.conn.fetched) == {"(BODY.PEEK[])"}
+
+
+def test_fetch_pairs_peeks_and_mark_seen_is_explicit(monkeypatch):
+    import mailbox as mailbox_mod
+    monkeypatch.setattr(mailbox_mod.imaplib, "IMAP4_SSL", FakeIMAP)
+
+    box = mailbox_mod.Mailbox(host="h", user="u", password="p")
+    with box:
+        pairs = box.fetch_pairs()
+        assert box.conn.stored == []                 # fetching alone never marks it read
+        assert box.mark_read(pairs[0][0]) is True
+
+    assert pairs[0][1] == b"hello"
+    assert set(box.conn.fetched) == {"(BODY.PEEK[])"}
+    assert box.conn.stored == [(pairs[0][0], "+FLAGS", "\\Seen")]
+
+
+def test_mark_seen_respects_the_opt_out(monkeypatch):
+    import mailbox as mailbox_mod
+    monkeypatch.setattr(mailbox_mod.imaplib, "IMAP4_SSL", FakeIMAP)
+
+    box = mailbox_mod.Mailbox(host="h", user="u", password="p", mark_seen=False)
+    with box:
+        assert box.mark_read(b"1") is False
+
+    assert box.conn.stored == []
 
 
 def test_mailbox_check_reports_failure(monkeypatch, capsys):

@@ -1,0 +1,113 @@
+"""Portal client pagination (offline: _request is stubbed, no network)."""
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+
+from portal import Portal
+
+
+class _Response:
+    def __init__(self, body):
+        self._body = body
+
+    def json(self):
+        return self._body
+
+
+def _stub(portal, monkeypatch, pages, key, calls):
+    def fake_request(method, path, **kwargs):
+        offset = kwargs["params"]["offset"]
+        calls.append((path, kwargs["params"]))
+        return _Response({key: pages.get(offset, [])})
+
+    monkeypatch.setattr(portal, "_request", fake_request)
+
+
+def test_list_decks_walks_every_page(monkeypatch):
+    """The API returns 50 per page by default; a deck on page 3 must still be found."""
+    pages = {
+        0: [{"id": i, "name": f"deck {i}"} for i in range(200)],
+        200: [{"id": i, "name": f"deck {i}"} for i in range(200, 260)],
+    }
+    calls = []
+    portal = Portal()
+    _stub(portal, monkeypatch, pages, "rate-decks", calls)
+    try:
+        decks = portal.list_decks()
+    finally:
+        portal.session.close()
+
+    ids = [d["deck_id"] for d in decks]
+    assert len(decks) == 260
+    assert ids[-1] == 259                       # the tail page is not lost
+    assert [params["offset"] for _, params in calls] == [0, 200]
+    assert all(params["limit"] == Portal.PAGE_SIZE for _, params in calls)
+
+
+def test_list_decks_stops_on_a_short_page(monkeypatch):
+    calls = []
+    portal = Portal()
+    _stub(portal, monkeypatch, {0: [{"id": 1, "name": "only"}]}, "rate-decks", calls)
+    try:
+        decks = portal.list_decks()
+    finally:
+        portal.session.close()
+
+    assert [d["deck_id"] for d in decks] == [1]
+    assert len(calls) == 1
+
+
+def test_list_trunks_paginates_and_keeps_carrier_filter(monkeypatch):
+    pages = {0: [{"id": i, "name": f"trunk {i}", "rate_deck_id": None} for i in range(200)]}
+    calls = []
+    portal = Portal()
+    _stub(portal, monkeypatch, pages, "carrier-trunks", calls)
+    try:
+        trunks = portal.list_trunks(carrier_id=54)
+    finally:
+        portal.session.close()
+
+    assert len(trunks) == 200
+    assert calls[0][1]["carrier_id"] == 54
+
+
+# --------------------------------------------------------------------------- #
+# transient-failure retry                                                     #
+# --------------------------------------------------------------------------- #
+class _Status:
+    def __init__(self, code):
+        self.status_code = code
+
+
+def test_request_retries_transient_5xx(monkeypatch):
+    portal = Portal()
+    calls = []
+
+    def fake_request(method, url, **kwargs):
+        calls.append(url)
+        return _Status(503 if len(calls) < 3 else 200)
+
+    monkeypatch.setattr(portal.session, "request", fake_request)
+    monkeypatch.setattr("portal.time.sleep", lambda *_: None)
+    try:
+        assert portal._request("GET", "rate-decks").status_code == 200
+    finally:
+        portal.session.close()
+    assert len(calls) == 3
+
+
+def test_request_does_not_retry_a_client_error(monkeypatch):
+    portal = Portal()
+    calls = []
+
+    def fake_request(method, url, **kwargs):
+        calls.append(url)
+        return _Status(404)
+
+    monkeypatch.setattr(portal.session, "request", fake_request)
+    try:
+        assert portal._request("GET", "rate-decks/1").status_code == 404
+    finally:
+        portal.session.close()
+    assert len(calls) == 1

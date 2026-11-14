@@ -11,12 +11,15 @@ import email
 import email.policy
 import hashlib
 import imaplib
+import logging
 import re
 import sys
 from dataclasses import dataclass, field
 from email.utils import parseaddr
 
 import config
+
+log = logging.getLogger(__name__)
 
 FORWARD_MARKERS = (
     "---------- forwarded message ---------",
@@ -161,6 +164,28 @@ class Mailbox:
                 if isinstance(part, tuple):
                     raws.append(part[1])
         return raws
+
+    def fetch_pairs(self, criteria: str = "UNSEEN") -> list[tuple[bytes, bytes]]:
+        """(sequence number, raw RFC822) for matching messages. Never marks them seen."""
+        _, data = self.conn.search(None, criteria)
+        pairs: list[tuple[bytes, bytes]] = []
+        for number in data[0].split():
+            _, message_data = self.conn.fetch(number, "(BODY.PEEK[])")
+            for part in (message_data or []):
+                if isinstance(part, tuple):
+                    pairs.append((number, part[1]))
+        return pairs
+
+    def mark_read(self, number: bytes) -> bool:
+        """Flag one message \\Seen. Honours IMAP_MARK_SEEN=false by doing nothing."""
+        if not self.mark_seen:
+            return False
+        try:
+            self.conn.store(number, "+FLAGS", "\\Seen")
+            return True
+        except Exception as exc:            # never let bookkeeping lose the mail
+            log.warning("could not mark message %s as seen: %s", number, exc)
+            return False
 
     def _count(self, criteria: str) -> int:
         _, data = self.conn.search(None, criteria)

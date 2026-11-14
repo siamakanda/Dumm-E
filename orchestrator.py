@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 import config
+from filelock import PortalBusy, portal_write_lock
 import logging_setup
 from cleaner import read_clean
 from email_llm import EmailFacts, extract_facts, propose_mapping
@@ -113,30 +114,40 @@ def _commit(store: Store, run_id: int, source_id: str, trunk: dict, deck_name: s
     created = False
     status = "upload_failed"
     try:
-        if reuse:
-            deck_id = portal.existing_deck_id(trunk["carrier_id"], trunk["trunk_id"])
-            if deck_id is None:
-                raise RuntimeError(f"no existing deck assigned to trunk '{trunk['trunk_name']}'")
-        else:
-            deck_id = portal.create_rate_deck(deck_name, description=trunk["trunk_name"],
-                                              lrn_billing=True)
-            created = True
-        upload_result = portal.upload_rate_deck(deck_id, final_path,
-                                                effective_date=effective_date or None, replace=True)
-        if not upload_result.get("ok"):
-            status = "upload_failed"
-        elif reuse:
-            status = "uploaded"                            # already assigned to the trunk
-        else:
-            assigned = portal.assign_deck_to_trunk(trunk["carrier_id"], trunk["trunk_id"], deck_id,
-                                                   expect_name=deck_name)
-            status = "uploaded" if assigned.get("ok") else "needs_human"
+        with portal_write_lock():
+            if reuse:
+                deck_id = portal.existing_deck_id(trunk["carrier_id"], trunk["trunk_id"])
+                if deck_id is None:
+                    raise RuntimeError(f"no existing deck assigned to trunk '{trunk['trunk_name']}'")
+            else:
+                # deck names are deterministic: reuse instead of creating a second deck on a retry
+                deck_id = portal.find_deck_id(deck_name)
+                if deck_id:
+                    log.info("commit: reusing existing deck %s for %s", deck_id, deck_name)
+                else:
+                    deck_id = portal.create_rate_deck(deck_name, description=trunk["trunk_name"],
+                                                      lrn_billing=True)
+                    created = True
+            upload_result = portal.upload_rate_deck(deck_id, final_path,
+                                                    effective_date=effective_date or None, replace=True)
+            if not upload_result.get("ok"):
+                status = "upload_failed"
+            elif reuse:
+                status = "uploaded"                            # already assigned to the trunk
+            else:
+                assigned = portal.assign_deck_to_trunk(trunk["carrier_id"], trunk["trunk_id"], deck_id,
+                                                       expect_name=deck_name)
+                status = "uploaded" if assigned.get("ok") else "needs_human"
+    except PortalBusy as exc:
+        log.warning("commit deferred for %s: %s", deck_name, exc)
+        status = "deferred"
     except Exception:
         log.exception("commit failed for deck %s", deck_id)
         status = "upload_failed"
-    if created and status != "uploaded" and deck_id is not None:
+    # only remove a deck we created and never got uploaded - an assign-name mismatch keeps it
+    if created and status == "upload_failed" and deck_id is not None:
         try:
-            portal.delete_rate_deck(deck_id)               # orphan cleanup (only decks we created)
+            portal.delete_rate_deck(deck_id)
         except Exception:
             log.exception("orphan cleanup failed for deck %s", deck_id)
 
@@ -145,12 +156,17 @@ def _commit(store: Store, run_id: int, source_id: str, trunk: dict, deck_name: s
     if status == "uploaded":
         summary += f" -> deck {deck_id}" + (" (reused)" if reuse else "")
     elif status == "needs_human":
-        summary += " -> upload/assign failed, deck removed"
+        summary += f" -> deck {deck_id} kept, assign verification failed"
+    elif status == "deferred":
+        summary += " -> skipped: another Dummy process is writing to the switch (will retry)"
+    elif status == "upload_failed":
+        summary += " -> upload failed"
     if status == "uploaded":
         store.record_deck(trunk["trunk_id"], effective_date, rows, changes, str(final_path),
                           deck_id=deck_id)
     store.finish_run(run_id, trunk_id=trunk["trunk_id"], status=status, notes=summary)
-    label = {"uploaded": "UPLOADED", "upload_failed": "ERROR"}.get(status, "NEEDS HUMAN")
+    label = {"uploaded": "UPLOADED", "upload_failed": "ERROR",
+             "deferred": "DEFERRED"}.get(status, "NEEDS HUMAN")
     notify(f"{label}: {summary}")
     _audit({"source_id": source_id, "run_id": run_id, "trunk_id": trunk["trunk_id"],
             "trunk_name": trunk["trunk_name"], "status": status, "rows": rows, "deck_id": deck_id,

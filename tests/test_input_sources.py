@@ -84,19 +84,50 @@ def test_directory_is_idempotent(tmp_path):
 class FakeMailbox:
     def __init__(self, raw):
         self.raw = raw
+        self.seen = []
 
-    def fetch_raw(self, criteria="UNSEEN"):
-        return [self.raw]
+    def fetch_pairs(self, criteria="UNSEEN"):
+        return [(b"1", self.raw)]
+
+    def mark_read(self, number):
+        self.seen.append(number)
+        return True
 
 
 def test_email_source(tmp_path):
     raw = (EMAILS / "ani.eml").read_bytes()
-    items = EmailSource(FakeMailbox(raw)).fetch(tmp_path / "archive")
+    mailbox = FakeMailbox(raw)
+    items = EmailSource(mailbox).fetch(tmp_path / "archive")
 
     assert len(items) == 1
     assert items[0].origin == "email"
     assert items[0].facts.sender_domain == "ani-network.net"
     assert any(p.suffix == ".csv" for p in items[0].deck_files)
+    assert mailbox.seen == [b"1"]              # only marked after the deck was written
+
+
+def test_email_source_leaves_mail_unread_when_materialising_fails(tmp_path, monkeypatch):
+    import input_sources
+
+    class Box:
+        def __init__(self):
+            self.seen = []
+
+        def fetch_pairs(self, criteria="UNSEEN"):
+            return [(b"7", (EMAILS / "ani.eml").read_bytes())]
+
+        def mark_read(self, number):
+            self.seen.append(number)
+            return True
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(input_sources, "fetch_deck_files", boom)
+    box = Box()
+
+    assert EmailSource(box).fetch(tmp_path / "archive") == []
+    assert box.seen == []                      # next poll can retry it
 
 
 def test_safe_name_bounds_long_message_ids():
@@ -118,8 +149,11 @@ def test_archive_dir_is_length_bounded():
 
 def test_email_source_limit_keeps_newest(tmp_path):
     class MultiMailbox:
-        def fetch_raw(self, criteria="UNSEEN"):
-            return [b"m1", b"m2", b"m3"]
+        def fetch_pairs(self, criteria="UNSEEN"):
+            return [(b"1", b"m1"), (b"2", b"m2"), (b"3", b"m3")]
+
+        def mark_read(self, number):
+            return True
 
     items = EmailSource(MultiMailbox()).fetch(tmp_path / "archive", limit=2)
 

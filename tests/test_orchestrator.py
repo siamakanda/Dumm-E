@@ -47,6 +47,9 @@ class FakePortal:
     def existing_deck_id(self, carrier_id, trunk_id):
         return self.existing
 
+    def find_deck_id(self, name):
+        return self.existing          # no pre-existing deck unless a test says so
+
 
 def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ARCHIVE_DIR", tmp_path / "archive")
@@ -187,7 +190,8 @@ def test_reuse_deck_without_existing_fails(tmp_path, monkeypatch):
     assert portal.created == [] and portal.deleted == []
 
 
-def test_assign_failure_removes_deck(tmp_path, monkeypatch):
+def test_assign_failure_keeps_the_deck(tmp_path, monkeypatch):
+    """A failed assign *verification* must not delete a deck that is already on the switch."""
     store = setup(tmp_path, monkeypatch)
     portal = FakePortal(assign_ok=False)
 
@@ -195,7 +199,8 @@ def test_assign_failure_removes_deck(tmp_path, monkeypatch):
                                         portal=portal, commit=True, notify=collector()[1])
 
     assert result["status"] == "needs_human"
-    assert portal.deleted == [999]
+    assert portal.deleted == []
+    assert result["deck_id"] == 999
 
 
 def test_upload_failure_removes_deck(tmp_path, monkeypatch):

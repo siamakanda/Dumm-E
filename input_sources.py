@@ -49,23 +49,29 @@ class EmailSource:
         self.limit = limit
 
     def fetch(self, work_root: Path, store=None, limit: int | None = None) -> list[InputItem]:
-        raws = self.mailbox.fetch_raw("UNSEEN")
+        pairs = self.mailbox.fetch_pairs("UNSEEN")
         cap = limit if limit is not None else self.limit
         if cap:
-            raws = raws[-cap:]                                  # newest N
-        log.info("email source: %d message(s)%s", len(raws), f" (limit {cap})" if cap else "")
+            pairs = pairs[-cap:]                                # newest N
+        log.info("email source: %d message(s)%s", len(pairs), f" (limit {cap})" if cap else "")
         items = []
-        for index, raw in enumerate(raws, 1):
+        for index, (number, raw) in enumerate(pairs, 1):
             parsed = parse_email(raw)
             source_id = parsed.message_id or ("sha1:" + hashlib.sha1(raw).hexdigest())
             if store is not None and store.source_uploaded(source_id):
                 continue
-            log.info("  [%d/%d] %s", index, len(raws), (parsed.subject or source_id)[:70])
+            log.info("  [%d/%d] %s", index, len(pairs), (parsed.subject or source_id)[:70])
             work_dir = Path(work_root) / safe_name(source_id)
             work_dir.mkdir(parents=True, exist_ok=True)
-            (work_dir / "message.eml").write_bytes(raw)
-            facts = extract_facts(parsed, use_llm=self.use_llm)
-            files = fetch_deck_files(parsed, work_dir)
+            try:
+                (work_dir / "message.eml").write_bytes(raw)
+                facts = extract_facts(parsed, use_llm=self.use_llm)
+                files = fetch_deck_files(parsed, work_dir)
+            except Exception:
+                # leave the message unread so the next poll can retry it
+                log.exception("could not materialise %s - leaving it unread", source_id)
+                continue
+            self.mailbox.mark_read(number)   # only after the deck is safely on disk
             items.append(InputItem(source_id, work_dir, files, facts, raw, "email",
                                    {"subject": parsed.subject, "sender": parsed.sender}))
         return items

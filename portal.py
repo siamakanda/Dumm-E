@@ -15,6 +15,9 @@ import config
 class Portal:
     """Thin requests wrapper around the switch portal's JSON admin API."""
 
+    RETRY_STATUS = frozenset({500, 502, 503, 504})
+    RETRY_ATTEMPTS = 3
+
     def __init__(self, headless: bool = True):
         # `headless` is kept for call-site compatibility; no browser is used anymore.
         self.session = requests.Session()
@@ -40,7 +43,24 @@ class Portal:
         return f"{config.BASE_URL}/api/admin/v1/{path.lstrip('/')}"
 
     def _request(self, method: str, path: str, **kwargs) -> requests.Response:
-        return self.session.request(method, self._url(path), timeout=kwargs.pop("timeout", 60), **kwargs)
+        """HTTP call with a bounded retry for transient failures (5xx, connection, timeout)."""
+        timeout = kwargs.pop("timeout", 60)
+        url = self._url(path)
+        last_error: Exception | None = None
+        for attempt in range(self.RETRY_ATTEMPTS):
+            try:
+                response = self.session.request(method, url, timeout=timeout, **kwargs)
+            except requests.RequestException as exc:
+                last_error = exc
+            else:
+                if response.status_code not in self.RETRY_STATUS:
+                    return response
+                last_error = None
+                if attempt == self.RETRY_ATTEMPTS - 1:
+                    return response
+            if attempt < self.RETRY_ATTEMPTS - 1:
+                time.sleep(0.5 * (2 ** attempt))
+        raise last_error if last_error else RuntimeError(f"{method} {path} failed")
 
     def login(self) -> dict:
         response = self._request(
@@ -52,20 +72,34 @@ class Portal:
         return response.json()
 
     # ---- read ------------------------------------------------------------
+    PAGE_SIZE = 200
+
+    def _paginate(self, path: str, key: str, params: dict | None = None) -> list[dict]:
+        """Walk limit/offset pages - the API returns 50 per page unless asked otherwise."""
+        items: list[dict] = []
+        offset = 0
+        while True:
+            query = {**(params or {}), "limit": self.PAGE_SIZE, "offset": offset}
+            body = self._request("GET", path, params=query).json()
+            batch = body.get(key) or []
+            items.extend(batch)
+            if len(batch) < self.PAGE_SIZE:
+                return items
+            offset += len(batch)
+            if len(items) > 50_000:              # runaway guard
+                return items
+
     def list_carriers(self) -> list[dict]:
-        return self._request("GET", "carriers").json().get("carriers", [])
+        return self._paginate("carriers", "carriers")
 
     def list_trunks(self, carrier_id: int | None = None) -> list[dict]:
-        params: dict = {"limit": 1000}
-        if carrier_id is not None:
-            params["carrier_id"] = carrier_id
-        return self._request("GET", "carrier-trunks", params=params).json().get("carrier-trunks", [])
+        params = {} if carrier_id is None else {"carrier_id": carrier_id}
+        return self._paginate("carrier-trunks", "carrier-trunks", params)
 
     def list_decks(self) -> list[dict]:
         """All rate decks, normalized to the dict shape the engine expects."""
-        data = self._request("GET", "rate-decks").json()
         out = []
-        for deck in data.get("rate-decks", []):
+        for deck in self._paginate("rate-decks", "rate-decks"):
             out.append({
                 "deck_id": deck.get("id"),
                 "name": deck.get("name", ""),

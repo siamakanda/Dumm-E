@@ -28,6 +28,7 @@ from pathlib import Path
 
 import config
 from cleaner import read_clean
+from filelock import PortalBusy, portal_write_lock
 from input_sources import DirectorySource
 from mapper import missing_required_columns, parse_date_from_filename, parse_effective_date, to_template
 from store import Store
@@ -48,21 +49,90 @@ def _audit(record: dict) -> None:
         log.exception("audit write failed")
 
 
-def cmd_sync(store: Store, args) -> int:
+def _live_trunk_decks(portal) -> dict[int, int | None]:
+    """trunk_id -> the rate deck the switch currently bills with (None when unassigned)."""
+    live: dict[int, int | None] = {}
+    for trunk in portal.list_trunks():
+        try:
+            deck = trunk.get("rate_deck_id")
+            live[int(trunk.get("id"))] = int(deck) if deck else None
+        except (TypeError, ValueError):
+            continue
+    return live
+
+
+def _stamp() -> str:
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def reconcile_assignments(store: Store, portal) -> dict:
+    """Align the local 'assigned' status with what each trunk actually uses on the switch.
+
+    Someone can un-assign (or swap) a deck on the portal after Dummy reported success. Without
+    this the dashboard keeps showing "assigned" and hides the Assign button, so drift is fixed by
+    flipping the job back to 'uploaded' (deck still on the switch, just no longer live on the trunk).
+    """
+    try:
+        live = _live_trunk_decks(portal)
+    except Exception as exc:
+        log.warning("reconcile: could not read trunks: %s", exc)
+        return {"status": "error", "error": str(exc), "unassigned": [], "assigned": []}
+
+    unassigned: list[int] = []
+    assigned: list[int] = []
+    for job in store.list_jobs():
+        if not job.get("deck_id") or not job.get("trunk_id"):
+            continue
+        try:
+            deck_id, trunk_id = int(job["deck_id"]), int(job["trunk_id"])
+        except (TypeError, ValueError):
+            continue
+        live_deck = live.get(trunk_id)
+        status = job.get("status")
+
+        if status == "assigned" and live_deck != deck_id:
+            current = f"deck {live_deck}" if live_deck else "no deck"
+            store.update_job(
+                job["job_id"], status="uploaded",
+                notes=f"no longer assigned: trunk {trunk_id} now uses {current} (checked {_stamp()})")
+            _audit({"event": "drift_unassigned", "job_id": job["job_id"], "trunk_id": trunk_id,
+                    "deck_id": deck_id, "live_deck_id": live_deck})
+            log.info("reconcile: job %s deck %s is no longer on trunk %s",
+                     job["job_id"], deck_id, trunk_id)
+            unassigned.append(job["job_id"])
+
+        elif status == "uploaded" and live_deck == deck_id:
+            store.update_job(job["job_id"], status="assigned",
+                             notes=f"deck {deck_id} is live on trunk {trunk_id}")
+            _audit({"event": "drift_assigned", "job_id": job["job_id"], "trunk_id": trunk_id,
+                    "deck_id": deck_id})
+            log.info("reconcile: job %s deck %s is live on trunk %s",
+                     job["job_id"], deck_id, trunk_id)
+            assigned.append(job["job_id"])
+
+    return {"status": "ok", "unassigned": unassigned, "assigned": assigned}
+
+
+def cmd_sync(store: Store, args, report: dict | None = None) -> int:
     """Read carriers/trunks from the switch into the store (+ data/trunks.csv)."""
     from portal import Portal
 
     out_path = config.DATA_DIR / "trunks.csv"
+    fields = ["carrier_id", "carrier_name", "trunk_id", "trunk_name", "prefix", "status", "cost_deck"]
     with Portal(headless=not args.headed) as portal:
         rows = portal.scan_trunks()
         print(f"discovered {len(rows)} trunks from the switch JSON API")
-    fields = ["carrier_id", "carrier_name", "trunk_id", "trunk_name", "prefix", "status", "cost_deck"]
-    with open(out_path, "w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields)
-        writer.writeheader()
-        writer.writerows(rows)
-    loaded = store.load_trunks(out_path)
+        with open(out_path, "w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(rows)
+        loaded = store.load_trunks(out_path)
+        drift = reconcile_assignments(store, portal)
     print(f"loaded {loaded} trunks into {store.path}")
+    if drift.get("unassigned"):
+        print(f"reconciled: {len(drift['unassigned'])} deck(s) are no longer assigned on the switch")
+    if report is not None:
+        report.update(drift)
     return 0
 
 
@@ -271,18 +341,34 @@ def upload_job(store: Store, portal, job: dict) -> dict:
     if job.get("deck_name"):
         plan.deck_name = job["deck_name"]
     deck_id = None
+    created = False
     try:
-        log.info("Creating deck '%s' ...", plan.deck_name)
-        deck_id = portal.create_rate_deck(plan.deck_name, description=trunk["trunk_name"],
-                                          lrn_billing=True)
-        log.info("Uploading %s row(s) ...", plan.rows)
-        upload = portal.upload_rate_deck(deck_id, plan.csv_path,
-                                         effective_date=plan.effective_date or None, replace=True)
-        if not upload.get("ok"):
-            raise RuntimeError("upload reported not ok")
+        with portal_write_lock():
+            existing = None
+            try:
+                existing = portal.find_deck_id(plan.deck_name)
+            except Exception as exc:          # lookup is best-effort; never block the upload
+                log.warning("could not look up an existing deck '%s': %s", plan.deck_name, exc)
+            if existing:
+                deck_id = int(existing)
+                log.info("Reusing existing deck %s ('%s') instead of creating another",
+                         deck_id, plan.deck_name)
+            else:
+                log.info("Creating deck '%s' ...", plan.deck_name)
+                deck_id = portal.create_rate_deck(plan.deck_name, description=trunk["trunk_name"],
+                                                  lrn_billing=True)
+                created = True
+            log.info("Uploading %s row(s) ...", plan.rows)
+            upload = portal.upload_rate_deck(deck_id, plan.csv_path,
+                                             effective_date=plan.effective_date or None, replace=True)
+            if not upload.get("ok"):
+                raise RuntimeError("upload reported not ok")
+    except PortalBusy as exc:
+        log.warning("Upload skipped: %s", exc)
+        return {"job_id": job["job_id"], "status": "skipped", "reason": str(exc)}
     except Exception as exc:
         log.error("Upload failed: %s", exc)
-        if deck_id is not None:                       # created but upload failed -> remove the orphan
+        if created and deck_id is not None:           # only clean up a deck we made
             try:
                 portal.delete_rate_deck(deck_id)
             except Exception:
@@ -317,10 +403,15 @@ def assign_job(store: Store, portal, job: dict) -> dict:
     deck_name = job.get("deck_name") or build_deck_name(trunk["trunk_name"], job.get("effective_date"))
     log.info("Assigning deck %s to %s ...", deck_id, trunk["trunk_name"])
     try:
-        assigned = portal.assign_deck_to_trunk(trunk["carrier_id"], trunk["trunk_id"], deck_id,
-                                               expect_name=deck_name)
-        if not assigned.get("ok"):
-            raise RuntimeError("assign to trunk failed")
+        with portal_write_lock():
+            assigned = portal.assign_deck_to_trunk(trunk["carrier_id"], trunk["trunk_id"], deck_id,
+                                                   expect_name=deck_name)
+            if not assigned.get("ok"):
+                raise RuntimeError("assign to trunk failed")
+    except PortalBusy as exc:
+        log.warning("Assign skipped: %s", exc)
+        return {"job_id": job["job_id"], "status": "skipped", "reason": str(exc),
+                "deck_id": deck_id}
     except Exception as exc:
         log.error("Assign failed: %s", exc)
         store.update_job(job["job_id"], status="uploaded", notes=f"assign failed: {exc}")
@@ -337,22 +428,45 @@ def assign_job(store: Store, portal, job: dict) -> dict:
 
 
 def verify_deck(store: Store, portal, job: dict) -> dict:
-    """Read-only: confirm the recorded deck exists on the switch and report its real name."""
+    """Read-only: confirm the recorded deck exists on the switch, and whether its trunk still uses it."""
     deck_id = job.get("deck_id")
     if not deck_id:
         return {"status": "unknown", "error": "no deck recorded for this job - upload first"}
+    expected = job.get("deck_name") or ""
     try:
         decks = portal.list_decks()
     except Exception as exc:
         return {"status": "error", "error": str(exc)}
     found = next((d for d in decks if str(d.get("deck_id")) == str(deck_id)), None)
-    expected = job.get("deck_name") or ""
     if not found:
         return {"status": "missing", "deck_id": deck_id, "expected": expected}
+
     actual = found.get("name", "")
-    return {"status": "found", "deck_id": deck_id, "name": actual, "expected": expected,
-            "name_matches": actual.strip() == expected.strip(),
-            "portal_status": found.get("status", "")}
+    result = {"status": "found", "deck_id": deck_id, "name": actual, "expected": expected,
+              "name_matches": actual.strip() == expected.strip(),
+              "portal_status": found.get("status", ""), "assigned": None}
+
+    trunk_id = job.get("trunk_id")
+    if trunk_id:
+        try:
+            live = _live_trunk_decks(portal)
+            result["assigned"] = live.get(int(trunk_id)) == int(deck_id)
+            result["trunk_deck_id"] = live.get(int(trunk_id))
+        except Exception:
+            result["assigned"] = None
+
+    # the deck is on the switch but the trunk was re-assigned since: make the row say so
+    if result["assigned"] is False and job.get("status") == "assigned":
+        live_deck = result.get("trunk_deck_id")
+        current = f"deck {live_deck}" if live_deck else "no deck"
+        store.update_job(
+            job["job_id"], status="uploaded",
+            notes=f"no longer assigned: trunk {trunk_id} now uses {current} (checked {_stamp()})")
+        _audit({"event": "drift_unassigned", "job_id": job["job_id"], "trunk_id": trunk_id,
+                "deck_id": int(deck_id), "live_deck_id": live_deck})
+        result["status"] = "found_unassigned"
+
+    return result
 
 
 def fix_with_ai(store: Store, job_id: int) -> dict:
@@ -389,14 +503,13 @@ def redo_upload(store: Store, portal, job: dict) -> dict:
         return {"job_id": job["job_id"], "status": "refused",
                 "reason": "deck is assigned to a trunk - unassign it first"}
     try:
-        if portal.deck_is_assigned(deck_id):
-            return {"job_id": job["job_id"], "status": "refused",
-                    "reason": "deck is assigned to a trunk - refusing to delete it"}
-    except Exception as exc:
-        return {"job_id": job["job_id"], "status": "failed",
-                "error": f"could not check assignment: {exc}"}
-    try:
-        portal.delete_rate_deck(deck_id)
+        with portal_write_lock():
+            if portal.deck_is_assigned(deck_id):
+                return {"job_id": job["job_id"], "status": "refused",
+                        "reason": "deck is assigned to a trunk - refusing to delete it"}
+            portal.delete_rate_deck(deck_id)
+    except PortalBusy as exc:
+        return {"job_id": job["job_id"], "status": "skipped", "reason": str(exc)}
     except Exception as exc:
         return {"job_id": job["job_id"], "status": "failed", "error": str(exc)}
     has_date = bool(job.get("effective_date"))

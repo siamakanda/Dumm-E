@@ -39,6 +39,11 @@ IMAP_PASSWORD = os.getenv("IMAP_PASSWORD", "")
 IMAP_FOLDER = os.getenv("IMAP_FOLDER", "INBOX")
 IMAP_MARK_SEEN = os.getenv("IMAP_MARK_SEEN", "true").strip().lower() not in ("0", "false", "no")
 
+# Download / archive limits: a hostile or broken attachment must not take the daemon down.
+MAX_DOWNLOAD_BYTES = int(os.getenv("MAX_DOWNLOAD_BYTES", str(50 * 1024 * 1024)))
+MAX_UNCOMPRESSED_BYTES = int(os.getenv("MAX_UNCOMPRESSED_BYTES", str(200 * 1024 * 1024)))
+MAX_ZIP_MEMBERS = int(os.getenv("MAX_ZIP_MEMBERS", "200"))
+
 # Email understanding (M6): any OpenAI-compatible endpoint; DeepSeek is the default.
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.deepseek.com")
 LLM_API_KEY = (os.getenv("LLM_API_KEY") or os.getenv("DEEPSEEK_LLM")
