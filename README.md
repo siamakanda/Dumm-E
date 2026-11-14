@@ -59,6 +59,19 @@ summarises the result. Real writes happen only on **Upload** / **Assign** (or `-
 - **Trunks & History sections** — approve a trunk (with its status and last deck) and see recent
   upload/assign/redo events, all on the same page; **Sync trunks** refreshes from the switch and shows
   the last-synced time.
+- **Assignment drift is detected** — if a deck is replaced or un-assigned on the switch after Dummy
+  assigned it, the row drops back to **uploaded** (so the Assign button returns) with a note saying
+  which deck the trunk uses now. Checked on Sync, on Verify, and every `DUMMY_RECONCILE_MINUTES`.
+- **One write at a time, never two decks** — a cross-process lock (`data/.portal-write.lock`) serialises
+  the CLI, the daemon and the dashboard; before creating a deck Dummy looks the name up and **reuses** it,
+  so a retry or a crash mid-upload cannot leave a second deck for the same trunk + date.
+- **Conversion is defensive** — Excel numeric cells are normalised (`1201200.0` → `1201200`), the largest
+  sheet wins, UTF-16/`cp1252` CSVs decode correctly, a row with more fields than the header is an error
+  instead of a silent truncation, and the validator rejects `Infinity`, non-ASCII digits, empty decks and
+  bad `connect_fee`/`grace_time`.
+- **Mail is never lost on a crash** — IMAP is read with `BODY.PEEK` and a message is only marked `\Seen`
+  *after* its deck is on disk; corrupt/encrypted zips are skipped instead of killing the poll, and
+  archives/downloads are size-capped.
 - **Job timeout** — a stuck switch action is marked failed after `DUMMY_JOB_TIMEOUT` (default 300s)
   instead of spinning forever.
 - **Live console overlay** — streams the engine’s log lines while a background job runs.
@@ -91,6 +104,9 @@ Each is dry-run unless `--commit`; a failed upload deletes its orphan deck.
 |---|---|
 | `PORTAL_BASE_URL`, `PORTAL_USERNAME`, `PORTAL_PASSWORD` | switch portal (login + writes) |
 | `DUMMY_PORT` | dashboard port (default `8090`) |
+| `DUMMY_RECONCILE_MINUTES` | how often to re-check trunk assignments on the switch (default `10`, `0` disables) |
+| `MAX_DOWNLOAD_BYTES` | per-file download cap (default 50 MB) |
+| `MAX_UNCOMPRESSED_BYTES`, `MAX_ZIP_MEMBERS` | zip expansion caps (default 200 MB / 200 members) |
 | `INBOX_DIR` | engine drop folder (default `./inbox`) |
 | `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASSWORD`, `IMAP_FOLDER` | email intake |
 | `IMAP_MARK_SEEN` | `false` leaves mail unread (`BODY.PEEK`) |

@@ -487,6 +487,24 @@ dry-run wrote nothing. Full plan in `.removed/plans/core-engine.md`.
 - **Deck-name preview** — a `dry_run` row now shows the exact name it *will* create.
 - **Job timeout** — `_JobManager` marks a job `error` after `DUMMY_JOB_TIMEOUT` (default 300s) and the
   runner catches `BaseException`, so a failed build can no longer leave the overlay spinning.
+- **Assignment drift** — `engine.reconcile_assignments` compares each job's `deck_id` with the deck its
+  trunk actually uses (`list_trunks().rate_deck_id`) and flips `assigned` ↔ `uploaded` to match reality.
+  Runs on **Sync trunks**, on **Verify deck**, and on a `DUMMY_RECONCILE_MINUTES` timer (default 10 min).
+- **Portal pagination** — `list_decks`/`list_trunks`/`list_carriers` now walk `limit`/`offset` pages; the
+  API returns 50 per page by default, which made Verify report "Deck not found" for decks past #50.
+- **Conversion hardening** — `cleaner._cell` normalises Excel numerics/`None`/`NaN`; workbooks read the
+  largest sheet; CSV decode chain is utf-8-sig → utf-16 (BOM) → cp1252 → latin-1 with a hard error on
+  NULs; rows with extra fields raise instead of being truncated. The validator now rejects non-finite
+  rates, non-ASCII digits, empty decks and bad `connect_fee`/`grace_time`, warns on a blank
+  effective_date, and counts zero↔nonzero moves in the rate-change check. `convert.py` requires the same
+  columns the engine does.
+- **Write safety** — `filelock.portal_write_lock` (msvcrt/fcntl, re-entrant, `data/.portal-write.lock`)
+  serialises CLI/daemon/dashboard writes. Uploads look the deck name up first and reuse it
+  (`find_deck_id`), so retries cannot duplicate a deck; only a deck Dummy created and failed to upload is
+  deleted (an assign-name mismatch now keeps it). `Portal._request` retries 5xx/connection failures.
+- **Intake safety** — `Mailbox.fetch_pairs` PEEKs and `mark_read` is called only after a deck is on disk;
+  zips are size/member capped, same-named members are kept apart, nested zips are followed one level, and
+  corrupt/encrypted archives are skipped. Downloads stream with a byte cap and reject HTML/JSON bodies.
 - `build_plan` now raises `ValueError` (not `SystemExit`) for an unknown trunk, caught by the engine/CLI.
 - Filter scoped to the files table so the new sections don't interfere.
 - Verified: **200 tests**.
