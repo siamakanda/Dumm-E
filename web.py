@@ -129,7 +129,10 @@ def create_app(*, db_path=None, admin_user=None, admin_password=None, secret=Non
                 store.set_pending_status(pid, "cancelled")
             else:
                 trunk_raw = form.get("trunk_id")
-                trunk_id = int(trunk_raw) if trunk_raw else None
+                try:
+                    trunk_id = int(trunk_raw) if trunk_raw else None
+                except (TypeError, ValueError):
+                    return PlainTextResponse("invalid trunk", status_code=400)
                 approve = form.get("approve") is not None
                 store.resolve_pending(pid, trunk_id=trunk_id, approve=approve,
                                       by=request.session.get("user", "human"))

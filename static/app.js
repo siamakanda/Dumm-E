@@ -9,100 +9,112 @@
   var JOB_TIMEOUT = 300; // seconds; matches DUMMY_JOB_TIMEOUT default
 
   /* ------------------------------------------------------------------ */
-  /* filtering                                                           */
+  /* filtering — the server owns the filter, the URL is the state        */
   /* ------------------------------------------------------------------ */
-  var q = document.getElementById("q");
-  var st = document.getElementById("st");
-  var car = document.getElementById("car");
-  var count = document.getElementById("count");
-  var noMatches = document.getElementById("noMatches");
-  var kpis = Array.prototype.slice.call(document.querySelectorAll(".kpi[data-status]"));
-  var rows = Array.prototype.slice.call(document.querySelectorAll("#files tbody tr[data-status]"));
-  var PROBLEM = { failed: 1, validation_error: 1, needs_mapping: 1, needs_date: 1 };
+  function filterForm() { return document.getElementById("filterForm"); }
 
-  function currentStatus() {
-    var active = kpis.filter(function (k) { return k.classList.contains("is-active"); })[0];
-    if (active) return active.getAttribute("data-status");
-    return st ? st.value : "";
+  function currentFilters() {
+    var q = document.getElementById("q");
+    var st = document.getElementById("st");
+    var car = document.getElementById("car");
+    var size = filterForm() ? filterForm().elements["size"] : null;
+    var problem = document.querySelector('.kpi.is-active[data-status="__problems"]');
+    return {
+      q: q ? q.value.trim() : "",
+      st: problem ? "__problems" : (st ? st.value : ""),
+      car: car ? car.value : "",
+      size: size ? (size.value || "") : ""
+    };
   }
 
-  function matchesStatus(row, status) {
-    if (!status) return true;
-    if (status === "__problems") return row.dataset.status in PROBLEM;
-    return row.dataset.status === status;
+  var filterTimer = null;
+
+  function applyFilters() {
+    var f = currentFilters();
+    var params = new URLSearchParams();
+    var form = filterForm();
+    if (form) {
+      Array.prototype.forEach.call(form.elements, function (el) {
+        if (!el.name) return;
+        var value = (el.value || "").trim();
+        if (!value) return;
+        if (el.name === "sort" && value === "job_id") return;   // keep URLs clean
+        if (el.name === "dir" && value === "desc") return;
+        if (el.name === "size" && value === "100") return;
+        params.set(el.name, value);
+      });
+    }
+    params.delete("page");
+    if (f.q) params.set("q", f.q); else params.delete("q");
+    if (f.car) params.set("car", f.car); else params.delete("car");
+    if (f.st) params.set("st", f.st); else params.delete("st");
+    var query = params.toString();
+    var url = window.location.pathname + (query ? "?" + query : "");
+    if (url !== window.location.pathname + window.location.search) {
+      history.replaceState(null, "", url);
+    }
+    return refreshDashboard();
   }
 
-  function apply() {
-    var text = (q && q.value || "").trim().toLowerCase();
-    var status = currentStatus();
-    var carrier = car ? car.value : "";
-    var shown = 0;
-    rows.forEach(function (row) {
-      var okText = !text || (row.dataset.search || "").indexOf(text) !== -1;
-      var okStatus = matchesStatus(row, status);
-      var okCarrier = !carrier || row.dataset.carrier === carrier;
-      var show = okText && okStatus && okCarrier;
-      row.style.display = show ? "" : "none";
-      if (show) shown++;
+  function activateKpi(kpi) {
+    var status = kpi.getAttribute("data-status") || "";
+    // clicking the active card clears the filter
+    var next = kpi.classList.contains("is-active") ? "" : status;
+    document.querySelectorAll(".kpi[data-status]").forEach(function (k) {
+      k.classList.toggle("is-active", next !== "" && k === kpi);
     });
-    if (count) count.textContent = "Showing " + shown + " of " + rows.length + " decks";
-    if (noMatches) noMatches.hidden = !(rows.length > 0 && shown === 0);
-    kpis.forEach(function (k) {
-      var s = k.getAttribute("data-status");
-      k.classList.toggle("is-active", s === status);
-    });
-    saveFilters();
+    var total = document.querySelector('.kpi[data-status=""]');
+    if (next === "" && total) total.classList.add("is-active");
+    var st = document.getElementById("st");
+    if (st) st.value = (next === "" || next === "__problems") ? "" : next;
+    applyFilters();
   }
 
-  var LS_KEY = "dummy.filters";
-  function saveFilters() {
-    try {
-      localStorage.setItem(LS_KEY, JSON.stringify({
-        q: q ? q.value : "", st: st ? st.value : "", car: car ? car.value : ""
-      }));
-    } catch (e) { /* storage unavailable */ }
-  }
-  function restoreFilters() {
-    try {
-      var saved = JSON.parse(localStorage.getItem(LS_KEY) || "null");
-      if (!saved) return;
-      if (q && saved.q) q.value = saved.q;
-      if (st && saved.st) st.value = saved.st;
-      if (car && saved.car) car.value = saved.car;
-    } catch (e) { /* ignore */ }
-  }
-
-  if (q) q.addEventListener("input", apply);
-  if (car) car.addEventListener("change", apply);
-  if (st) {
-    st.addEventListener("change", function () {
-      kpis.forEach(function (k) { k.classList.remove("is-active"); });
-      apply();
-    });
-  }
-  kpis.forEach(function (k) {
-    k.addEventListener("click", function () {
-      var s = k.getAttribute("data-status");
-      // clicking the active card clears the filter
-      var active = k.classList.contains("is-active");
-      var next = active ? "" : s;
-      if (st) st.value = next === "__problems" ? "" : next;
-      kpis.forEach(function (o) { o.classList.remove("is-active"); });
-      if (!active) k.classList.add("is-active");
-      apply();
-    });
+  document.addEventListener("input", function (e) {
+    if (!e.target || e.target.id !== "q") return;
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(applyFilters, 250);
   });
-  restoreFilters();
-  apply();
+
+  document.addEventListener("change", function (e) {
+    if (!e.target) return;
+    if (e.target.id === "st") {
+      // picking a status by hand overrides the KPI card selection
+      document.querySelectorAll(".kpi[data-status]").forEach(function (k) {
+        k.classList.remove("is-active");
+      });
+      var pick = e.target.value;
+      var target = pick
+        ? document.querySelector('.kpi[data-status="' + pick + '"]')
+        : document.querySelector('.kpi[data-status=""]');
+      if (target) target.classList.add("is-active");
+      applyFilters();
+    } else if (e.target.id === "car" || e.target.id === "size") {
+      applyFilters();
+    }
+  });
+
+  document.addEventListener("submit", function (e) {
+    if (!e.target || e.target.id !== "filterForm") return;
+    e.preventDefault();
+    clearTimeout(filterTimer);
+    applyFilters();
+  });
+
+  document.addEventListener("click", function (e) {
+    var kpi = e.target && e.target.closest ? e.target.closest(".kpi[data-status]") : null;
+    if (kpi) activateKpi(kpi);
+  });
 
   /* keyboard: "/" focuses search, Escape clears it */
   document.addEventListener("keydown", function (e) {
+    var q = document.getElementById("q");
     var tag = document.activeElement ? document.activeElement.tagName : "";
     if (e.key === "/" && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
       if (q) { e.preventDefault(); q.focus(); }
     } else if (e.key === "Escape" && q && document.activeElement === q) {
       q.value = "";
-      apply();
+      applyFilters();
       q.blur();
     }
   });
@@ -110,36 +122,34 @@
   /* ------------------------------------------------------------------ */
   /* segmented view tabs                                                */
   /* ------------------------------------------------------------------ */
-  (function () {
-    var tabBtns = Array.prototype.slice.call(document.querySelectorAll(".tab-btn[data-tab]"));
-    if (!tabBtns.length) return;
+  var TAB_KEY = "dummy.active_tab";
+  var DEFAULT_TAB = "decks-view";
+  var activeTab = DEFAULT_TAB;
 
-    var TAB_KEY = "dummy.active_tab";
-    function setTab(tabId) {
-      tabBtns.forEach(function (btn) {
-        var match = btn.getAttribute("data-tab") === tabId;
-        btn.classList.toggle("is-active", match);
-        btn.setAttribute("aria-selected", match ? "true" : "false");
-      });
-      document.querySelectorAll(".tab-pane").forEach(function (pane) {
-        pane.hidden = pane.id !== tabId;
-      });
-      try { localStorage.setItem(TAB_KEY, tabId); } catch (e) { /* ignore */ }
-    }
-
-    tabBtns.forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        setTab(btn.getAttribute("data-tab"));
-      });
+  function setTab(tabId) {
+    if (!document.getElementById(tabId)) tabId = DEFAULT_TAB;
+    activeTab = tabId;
+    document.querySelectorAll(".tab-btn[data-tab]").forEach(function (btn) {
+      var match = btn.getAttribute("data-tab") === tabId;
+      btn.classList.toggle("is-active", match);
+      btn.setAttribute("aria-selected", match ? "true" : "false");
     });
+    document.querySelectorAll(".tab-pane").forEach(function (pane) {
+      pane.hidden = pane.id !== tabId;
+    });
+    try { localStorage.setItem(TAB_KEY, tabId); } catch (e) { /* ignore */ }
+  }
 
-    var savedTab = "decks-view";
-    try { savedTab = localStorage.getItem(TAB_KEY) || "decks-view"; } catch (e) {}
-    if (document.getElementById(savedTab)) {
-      setTab(savedTab);
-    } else {
-      setTab("decks-view");
-    }
+  document.addEventListener("click", function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest(".tab-btn[data-tab]") : null;
+    if (btn) setTab(btn.getAttribute("data-tab"));
+  });
+
+  (function () {
+    if (!document.querySelector(".tab-btn[data-tab]")) return;
+    var savedTab = DEFAULT_TAB;
+    try { savedTab = localStorage.getItem(TAB_KEY) || DEFAULT_TAB; } catch (e) { /* ignore */ }
+    setTab(savedTab);
   })();
 
   /* ------------------------------------------------------------------ */
@@ -161,15 +171,81 @@
   })();
 
   /* ------------------------------------------------------------------ */
-  /* auto-dismiss flashes                                                */
+  /* banners — job-scoped, rendered by the client                        */
   /* ------------------------------------------------------------------ */
-  document.querySelectorAll(".flash-success, .flash-info").forEach(function (el) {
-    setTimeout(function () {
-      el.style.transition = "opacity .3s ease";
-      el.style.opacity = "0";
-      setTimeout(function () { el.remove(); }, 300);
-    }, 6000);
-  });
+  var FLASH_ICONS = {
+    success: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>',
+    warning: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
+    error: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/></svg>',
+    info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>'
+  };
+
+  function autoDismissFlashes(root) {
+    root.querySelectorAll(".flash-success, .flash-info").forEach(function (el) {
+      setTimeout(function () {
+        el.style.transition = "opacity .3s ease";
+        el.style.opacity = "0";
+        setTimeout(function () { el.remove(); }, 300);
+      }, 6000);
+    });
+  }
+
+  function flashBox() {
+    var box = document.querySelector(".flashes");
+    if (box) return box;
+    box = document.createElement("div");
+    box.className = "flashes";
+    box.setAttribute("aria-live", "polite");
+    var kpis = document.querySelector(".kpis");
+    var head = document.querySelector(".page-head");
+    if (kpis) kpis.parentNode.insertBefore(box, kpis);
+    else if (head) head.parentNode.insertBefore(box, head.nextSibling);
+    else document.body.insertBefore(box, document.body.firstChild);
+    return box;
+  }
+
+  function renderFlashes(list) {
+    if (!list || !list.length) return;
+    var box = flashBox();
+    list.forEach(function (f) {
+      var kind = f.kind || "info";
+      var el = document.createElement("div");
+      el.className = "flash flash-" + kind;
+      el.setAttribute("role", "status");
+
+      var ico = document.createElement("span");
+      ico.className = "ficon";
+      ico.innerHTML = FLASH_ICONS[kind] || FLASH_ICONS.info;
+
+      var body = document.createElement("div");
+      body.className = "fbody";
+      var title = document.createElement("div");
+      title.className = "ftitle";
+      title.textContent = f.title || "";
+      body.appendChild(title);
+      if (f.message) {
+        var msg = document.createElement("div");
+        msg.className = "fmsg";
+        msg.textContent = f.message;
+        body.appendChild(msg);
+      }
+
+      var close = document.createElement("button");
+      close.type = "button";
+      close.className = "fclose";
+      close.setAttribute("aria-label", "Dismiss");
+      close.innerHTML = "&times;";
+      close.addEventListener("click", function () { el.remove(); });
+
+      el.appendChild(ico);
+      el.appendChild(body);
+      el.appendChild(close);
+      box.appendChild(el);
+    });
+    autoDismissFlashes(box);
+  }
+
+  autoDismissFlashes(document);
 
   /* ------------------------------------------------------------------ */
   /* live console drawer                                                 */
@@ -188,6 +264,7 @@
 
   function openDrawer(label) {
     if (!drawer) return;
+    var timeout = Number(drawer.dataset.timeout) || JOB_TIMEOUT;
     drawer.hidden = false;
     scrim.hidden = false;
     requestAnimationFrame(function () { drawer.classList.add("open"); });
@@ -196,12 +273,12 @@
     shown = 0; done = false;
     if (dFoot) { dFoot.textContent = "Starting\u2026"; dFoot.className = "drawer-foot"; }
     if (dSpin) dSpin.style.display = "";
-    if (dClose) dClose.hidden = true;
+    if (dClose) dClose.hidden = false;   // always closable - closing never cancels the job
     if (tBar) {
       tBar.style.transitionDuration = "0s";
       tBar.style.width = "100%";
       requestAnimationFrame(function () {
-        tBar.style.transitionDuration = JOB_TIMEOUT + "s";
+        tBar.style.transitionDuration = timeout + "s";
         tBar.style.width = "0%";
       });
     }
@@ -219,7 +296,8 @@
 
   function stopPolling() { if (timer) { clearInterval(timer); timer = null; } }
 
-  function finish(status, elapsed) {
+  function finish(status, elapsed, flashes) {
+    if (done) return;                     // two in-flight polls can report the same end state
     done = true;
     stopPolling();
     if (dSpin) dSpin.style.display = "none";
@@ -239,7 +317,8 @@
       dBody.textContent += tail;
       dBody.scrollTop = dBody.scrollHeight;
     }
-    setTimeout(function () { refreshDashboard(); }, 500);
+    clearBusy();
+    refreshDashboard().then(function () { renderFlashes(flashes); });
   }
 
   function replacePanel(selector, html) {
@@ -253,27 +332,72 @@
     current.replaceWith(next);
   }
 
+  var SWAPPED_BLOCKS = [".kpis", ".view-tabs",
+                        "#decks-view", "#trunks-view", "#history-view", "#activity-view"];
+
   function refreshDashboard() {
-    fetch(window.location.pathname, { headers: { "Accept": "text/html" } })
-      .then(function (r) { return r.text(); })
+    return fetch(window.location.pathname + window.location.search,
+                 { headers: { "Accept": "text/html" } })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.text();
+      })
       .then(function (html) {
         if (!html) return;
-        replacePanel("#files", html);
-        var kpiBox = document.querySelector(".kpis");
-        var nextKpis = new DOMParser().parseFromString(html, "text/html").querySelector(".kpis");
-        if (kpiBox && nextKpis) kpiBox.replaceWith(nextKpis);
-        var flashBox = document.querySelector(".flashes");
-        var nextFlashes = new DOMParser().parseFromString(html, "text/html").querySelector(".flashes");
-        if (flashBox && nextFlashes) flashBox.replaceWith(nextFlashes);
-        if (typeof apply === "function") apply();
+        SWAPPED_BLOCKS.forEach(function (selector) { replacePanel(selector, html); });
+        setTab(activeTab);      // the fresh markup has every pane un-hidden
+        bindMenus();
       })
-      .catch(function () { /* keep the page usable */ });
+      .catch(function (err) {
+        renderFlashes([{
+          kind: "error",
+          title: "Could not refresh",
+          message: "The dashboard could not be updated (" + err + "). Check the engine and reload the page."
+        }]);
+      });
+  }
+
+  var pollErrors = 0;
+
+  /* stop polling and tell the user why, instead of spinning forever */
+  function giveUp(title, detail) {
+    if (done) return;
+    done = true;
+    jobId = null;
+    stopPolling();
+    if (dSpin) dSpin.style.display = "none";
+    if (dFoot) { dFoot.textContent = title; dFoot.className = "drawer-foot err"; }
+    if (dClose) dClose.hidden = false;
+    if (consoleToggle) consoleToggle.classList.remove("is-live");
+    if (tBar) { tBar.style.transitionDuration = "0s"; tBar.style.width = "0%"; }
+    if (dBody && detail) {
+      dBody.textContent += "\n" + detail;
+      dBody.scrollTop = dBody.scrollHeight;
+    }
+    document.body.style.overflow = "";      // never leave the page scroll-locked
+    clearBusy();
+    renderFlashes([{ kind: "error", title: title, message: detail || "" }]);
+    refreshDashboard();
   }
 
   function poll() {
     if (jobId == null) return;
     fetch("/jobs/" + jobId, { headers: { "Accept": "application/json" } })
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (r.status === 404) {
+          giveUp("This job is no longer tracked",
+                 "The engine restarted while the job was running, so its progress is gone. " +
+                 "The deck list below is current - check the status column before retrying.");
+          return null;
+        }
+        if (!r.ok) {
+          giveUp("Could not read the job status",
+                 "The engine replied with HTTP " + r.status + ". Refresh the page to reconnect.");
+          return null;
+        }
+        pollErrors = 0;
+        return r.json();
+      })
       .then(function (j) {
         if (!j || typeof j.status !== "string") return;
         var lines = j.lines || [];
@@ -285,14 +409,21 @@
         if (j.status === "running") {
           if (dFoot) dFoot.textContent = "Working\u2026" + (j.elapsed != null ? " " + j.elapsed + "s" : "");
         } else {
-          finish(j.status, j.elapsed);
+          finish(j.status, j.elapsed, j.flashes);
         }
       })
-      .catch(function () { /* transient; keep polling */ });
+      .catch(function () {
+        pollErrors += 1;
+        if (pollErrors >= 5) {
+          giveUp("Lost contact with the engine",
+                 "Five status checks in a row failed. The engine may have stopped - " +
+                 "refresh the page once it is back.");
+        }
+      });
   }
 
-  if (dClose) dClose.addEventListener("click", function () { if (done) closeDrawer(); });
-  if (scrim) scrim.addEventListener("click", function () { if (done) closeDrawer(); });
+  if (dClose) dClose.addEventListener("click", closeDrawer);
+  if (scrim) scrim.addEventListener("click", closeDrawer);
   if (consoleToggle) {
     consoleToggle.addEventListener("click", function () {
       if (!done && jobId != null) { openDrawer(dTitle ? dTitle.textContent : "Working\u2026"); poll(); }
@@ -303,7 +434,18 @@
 
   var refreshButton = document.getElementById("refreshDashboardBtn");
   if (refreshButton) {
-    refreshButton.addEventListener("click", function () { refreshDashboard(); });
+    refreshButton.addEventListener("click", function () {
+      if (refreshButton.disabled) return;
+      refreshButton.disabled = true;
+      refreshButton.classList.add("is-loading");
+      refreshButton.setAttribute("aria-busy", "true");
+      var restore = function () {
+        refreshButton.disabled = false;
+        refreshButton.classList.remove("is-loading");
+        refreshButton.removeAttribute("aria-busy");
+      };
+      refreshDashboard().then(restore, restore);
+    });
   }
 
   /* ------------------------------------------------------------------ */
@@ -361,6 +503,7 @@
   /* form submission                                                     */
   /* ------------------------------------------------------------------ */
   function startJobRequest(url, body, label) {
+    pollErrors = 0;
     openDrawer(label || "Working\u2026");
     fetch(url, {
       method: "POST",
@@ -376,17 +519,12 @@
           timer = setInterval(poll, 700);
           poll();
         } else {
-          if (dFoot) { dFoot.textContent = "Unexpected response from the engine."; dFoot.className = "drawer-foot err"; }
-          if (dSpin) dSpin.style.display = "none";
-          if (dClose) dClose.hidden = false;
-          done = true;
+          giveUp("Unexpected response from the engine",
+                 "The action was not queued. Refresh the page and try again.");
         }
       })
       .catch(function (err) {
-        if (dFoot) { dFoot.textContent = "Request failed: " + err; dFoot.className = "drawer-foot err"; }
-        if (dSpin) dSpin.style.display = "none";
-        if (dClose) dClose.hidden = false;
-        done = true;
+        giveUp("Request failed", String(err));
       });
   }
 
@@ -440,20 +578,46 @@
     return pairs;
   }
 
-  document.querySelectorAll('form[method="post"]').forEach(function (form) {
-    form.addEventListener("submit", function (ev) {
-      ev.preventDefault();
-      var prompt = form.getAttribute("data-confirm");
-      if (!prompt) { submitForm(form); return; }
-      var isDanger = form.hasAttribute("data-danger");
-      askConfirm({
-        title: form.getAttribute("data-title") || "Confirm action",
-        message: prompt,
-        detail: detailPairs(form),
-        danger: isDanger,
-        tone: isDanger ? "" : "safe",
-        ok: form.getAttribute("data-ok") || "Confirm"
-      }).then(function (ok) { if (ok) submitForm(form); });
+  function setBusy(form, busy) {
+    var btn = form.querySelector("button");
+    if (!btn) return;
+    if (busy) {
+      btn.disabled = true;
+      btn.classList.add("is-busy");
+    } else {
+      btn.disabled = false;
+      btn.classList.remove("is-busy");
+    }
+  }
+
+  function clearBusy() {
+    document.querySelectorAll(".btn.is-busy").forEach(function (btn) {
+      btn.disabled = false;
+      btn.classList.remove("is-busy");
+    });
+  }
+
+  /* delegated: the panes are replaced on refresh, so per-form listeners would go stale */
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target;
+    if (!form || form.id === "filterForm") return;              // filters are handled above
+    var method = (form.getAttribute("method") || "").toLowerCase();
+    if (method !== "post") return;
+    ev.preventDefault();
+    var prompt = form.getAttribute("data-confirm");
+    if (!prompt) { setBusy(form, true); submitForm(form); return; }
+    var isDanger = form.hasAttribute("data-danger");
+    askConfirm({
+      title: form.getAttribute("data-title") || "Confirm action",
+      message: prompt,
+      detail: detailPairs(form),
+      danger: isDanger,
+      tone: isDanger ? "" : "safe",
+      ok: form.getAttribute("data-ok") || "Confirm"
+    }).then(function (ok) {
+      if (!ok) return;
+      setBusy(form, true);
+      submitForm(form);
     });
   });
 
@@ -488,25 +652,30 @@
   function closeMenus() {
     document.querySelectorAll("details.menu[open]").forEach(function (d) { d.open = false; });
   }
-  document.querySelectorAll("details.menu").forEach(function (d) {
-    var summary = d.querySelector("summary");
-    if (summary) {
-      summary.setAttribute("aria-haspopup", "menu");
-      summary.setAttribute("aria-expanded", "false");
-    }
-    d.addEventListener("toggle", function () {
-      if (d.open) {
-        document.querySelectorAll("details.menu[open]").forEach(function (o) {
-          if (o !== d) o.open = false;
-        });
-        placeMenuList(d);
-        if (summary) summary.setAttribute("aria-expanded", "true");
-      } else {
-        resetMenuList(d);
-        if (summary) summary.setAttribute("aria-expanded", "false");
+  function bindMenus() {
+    document.querySelectorAll("details.menu").forEach(function (d) {
+      if (d.dataset.menuBound) return;
+      d.dataset.menuBound = "1";
+      var summary = d.querySelector("summary");
+      if (summary) {
+        summary.setAttribute("aria-haspopup", "menu");
+        summary.setAttribute("aria-expanded", "false");
       }
+      d.addEventListener("toggle", function () {
+        if (d.open) {
+          document.querySelectorAll("details.menu[open]").forEach(function (o) {
+            if (o !== d) o.open = false;
+          });
+          placeMenuList(d);
+          if (summary) summary.setAttribute("aria-expanded", "true");
+        } else {
+          resetMenuList(d);
+          if (summary) summary.setAttribute("aria-expanded", "false");
+        }
+      });
     });
-  });
+  }
+  bindMenus();
   window.addEventListener("scroll", closeMenus, true);
   window.addEventListener("resize", closeMenus);
 })();

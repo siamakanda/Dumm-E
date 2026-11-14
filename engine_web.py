@@ -18,6 +18,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
@@ -124,6 +125,27 @@ def _job_status_reason(job: dict) -> str:
     return reasons.get(status, "")
 
 
+def _filter_jobs(jobs: list[dict], *, q: str = "", st: str = "", car: str = "") -> list[dict]:
+    """Search / status / carrier filters applied to the whole job list (not just one page)."""
+    kept: list[dict] = []
+    for job in jobs:
+        status = job.get("status") or ""
+        if st == "__problems":
+            if status not in PROBLEM_STATUSES:
+                continue
+        elif st and status != st:
+            continue
+        if car and (job.get("carrier_name") or "").lower() != car:
+            continue
+        if q:
+            haystack = " ".join(str(job.get(key) or "") for key in
+                                ("file_name", "status", "trunk_label", "carrier_name")).lower()
+            if q not in haystack:
+                continue
+        kept.append(job)
+    return kept
+
+
 def _flag_job(job: dict) -> dict:
     """Attach staleness flags used by the dashboard (dates are never acted on here)."""
     job["stale_date"] = False
@@ -166,6 +188,20 @@ class _BufferHandler(logging.Handler):
             self._lines.append(text)
 
 
+_job_ctx = threading.local()      # job record currently running on this worker thread
+
+PROBLEM_STATUSES = frozenset({"failed", "validation_error", "needs_mapping", "needs_date"})
+
+SORT_COLUMNS = {                  # ?sort= value -> deck_jobs column
+    "job_id": "job_id",
+    "file": "file_name",
+    "status": "status",
+    "date": "effective_date",
+    "rows": "rows",
+}
+NUMERIC_SORTS = frozenset({"job_id", "rows"})
+
+
 class _JobManager:
     """Tiny in-memory job + flash store for a single-user local dashboard."""
 
@@ -189,6 +225,7 @@ class _JobManager:
                 "started": job.get("started"), "finished": job.get("finished"),
                 "elapsed": round((job.get("finished") or time.time()) - job["started"], 1),
                 "lines": list(job["lines"])[-40:],
+                "flashes": list(job.get("flashes") or []),
             }
             with self._log_path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(record) + "\n")
@@ -200,13 +237,14 @@ class _JobManager:
             self._counter += 1
             job_id = self._counter
             job = {"id": job_id, "kind": kind, "status": "running", "lines": [],
-                   "started": time.time()}
+                   "flashes": [], "started": time.time()}
             self._jobs[job_id] = job
             finished = [i for i, j in self._jobs.items() if j["status"] != "running"]
             for old in finished[:-20]:                     # keep memory bounded
                 self._jobs.pop(old, None)
 
         def run():
+            _job_ctx.job = job
             if write and not self._write_lock.acquire(blocking=False):
                 with self._lock:
                     job["lines"].append("skipped: another switch action is already running")
@@ -215,6 +253,7 @@ class _JobManager:
                 job["status"] = "done"
                 job["finished"] = time.time()
                 self._persist(job)
+                _job_ctx.job = None
                 return
             timer = None
             if self.timeout and self.timeout > 0:
@@ -244,6 +283,7 @@ class _JobManager:
                 if write:
                     self._write_lock.release()
                 self._persist(job)
+                _job_ctx.job = None
 
         threading.Thread(target=run, daemon=True, name=f"dummy-job-{job_id}").start()
         return job_id
@@ -255,9 +295,13 @@ class _JobManager:
             job["lines"].append(f"ERROR: timed out after {self.timeout:.0f}s")
             job["status"] = "error"
             job["finished"] = time.time()
-        self.flash("warning", "Timed out",
-                   "The action took too long and was stopped in the dashboard. "
-                   "Check the switch before retrying.")
+        _job_ctx.job = job                       # runs on the timer thread, so set it here
+        try:
+            self.flash("warning", "Timed out",
+                       "The action took too long and was stopped in the dashboard. "
+                       "Check the switch before retrying.")
+        finally:
+            _job_ctx.job = None
 
     def get(self, job_id: int) -> dict | None:
         with self._lock:
@@ -265,12 +309,18 @@ class _JobManager:
             if job is None:
                 return None
             return {"id": job["id"], "kind": job["kind"], "status": job["status"],
-                    "lines": list(job["lines"]),
+                    "lines": list(job["lines"]), "flashes": list(job.get("flashes") or []),
                     "elapsed": round((job.get("finished") or time.time()) - job["started"], 1)}
 
     def flash(self, kind: str, title: str, message: str = "") -> None:
+        """Queue a banner. Inside a job it belongs to that job, so two tabs never steal it."""
+        item = {"kind": kind, "title": title, "message": message}
+        job = getattr(_job_ctx, "job", None)
         with self._lock:
-            self._flashes.append({"kind": kind, "title": title, "message": message})
+            if job is not None:
+                job.setdefault("flashes", []).append(item)
+            else:
+                self._flashes.append(item)
 
     def pop_flashes(self) -> list[dict]:
         with self._lock:
@@ -292,6 +342,10 @@ def create_app(*, db_path=None, secret=None, enable_scheduler: bool = True) -> F
     job_log_path = Path(db_path).parent / "jobs.jsonl"
     jobs = _JobManager(timeout=float(os.getenv("DUMMY_JOB_TIMEOUT", "300")),
                        log_path=job_log_path)
+    try:
+        reconcile_seconds = max(0.0, float(os.getenv("DUMMY_RECONCILE_MINUTES", "10") or 0)) * 60
+    except ValueError:
+        reconcile_seconds = 600.0
 
     # ---- session helpers -------------------------------------------------
     def csrf_token(request: Request) -> str:
@@ -341,6 +395,28 @@ def create_app(*, db_path=None, secret=None, enable_scheduler: bool = True) -> F
         host = request.url.hostname or "127.0.0.1"
         port = request.url.port or int(os.getenv("DUMMY_PORT", "8090"))
 
+        # filters are authoritative on the server so they span the whole dataset, not one page
+        q = str(request.query_params.get("q") or "").strip().lower()
+        st = str(request.query_params.get("st") or "").strip()
+        car = str(request.query_params.get("car") or "").strip().lower()
+        filtered = _filter_jobs(all_jobs, q=q, st=st, car=car)
+
+        sort = str(request.query_params.get("sort") or "job_id").strip()
+        if sort not in SORT_COLUMNS:
+            sort = "job_id"
+        direction = str(request.query_params.get("dir") or "").strip().lower()
+        if direction not in ("asc", "desc"):
+            direction = "desc"
+        column = SORT_COLUMNS[sort]
+
+        def sort_key(job: dict):
+            value = job.get(column)
+            if sort in NUMERIC_SORTS:
+                return (value is None, float(value or 0))
+            return (value is None, str(value or "").lower())
+
+        filtered.sort(key=sort_key, reverse=(direction == "desc"))
+
         # server-side pagination for large job tables (small tables render on one page)
         try:
             page_size = int(request.query_params.get("size", "100"))
@@ -352,10 +428,16 @@ def create_app(*, db_path=None, secret=None, enable_scheduler: bool = True) -> F
         except (TypeError, ValueError):
             page = 1
         total_jobs = len(all_jobs)
-        pages = max(1, (total_jobs + page_size - 1) // page_size)
+        filtered_total = len(filtered)
+        pages = max(1, (filtered_total + page_size - 1) // page_size)
         page = max(1, min(page, pages))
         start = (page - 1) * page_size
-        page_jobs = all_jobs[start:start + page_size]
+        page_jobs = filtered[start:start + page_size]
+        page_sizes = sorted({25, 50, 100, 200, page_size})
+        query = {key: value for key, value in
+                 (("q", q), ("st", st), ("car", car)) if value}
+        query["size"] = page_size
+        filter_qs = urlencode(query)
 
         return render(request, "engine.html", jobs=page_jobs, trunks=trunks, stats=stats,
                       flashes=flashes, counts=counts, approved=approved, last=last,
@@ -363,9 +445,13 @@ def create_app(*, db_path=None, secret=None, enable_scheduler: bool = True) -> F
                       synced_ago=_mtime_ago(trunks_csv), carriers=carriers,
                       env_label=f"LOCAL ENGINE \u00b7 {host}:{port}",
                       portal_ready=bool(trunks) and bool(_mtime_label(trunks_csv)),
-                      total_jobs=total_jobs, page=page, pages=pages, page_size=page_size,
-                      showing_from=(start + 1 if total_jobs else 0),
-                      showing_to=min(start + page_size, total_jobs),
+                      total_jobs=total_jobs, has_any_jobs=bool(all_jobs),
+                      filtered_total=filtered_total, q=q, st=st, car=car, filter_qs=filter_qs,
+                      sort=sort, dir=direction, page_sizes=page_sizes,
+                      job_timeout=jobs.timeout,
+                      page=page, pages=pages, page_size=page_size,
+                      showing_from=(start + 1 if filtered_total else 0),
+                      showing_to=min(start + page_size, filtered_total),
                       job_runs=_read_job_log(job_log_path, 8))
 
     @app.get("/jobs/{job_id}")
@@ -446,16 +532,21 @@ def create_app(*, db_path=None, secret=None, enable_scheduler: bool = True) -> F
         def work():
             store = Store.open(db_path)
             try:
-                trunk_id = form.get("trunk_id")
+                raw = str(form.get("trunk_id") or "").strip()
                 job = store.get_job(job_id)
-                if not job or not trunk_id:
+                if not job or not raw.isdigit():
                     jobs.flash("warning", "No trunk selected",
                                "Choose a trunk from the list before saving.")
                     return
-                store.set_job_mapping(job_id, int(trunk_id))
-                trunk = store.get_trunk(int(trunk_id))
-                name = trunk["trunk_name"] if trunk else f"trunk {trunk_id}"
-                jobs.flash("success", "Mapping saved", f"{job['file_name']} is now mapped to {name}.")
+                trunk_id = int(raw)
+                trunk = store.get_trunk(trunk_id)
+                if not trunk:
+                    jobs.flash("warning", "Unknown trunk",
+                               "That trunk is not in the list any more - sync trunks and try again.")
+                    return
+                store.set_job_mapping(job_id, trunk_id)
+                jobs.flash("success", "Mapping saved",
+                           f"{job['file_name']} is now mapped to {trunk['trunk_name']}.")
             finally:
                 store.close()
 
@@ -548,11 +639,17 @@ def create_app(*, db_path=None, secret=None, enable_scheduler: bool = True) -> F
         def work():
             from types import SimpleNamespace
             store = Store.open(db_path)
+            report: dict = {}
             try:
-                engine.cmd_sync(store, SimpleNamespace(headed=False))
+                engine.cmd_sync(store, SimpleNamespace(headed=False), report)
             finally:
                 store.close()
-            jobs.flash("success", "Trunks synced", "Trunk list refreshed from the switch.")
+            if report.get("unassigned"):
+                jobs.flash("warning", "Trunks synced - decks changed on the switch",
+                           f"{len(report['unassigned'])} deck(s) are no longer assigned to their trunk; "
+                           "those rows are back to 'Uploaded' so you can assign them again.")
+            else:
+                jobs.flash("success", "Trunks synced", "Trunk list refreshed from the switch.")
 
         return {"job": jobs.start("Sync trunks", work, write=True)}
 
@@ -748,7 +845,13 @@ def create_app(*, db_path=None, secret=None, enable_scheduler: bool = True) -> F
             finally:
                 store.close()
             status = result.get("status")
-            if status == "found" and result.get("name_matches"):
+            if status == "found_unassigned":
+                live = result.get("trunk_deck_id")
+                now_uses = f"deck {live}" if live else "no deck"
+                jobs.flash("warning", "Deck no longer assigned",
+                           f"Deck {result['deck_id']} is still on the switch, but its trunk now uses "
+                           f"{now_uses}. The row is back to 'Uploaded' so you can assign it again.")
+            elif status == "found" and result.get("name_matches"):
                 jobs.flash("success", "Deck confirmed",
                            f"Deck {result['deck_id']} '{result['name']}' exists on the switch.")
             elif status == "found":
@@ -887,7 +990,21 @@ def create_app(*, db_path=None, secret=None, enable_scheduler: bool = True) -> F
                 jobs.flash("error", "Activation failed",
                            item.get("reason") or item.get("error") or "")
 
+    def _reconcile():
+        store = Store.open(db_path)
+        try:
+            from portal import Portal
+            with Portal(headless=True) as portal:
+                drift = engine.reconcile_assignments(store, portal)
+        finally:
+            store.close()
+        if drift.get("unassigned"):
+            jobs.flash("warning", "Deck no longer assigned",
+                       f"{len(drift['unassigned'])} deck(s) were re-assigned on the switch since the last "
+                       "upload - those rows are back to 'Uploaded' so you can assign them again.")
+
     def _scheduler_loop():
+        last_reconcile = time.time()          # wait a full interval before the first check
         while not getattr(app.state, "stop_scheduler", False):
             time.sleep(60)
             if getattr(app.state, "stop_scheduler", False):
@@ -900,6 +1017,9 @@ def create_app(*, db_path=None, secret=None, enable_scheduler: bool = True) -> F
                     store.close()
                 if due:
                     jobs.start("Activate scheduled decks", _activate_due, write=True)
+                if reconcile_seconds > 0 and time.time() - last_reconcile >= reconcile_seconds:
+                    last_reconcile = time.time()
+                    jobs.start("Reconcile assignments", _reconcile, write=True)
             except Exception:
                 log.exception("scheduler pass failed")
 

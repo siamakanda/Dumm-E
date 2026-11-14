@@ -230,6 +230,86 @@ def test_verify_deck_reports_presence_and_name(tmp_path, monkeypatch):
     store.close()
 
 
+def test_verify_flags_deck_that_is_no_longer_assigned(tmp_path, monkeypatch):
+    """A deck still on the switch but replaced on its trunk must not stay 'assigned'."""
+    store, job_id = _mapped_job(tmp_path, monkeypatch)
+    engine.upload_jobs(store, FakePortal(), commit=True, job_id=job_id)
+    engine.assign_jobs(store, FakePortal(), commit=True, job_id=job_id)
+    job = store.get_job(job_id)
+    assert job["status"] == "assigned"
+
+    portal = FakePortal()
+    portal.decks = [{"deck_id": job["deck_id"], "name": job["deck_name"], "status": "enabled"}]
+    portal.live_trunks = [{"id": job["trunk_id"], "rate_deck_id": 170}]   # someone swapped it
+
+    result = engine.verify_deck(store, portal, job)
+
+    assert result["status"] == "found_unassigned"
+    assert result["assigned"] is False and result["name_matches"]
+    updated = store.get_job(job_id)
+    assert updated["status"] == "uploaded"                # Assign button comes back
+    assert "no longer assigned" in (updated["notes"] or "")
+    store.close()
+
+
+def test_reconcile_downgrades_reassigned_decks(tmp_path, monkeypatch):
+    store, job_id = _mapped_job(tmp_path, monkeypatch)
+    engine.upload_jobs(store, FakePortal(), commit=True, job_id=job_id)
+    engine.assign_jobs(store, FakePortal(), commit=True, job_id=job_id)
+    job = store.get_job(job_id)
+
+    portal = FakePortal()
+    portal.live_trunks = [{"id": job["trunk_id"], "rate_deck_id": 170}]
+    drift = engine.reconcile_assignments(store, portal)
+
+    assert drift["status"] == "ok" and drift["unassigned"] == [job_id]
+    assert store.get_job(job_id)["status"] == "uploaded"
+    store.close()
+
+
+def test_reconcile_upgrades_decks_that_are_live_again(tmp_path, monkeypatch):
+    store, job_id = _mapped_job(tmp_path, monkeypatch)
+    engine.upload_jobs(store, FakePortal(), commit=True, job_id=job_id)
+    job = store.get_job(job_id)
+    assert job["status"] == "uploaded"
+
+    portal = FakePortal()
+    portal.live_trunks = [{"id": job["trunk_id"], "rate_deck_id": job["deck_id"]}]
+    drift = engine.reconcile_assignments(store, portal)
+
+    assert drift["assigned"] == [job_id]
+    assert store.get_job(job_id)["status"] == "assigned"
+    store.close()
+
+
+def test_reconcile_leaves_untouched_jobs_alone(tmp_path, monkeypatch):
+    store, job_id = _mapped_job(tmp_path, monkeypatch)      # mapped, never uploaded
+    engine.upload_jobs(store, FakePortal(), commit=True, job_id=job_id)
+
+    portal = FakePortal()
+    portal.live_trunks = [{"id": 31, "rate_deck_id": None}]
+    drift = engine.reconcile_assignments(store, portal)
+
+    assert drift["unassigned"] == [] and drift["assigned"] == []
+    assert store.get_job(job_id)["status"] == "uploaded"
+    store.close()
+
+
+def test_reconcile_reports_a_portal_error_without_touching_jobs(tmp_path, monkeypatch):
+    store, job_id = _mapped_job(tmp_path, monkeypatch)
+    engine.upload_jobs(store, FakePortal(), commit=True, job_id=job_id)
+
+    class BrokenPortal(FakePortal):
+        def list_trunks(self, carrier_id=None):
+            raise RuntimeError("portal down")
+
+    drift = engine.reconcile_assignments(store, BrokenPortal())
+
+    assert drift["status"] == "error" and "portal down" in drift["error"]
+    assert store.get_job(job_id)["status"] == "uploaded"
+    store.close()
+
+
 def test_convert_uses_previous_deck_for_warnings(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "INBOX_DIR", tmp_path / "inbox")
     monkeypatch.setattr(config, "ARCHIVE_DIR", tmp_path / "archive")
@@ -352,7 +432,7 @@ def test_job_manager_serialises_writes():
 
     assert jobs.get(second)["status"] == "done"
     assert ran == []                                   # rejected, never ran
-    assert any(f["kind"] == "warning" for f in jobs.pop_flashes())
+    assert any(f["kind"] == "warning" for f in jobs.get(second)["flashes"])
     release.set()
 
 
@@ -378,6 +458,8 @@ class FakePortal:
         self.upload_ok, self.assign_ok = upload_ok, assign_ok
         self.decks = []
         self.deck_assigned = False
+        self.live_trunks = []
+        self.named_deck = None            # find_deck_id() result (pre-existing deck by name)
 
     def create_rate_deck(self, name, **kwargs):
         self.created.append((name, kwargs))
@@ -397,6 +479,12 @@ class FakePortal:
 
     def list_decks(self):
         return self.decks
+
+    def list_trunks(self, carrier_id=None):
+        return self.live_trunks
+
+    def find_deck_id(self, name):
+        return self.named_deck
 
     def deck_is_assigned(self, deck_id):
         return self.deck_assigned
@@ -675,10 +763,11 @@ def test_engine_web_flash_after_scan(tmp_path, monkeypatch):
     dash = client.get("/")
 
     response = client.post("/scan", data={"_csrf": _csrf(dash.text)})
-    _wait_job(client, response)
+    job = _wait_job(client, response)
 
-    page = client.get("/")
-    assert "No new decks" in page.text
+    # banners ride on the job (so two open tabs never steal each other's)
+    assert any("No new decks" == f["title"] for f in job["flashes"])
+    assert "No new decks" not in client.get("/").text
 
 
 def test_unknown_layout_marks_needs_mapping(tmp_path, monkeypatch):
@@ -821,4 +910,239 @@ def test_engine_web_persists_job_activity(tmp_path):
 
     page = client.get("/").text
     assert "Recent activity" in page and "Save mapping" in page
+
+
+# --------------------------------------------------------------------------- #
+# dashboard filtering (server-side, spans the whole dataset)                   #
+# --------------------------------------------------------------------------- #
+def _filter_client(tmp_path):
+    """Store with four decks in different states, plus a TestClient on it."""
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    alpha = store.add_job("file:alpha", file_path="alpha.csv", file_name="alpha.csv")
+    bravo = store.add_job("file:bravo", file_path="bravo.csv", file_name="bravo.csv")
+    charlie = store.add_job("file:charlie", file_path="charlie.csv", file_name="charlie.csv")
+    store.add_job("file:delta", file_path="delta.csv", file_name="delta.csv")   # stays unmapped
+    store.set_job_mapping(bravo, 87)                  # BTCL Test Carrier -> mapped
+    store.update_job(alpha, status="validation_error")
+    store.update_job(charlie, status="dry_run")
+    store.close()
+    return TestClient(engine_web.create_app(db_path=db, secret="test-secret")), db
+
+
+def test_upload_reuses_an_existing_deck_by_name(tmp_path, monkeypatch):
+    """A retry (or a crash before the local record) must not create a second deck."""
+    store, job_id = _mapped_job(tmp_path, monkeypatch)
+    portal = FakePortal()
+    portal.named_deck = 4242
+
+    results = engine.upload_jobs(store, portal, commit=True, job_id=job_id)
+
+    assert portal.created == []
+    assert results[0]["deck_id"] == 4242
+    assert store.get_job(job_id)["deck_id"] == 4242
+    store.close()
+
+
+def test_upload_failure_only_deletes_a_deck_it_created(tmp_path, monkeypatch):
+    store, job_id = _mapped_job(tmp_path, monkeypatch)
+    portal = FakePortal(upload_ok=False)
+    portal.named_deck = 4242          # pre-existing deck, reused -> must not be deleted
+
+    result = engine.upload_jobs(store, portal, commit=True, job_id=job_id)[0]
+
+    assert result["status"] == "failed"
+    assert portal.deleted == []
+    store.close()
+
+
+def test_dashboard_filters_by_status(tmp_path):
+    client, _ = _filter_client(tmp_path)
+
+    html = client.get("/", params={"st": "unmapped"}).text
+
+    assert "delta.csv" in html
+    assert "alpha.csv" not in html and "bravo.csv" not in html and "charlie.csv" not in html
+    assert "of 1 decks" in html                       # count reflects the filter
+    assert 'id="st"' in html and 'value="unmapped" selected' in html
+
+
+def test_dashboard_problems_aggregate(tmp_path):
+    client, _ = _filter_client(tmp_path)
+
+    html = client.get("/", params={"st": "__problems"}).text
+
+    assert "alpha.csv" in html                        # validation_error
+    assert "bravo.csv" not in html and "charlie.csv" not in html
+
+
+def test_dashboard_filters_by_carrier_and_query(tmp_path):
+    client, _ = _filter_client(tmp_path)
+
+    by_carrier = client.get("/", params={"car": "btcl test carrier"}).text
+    assert "bravo.csv" in by_carrier
+    assert "alpha.csv" not in by_carrier and "charlie.csv" not in by_carrier
+
+    by_text = client.get("/", params={"q": "charlie"}).text
+    assert "charlie.csv" in by_text
+    assert "alpha.csv" not in by_text and "bravo.csv" not in by_text
+    assert 'value="charlie"' in by_text               # search box keeps its value
+
+
+def test_dashboard_filter_spans_all_pages(tmp_path):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    for i in range(25):
+        store.add_job(f"file:p{i}", file_path=f"p{i}.csv", file_name=f"p{i}.csv")
+    store.add_job("file:needle", file_path="needle.csv", file_name="needle.csv")
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    html = client.get("/", params={"q": "needle"}).text
+
+    assert "needle.csv" in html                       # found despite being on page 2
+    assert "p0.csv" not in html
+    assert "Page 1 of 1" not in html or "of 1 decks" in html
+
+
+def test_dashboard_pager_preserves_filters(tmp_path):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    for i in range(25):
+        store.add_job(f"file:p{i}", file_path=f"p{i}.csv", file_name=f"p{i}.csv")
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    html = client.get("/", params={"st": "unmapped", "size": "20", "q": "p"}).text
+
+    assert "Page 1 of 2" in html
+    assert "st=unmapped" in html                      # Next link keeps the status filter
+    assert "q=p" in html                              # ... and the search text
+
+
+def test_dashboard_no_match_state(tmp_path):
+    client, _ = _filter_client(tmp_path)
+
+    html = client.get("/", params={"q": "nothing-matches-this"}).text
+
+    assert "No decks match" in html
+    assert "No rate decks in" not in html             # inbox is not empty, the filter is
+
+
+def test_dashboard_empty_inbox_state(tmp_path):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    html = client.get("/").text
+
+    assert "No rate decks in" in html
+    assert "No decks match" not in html
+
+
+def test_map_rejects_invalid_trunk_without_erroring(tmp_path):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    job_id = store.add_job("file:bad", file_path="bad.csv", file_name="bad.csv")
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    dash = client.get("/")
+    response = client.post(f"/map/{job_id}", data={"_csrf": _csrf(dash.text), "trunk_id": "abc"})
+    job = _wait_job(client, response)
+
+    assert job["status"] == "done"
+    assert not any(line.startswith("ERROR:") for line in job["lines"])
+    assert any(f["kind"] == "warning" for f in job["flashes"])
+
+    check = Store(db)
+    assert check.get_job(job_id)["status"] == "unmapped"
+    check.close()
+
+
+def test_job_flashes_belong_to_the_job_not_the_page(tmp_path):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    job_id = store.add_job("file:flash", file_path="flash.csv", file_name="flash.csv")
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    dash = client.get("/")
+    response = client.post(f"/map/{job_id}",
+                           data={"_csrf": _csrf(dash.text), "trunk_id": "999999"})
+    job = _wait_job(client, response)
+
+    assert any(f["title"] == "Unknown trunk" for f in job["flashes"])
+    assert "Unknown trunk" not in client.get("/").text   # no banner left for the next request
+
+
+# --------------------------------------------------------------------------- #
+# sorting + page size                                                          #
+# --------------------------------------------------------------------------- #
+def test_dashboard_sorts_by_column(tmp_path):
+    client, _ = _filter_client(tmp_path)
+
+    asc = client.get("/", params={"sort": "file", "dir": "asc"}).text
+    desc = client.get("/", params={"sort": "file", "dir": "desc"}).text
+
+    assert (asc.index("alpha.csv") < asc.index("bravo.csv")
+            < asc.index("charlie.csv") < asc.index("delta.csv"))
+    assert desc.index("delta.csv") < desc.index("charlie.csv")
+    assert "sort=file&amp;dir=desc" in asc          # the active header flips direction
+    assert "▲" in asc and "▼" in desc
+
+
+def test_dashboard_sort_ignores_unknown_column(tmp_path):
+    client, _ = _filter_client(tmp_path)
+
+    response = client.get("/", params={"sort": "notes; DROP TABLE deck_jobs", "dir": "sideways"})
+
+    assert response.status_code == 200
+    # falls back to the default newest-first order (delta was added last)
+    assert response.text.index("delta.csv") < response.text.index("alpha.csv")
+
+
+def test_dashboard_page_size_param(tmp_path):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    for i in range(30):
+        store.add_job(f"file:p{i}", file_path=f"p{i}.csv", file_name=f"p{i}.csv")
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    html = client.get("/", params={"size": "25"}).text
+
+    assert "Page 1 of 2" in html
+    assert 'value="25" selected' in html
+
+
+def test_dashboard_sort_link_preserves_filters(tmp_path):
+    client, _ = _filter_client(tmp_path)
+
+    html = client.get("/", params={"st": "unmapped", "sort": "file", "dir": "asc"}).text
+
+    assert "st=unmapped" in html
+    assert "sort=file" in html
 

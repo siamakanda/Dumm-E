@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light dark">
   <title>Dummy — deck inbox</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/static/app.css">
@@ -111,31 +111,31 @@
   {% endif %}
 
   <section class="kpis" aria-label="Summary">
-    <button class="kpi" type="button" data-status="">
+    <button class="kpi{{ ' is-active' if not st }}" type="button" data-status="">
       <span class="top"><span class="l">Total Files</span><span class="tick"></span></span>
       <span class="n">{{ stats.get('total', 0) }}</span>
     </button>
-    <button class="kpi c-amber" type="button" data-status="unmapped">
+    <button class="kpi c-amber{{ ' is-active' if st == 'unmapped' }}" type="button" data-status="unmapped">
       <span class="top"><span class="l">Unmapped</span><span class="tick"></span></span>
       <span class="n">{{ stats.get('unmapped', 0) }}</span>
     </button>
-    <button class="kpi c-blue" type="button" data-status="mapped">
+    <button class="kpi c-blue{{ ' is-active' if st == 'mapped' }}" type="button" data-status="mapped">
       <span class="top"><span class="l">Mapped</span><span class="tick"></span></span>
       <span class="n">{{ stats.get('mapped', 0) }}</span>
     </button>
-    <button class="kpi c-blue" type="button" data-status="dry_run">
+    <button class="kpi c-blue{{ ' is-active' if st == 'dry_run' }}" type="button" data-status="dry_run">
       <span class="top"><span class="l">Ready</span><span class="tick"></span></span>
       <span class="n">{{ stats.get('dry_run', 0) }}</span>
     </button>
-    <button class="kpi c-blue" type="button" data-status="uploaded">
+    <button class="kpi c-blue{{ ' is-active' if st == 'uploaded' }}" type="button" data-status="uploaded">
       <span class="top"><span class="l">Uploaded</span><span class="tick"></span></span>
       <span class="n">{{ stats.get('uploaded', 0) }}</span>
     </button>
-    <button class="kpi c-emerald" type="button" data-status="assigned">
+    <button class="kpi c-emerald{{ ' is-active' if st == 'assigned' }}" type="button" data-status="assigned">
       <span class="top"><span class="l">Assigned</span><span class="tick"></span></span>
       <span class="n">{{ stats.get('assigned', 0) }}</span>
     </button>
-    <button class="kpi c-crimson" type="button" data-status="__problems">
+    <button class="kpi c-crimson{{ ' is-active' if st == '__problems' }}" type="button" data-status="__problems">
       <span class="top"><span class="l">Problems</span><span class="tick"></span></span>
       <span class="n">{{ stats.get('failed', 0) + stats.get('validation_error', 0) + stats.get('needs_mapping', 0) + stats.get('needs_date', 0) }}</span>
     </button>
@@ -145,7 +145,7 @@
     <button type="button" class="tab-btn is-active" data-tab="decks-view" role="tab" aria-selected="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
       Rate Decks
-      <span class="tab-badge">{{ total_jobs }}</span>
+      <span class="tab-badge" title="{% if q or st or car %}decks matching the current filters{% else %}files in the inbox{% endif %}">{{ filtered_total }}</span>
     </button>
     <button type="button" class="tab-btn" data-tab="trunks-view" role="tab" aria-selected="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
@@ -179,42 +179,68 @@
       <h2>Files</h2>
       <span class="muted">{{ trunks | length }} trunks on the switch</span>
     </div>
-    <div class="toolbar">
+    <form class="toolbar" id="filterForm" method="get" action="/">
       <div class="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-        <input id="q" type="search" placeholder="Filter by file, trunk, carrier or status…" autocomplete="off">
+        <input id="q" name="q" type="search" value="{{ q }}" placeholder="Filter by file, trunk, carrier or status…" autocomplete="off">
       </div>
-      <select id="st" aria-label="Status filter">
+      <select id="st" name="st" aria-label="Status filter">
         <option value="">All statuses</option>
-        <option value="unmapped">Unmapped</option>
-        <option value="mapped">Mapped</option>
-        <option value="dry_run">Ready</option>
-        <option value="uploaded">Uploaded</option>
-        <option value="assigned">Assigned</option>
-        <option value="needs_mapping">Mapping needed</option>
-        <option value="needs_date">Date needed</option>
-        <option value="validation_error">Validation error</option>
-        <option value="failed">Failed</option>
+        <option value="unmapped"{% if st == 'unmapped' %} selected{% endif %}>Unmapped</option>
+        <option value="mapped"{% if st == 'mapped' %} selected{% endif %}>Mapped</option>
+        <option value="dry_run"{% if st == 'dry_run' %} selected{% endif %}>Ready</option>
+        <option value="uploaded"{% if st == 'uploaded' %} selected{% endif %}>Uploaded</option>
+        <option value="assigned"{% if st == 'assigned' %} selected{% endif %}>Assigned</option>
+        <option value="needs_mapping"{% if st == 'needs_mapping' %} selected{% endif %}>Mapping needed</option>
+        <option value="needs_date"{% if st == 'needs_date' %} selected{% endif %}>Date needed</option>
+        <option value="validation_error"{% if st == 'validation_error' %} selected{% endif %}>Validation error</option>
+        <option value="failed"{% if st == 'failed' %} selected{% endif %}>Failed</option>
       </select>
-      <select id="car" aria-label="Carrier filter">
+      <select id="car" name="car" aria-label="Carrier filter">
         <option value="">All carriers</option>
         {% for c in carriers %}
-        <option value="{{ c | lower }}">{{ c }}</option>
+        <option value="{{ c | lower }}"{% if car == c | lower %} selected{% endif %}>{{ c }}</option>
         {% endfor %}
       </select>
-      <span class="count" id="count"></span>
+      <select id="size" name="size" aria-label="Rows per page">
+        {% for n in page_sizes %}
+        <option value="{{ n }}"{% if page_size == n %} selected{% endif %}>{{ n }} / page</option>
+        {% endfor %}
+      </select>
+      <input type="hidden" name="sort" value="{{ sort }}">
+      <input type="hidden" name="dir" value="{{ dir }}">
+      <span class="count" id="count">{% if filtered_total %}Showing {{ showing_from }}–{{ showing_to }} of {{ filtered_total }} decks{% else %}No decks to show{% endif %}</span>
+    </form>
+    {% if not has_any_jobs %}
+    <div class="empty">
+      <div class="eico">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/></svg>
+      </div>
+      <h3>No rate decks in <code>inbox/</code></h3>
+      <p>Drop <code>.csv</code>, <code>.xlsx</code> or <code>.zip</code> files into the folder, then click <strong>Scan Inbox</strong>.</p>
     </div>
-
-    {% if jobs %}
+    {% elif not jobs %}
+    <div class="empty">
+      <h3>No decks match</h3>
+      <p>Nothing matches these filters. <a href="/">Clear filters</a> to see every deck.</p>
+    </div>
+    {% else %}
+    {% macro sort_link(col, label) -%}
+    {%- set active = (sort == col) -%}
+    {%- set next_dir = ('desc' if dir == 'asc' else 'asc') if active else 'asc' -%}
+    <a class="th-sort{% if active %} is-sorted{% endif %}"
+       href="?{{ filter_qs | e }}&amp;sort={{ col }}&amp;dir={{ next_dir }}"
+       title="Sort by {{ label }}">{{ label }}{% if active %}<span class="sort-arrow">{{ '▲' if dir == 'asc' else '▼' }}</span>{% endif %}</a>
+    {%- endmacro %}
     <div class="table-wrap">
     <table>
       <thead>
         <tr>
-          <th style="width:46px">#</th>
-          <th>Deck file</th>
+          <th style="width:46px">{{ sort_link('job_id', '#') }}</th>
+          <th>{{ sort_link('file', 'Deck file') }}</th>
           <th style="width:300px">Trunk mapping</th>
-          <th style="width:158px">Effective date &amp; rules</th>
-          <th style="width:160px">Status</th>
+          <th style="width:158px">{{ sort_link('date', 'Effective date & rules') }}</th>
+          <th style="width:160px">{{ sort_link('status', 'Status') }}</th>
           <th style="width:230px">Actions</th>
         </tr>
       </thead>
@@ -236,7 +262,7 @@
               {% for c in job.candidates[:2] %}
               <button type="button" class="chip {{ 'exact' if c.score >= 0.99 else 'fuzzy' }}"
                     onclick="pick({{ job.job_id }}, {{ c.trunk_id }})"
-                    title="match score {{ '%.2f' | format(c.score) }}">{{ c.trunk_name }}<span class="sc">{{ '%.2f' | format(c.score) }}</span></button>
+                    title="{{ c.trunk_name }} — match score {{ '%.2f' | format(c.score) }}">{{ c.trunk_name }}<span class="sc">{{ '%.2f' | format(c.score) }}</span></button>
               {% endfor %}
               {% if job.candidates | length > 2 %}
               <span class="chip more" title="{% for c in job.candidates[2:] %}{{ c.trunk_name }}{% if not loop.last %}, {% endif %}{% endfor %}">+{{ job.candidates | length - 2 }} more</span>
@@ -445,28 +471,16 @@
       </tbody>
     </table>
     </div>
-    <div class="empty" id="noMatches" hidden>
-      <h3>No decks match</h3>
-      <p>Try a different search, status, or carrier filter.</p>
-    </div>
     {% if pages > 1 %}
     <div class="pager">
-      <span class="muted">Showing {{ showing_from }}–{{ showing_to }} of {{ total_jobs }} decks</span>
+      <span class="muted">Showing {{ showing_from }}–{{ showing_to }} of {{ filtered_total }} decks</span>
       <div class="pager-controls">
-        {% if page > 1 %}<a class="btn btn-sm" href="?page={{ page - 1 }}&amp;size={{ page_size }}">← Prev</a>{% endif %}
+        {% if page > 1 %}<a class="btn btn-sm" href="?page={{ page - 1 }}&amp;{{ filter_qs | e }}&amp;sort={{ sort }}&amp;dir={{ dir }}">← Prev</a>{% endif %}
         <span class="pager-info">Page {{ page }} of {{ pages }}</span>
-        {% if page < pages %}<a class="btn btn-sm" href="?page={{ page + 1 }}&amp;size={{ page_size }}">Next →</a>{% endif %}
+        {% if page < pages %}<a class="btn btn-sm" href="?page={{ page + 1 }}&amp;{{ filter_qs | e }}&amp;sort={{ sort }}&amp;dir={{ dir }}">Next →</a>{% endif %}
       </div>
     </div>
     {% endif %}
-    {% else %}
-    <div class="empty">
-      <div class="eico">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/></svg>
-      </div>
-      <h3>No rate decks in <code>inbox/</code></h3>
-      <p>Drop <code>.csv</code>, <code>.xlsx</code> or <code>.zip</code> files into the folder, then click <strong>Scan Inbox</strong>.</p>
-    </div>
     {% endif %}
   </section>
   </div><!-- /#decks-view -->
@@ -493,12 +507,12 @@
         <tbody>
         {% for t in trunks %}
           <tr>
-            <td class="num">{{ t.trunk_id }}</td>
-            <td>
+            <td data-l="#" class="num">{{ t.trunk_id }}</td>
+            <td data-l="Trunk">
               <div class="file">{{ t.trunk_name }}</div>
               <div class="cell-meta"><span class="tag">{{ t.carrier_name }}</span></div>
             </td>
-            <td>
+            <td data-l="Writes">
               {% if approved.get(t.trunk_id) %}
               <span class="st st-assigned"><span class="dot"></span>approved</span>
               {% elif t.trunk_name == 'BTCL TNT TRUNK' %}
@@ -507,15 +521,15 @@
               <span class="st st-unmapped"><span class="dot"></span>not approved</span>
               {% endif %}
             </td>
-            <td>
+            <td data-l="Last deck">
               {% set d = last.get(t.trunk_id) %}
               {% if d %}
               <span class="tag">deck {{ d.deck_id or '?' }}</span>
               {% if d.effective_date %}<div class="cell-meta"><span class="mono" style="font-size:11px;color:var(--text-2)">{{ d.effective_date }}</span></div>{% endif %}
               {% else %}<span class="locked">—</span>{% endif %}
             </td>
-            <td class="num">{{ counts.get(t.trunk_id, {}).get('assigned', 0) }}</td>
-            <td>
+            <td data-l="Assigned" class="num">{{ counts.get(t.trunk_id, {}).get('assigned', 0) }}</td>
+            <td data-l="Actions">
               {% if not approved.get(t.trunk_id) %}
               <form class="inline" method="post" action="/trunks/approve/{{ t.trunk_id }}"
                     data-confirm="Approve this trunk for future automatic writes?"
@@ -556,14 +570,14 @@
         <tbody>
         {% for e in audit %}
           <tr>
-            <td>
+            <td data-l="Event">
               <span class="st st-{{ {'upload': 'uploaded', 'assign': 'assigned', 'redo': 'validation_error'}.get(e.get('event'), 'mapped') }}">
                 <span class="dot"></span>{{ e.get('event') or 'event' }}
               </span>
             </td>
-            <td class="num">{{ e.get('job_id') or '' }}</td>
-            <td style="color:var(--text-2);font-size:12px">{{ e.get('trunk') or e.get('trunk_id') or '' }}</td>
-            <td>
+            <td data-l="Job" class="num">{{ e.get('job_id') or '' }}</td>
+            <td data-l="Trunk" style="color:var(--text-2);font-size:12px">{{ e.get('trunk') or e.get('trunk_id') or '' }}</td>
+            <td data-l="Deck">
               {% if e.get('deck_id') %}<span class="tag">deck {{ e.get('deck_id') }}</span>{% endif %}
               <span style="color:var(--text-2);font-size:12px">{{ e.get('deck_name') or '' }}</span>
               {% if e.get('file') %}<div class="cell-meta"><span class="tag">{{ e.get('file') }}</span></div>{% endif %}
@@ -600,15 +614,15 @@
       <tbody>
       {% for r in job_runs %}
         <tr>
-          <td><div class="file">{{ r.get('kind') or 'action' }}</div></td>
-          <td>
+          <td data-l="Action"><div class="file">{{ r.get('kind') or 'action' }}</div></td>
+          <td data-l="Result">
             <span class="st {{ 'st-assigned' if r.get('status') == 'done' else 'st-failed' }}">
               <span class="dot"></span>{{ r.get('status') or '?' }}
             </span>
           </td>
-          <td class="num">{{ r.get('elapsed') if r.get('elapsed') is not none else '—' }}s</td>
-          <td class="mono" style="font-size:11.5px;color:var(--text-secondary)">{{ r.get('when') or '' }}</td>
-          <td><span class="note" style="max-width:420px;display:block" title="{{ r.get('last_line') or '' }}">{{ r.get('last_line') or '' }}</span></td>
+          <td data-l="Duration" class="num">{{ r.get('elapsed') if r.get('elapsed') is not none else '—' }}s</td>
+          <td data-l="When" class="mono" style="font-size:11.5px;color:var(--text-secondary)">{{ r.get('when') or '' }}</td>
+          <td data-l="Last line"><span class="note" style="max-width:420px;display:block" title="{{ r.get('last_line') or '' }}">{{ r.get('last_line') or '' }}</span></td>
         </tr>
       {% endfor %}
       </tbody>
@@ -622,7 +636,7 @@
 </main>
 
 <div class="scrim" id="scrim" hidden></div>
-<aside class="drawer" id="drawer" hidden aria-label="Live console">
+<aside class="drawer" id="drawer" hidden aria-label="Live console" data-timeout="{{ job_timeout }}">
   <div class="drawer-head">
     <span class="spinner" id="cspin"></span>
     <span class="drawer-title" id="ctitle">Working…</span>
