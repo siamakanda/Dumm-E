@@ -1,232 +1,376 @@
-# Dummy — Rate Deck Automation Agent (Implementation Plan)
+# Dummy — Rate Deck Automation Engine: Master Architectural Plan & Single Source of Truth
 
-## 1. Purpose
+> **Document Status:** Authoritative Master Plan & Single Source of Truth  
+> **Last Updated:** November 2026  
+> **Target Environment:** Windows-Local Desktop (Primary) & Linux Container/VPS (Server-Ready)
 
-We are a VoIP carrier interconnected with many upstream carriers. Each carrier
-sends rate decks (CSV) by email on their own schedule. Today a human forwards
-that email to an employee who manually "updates the rate deck" in the SBC
-switch portal. **Dummy** automates that job end-to-end:
+---
 
-> email → download CSV → convert to switch format → create rate deck →
-> upload rates → assign deck to trunk → activate at a scheduled UTC time.
+## 1. Executive Purpose & Business Context
 
-## 2. Current working directory (cleanup needed)
+**Dummy** is an automated rate-deck processing and provisioning engine for **Instacall**, an interconnected telecommunications carrier. 
 
-Present files:
+Upstream carriers transmit rate decks (CSV, XLSX, ZIP, and web download links) containing anywhere from 5,000 to ~250,000 rows. Today, rate updates require manual handling on the SBC switch portal ([https://switchportal.instacall.digital](https://switchportal.instacall.digital)). Dummy fully automates this workflow:
 
-- `.env` — portal credentials (keep)
-- `BTCL_TNT_TRUNK_11_06_2026_rates.csv` — switch format reference (keep)
-- `InstaCall_ICRA_23599_E20261113_USA_ExtDom.csv` — carrier example (keep)
-- `BLC_Silver_Q4_2026_11_12.csv` — carrier example (keep)
-- `InstaCall_ICRA_TRUNK_11_13_2026_rates.csv` — generated output (move)
-- `BLC_Silver_TRUNK_11_12_2026_rates.csv` — generated output (move)
-- `convert_rate_deck.py` — conversion logic (keep, will be absorbed)
-- `switchportal_rate_deck.py` — create-deck script (keep, will be absorbed)
-- `explore_switchportal_api.py` — one-off exploration (move/archive)
-- `Learnings.md` — API reference (keep, move under `docs/`)
-- `__pycache__/` — remove
+```
+Carrier Deck (Drop in inbox/ or Email) 
+  ──> Ingest & Archive 
+  ──> Match Carrier Trunk 
+  ──> Vectorized Conversion to 10-Column Template 
+  ──> Strict Telecom Validation (NPANXX, Jump Limits) 
+  ──> Step 1: Upload Rate Deck to Switch (Safe, No Billing Impact) 
+  ──> Step 2: Assign Deck to Trunk (Live Billing / Gated or Scheduled UTC)
+  ──> Automated Rollback Snapshot & Audit Log
+```
 
-### Cleanup actions
+---
 
-1. `git init`, create branch **`engine`** (the repo does not exist yet).
-2. Create folders: `dummy/` (app), `docs/`, `samples/`, `scripts/`.
-3. Move generated CSVs → `samples/`; move `Learnings.md` → `docs/`;
-   move `explore_switchportal_api.py` → `scripts/`; remove `__pycache__/`.
-4. Write this plan to `plan.md` in the project root (single source of truth).
+## 2. Hard Telecom & Safety Rules (Non-Negotiable)
 
-## 3. Architecture (Dummy v1 — local Windows)
+1. **Development Test Trunk:** **`BTCL TNT TRUNK`** (Trunk ID `87`). Live testing is strictly restricted to this trunk. No automated writes may target any other trunk without explicit human approval.
+2. **Dry-Run by Default:** Every write action defaults to dry-run simulation. Actual modifications to the switch require an explicit commit action from the dashboard or `--commit` on the CLI.
+3. **Approval Gating:** A trunk must be explicitly approved (`approved = 1`) by an operator before live deck assignment is permitted.
+4. **Exact Rate Precision (Zero Floating-Point Drift):** Rates must be processed and stored as **exact text strings** (`dtype=str` in pandas). Never parse rates as Python `float` or write formatted floats back. Use Python `Decimal` strictly for numerical comparisons.
+5. **Canonical 10-Column Output Template:**
+   ```
+   prefix,destination,inter_rate,intra_rate,indeterminate_rate,connect_fee,init_duration,increment,grace_time,effective_date
+   ```
+   - `destination`: Literal `"NANPA"`.
+   - `indeterminate_rate`: If omitted by carrier, `indeterminate_rate = MAX(inter_rate, intra_rate)` (compared as `Decimal`, outputting the exact original string of the larger value).
+   - `connect_fee`: Carrier value if present, else `"0"`.
+   - `init_duration` / `increment`: Carrier value if present, else default `"12"` and `"6"`.
+   - `grace_time`: Carrier value if present, else empty string `""` (blank).
+   - `effective_date`: Normalized to ISO `YYYY-MM-DD` if present in file or email; otherwise blank.
+6. **Deck Naming Standard:**
+   - Format: `[Carrier] [Trunk] [MM/DD/YYYY]` (e.g. `BTCL TNT 11/14/2026`).
+   - Trailing `"TRUNK"` or `"Trunk"` is stripped from the trunk name before appending the date.
+   - Filenames for converted decks replace slashes with underscores (`BTCL TNT 11_14_2026.csv`).
+7. **Two-Step Provisioning Separation:**
+   - **Step 1 (Upload):** Creates the deck with `"lrn_billing": true` and imports the rate CSV. Allowed on any trunk because it creates an isolated, unassigned deck with zero billing impact.
+   - **Step 2 (Assign):** Points the carrier trunk's active routing to the uploaded rate deck. Strictly gated behind human trunk approval and developer guards.
+8. **Rollback Guarantee:** Before assigning a deck to a trunk, the engine snapshots the trunk's currently active `rate_deck_id`. The operator can instantly rollback with one click if unexpected billing anomalies arise.
 
-Stack: **Python 3.14 + requests + SQLite + Flask (local web dashboard) +
-DeepSeek (optional LLM for column mapping) + `.bat` launcher.**
+---
 
-Windows-first, double-click to start, interaction happens on a browser
-dashboard (not the terminal). Terminal is used only to print the local URL.
+## 3. Switch Portal API Integration (Verified)
 
-Components:
+All switch interaction occurs directly over the JSON REST API (`/api/admin/v1/...`). Web scraping and Playwright browser emulation are completely decommissioned.
 
-1. **Email reader** — IMAP inbox: fetch forwarded emails, extract CSV
-   attachments and/or download links. (`imaplib` + `email` stdlib.)
-2. **Switch client** — wraps the portal admin API (auth, carriers/trunks,
-   create deck, upload rates, job polling).
-3. **Converter** — carrier CSV → switch CSV (rules + DeepSeek fallback).
-4. **Store** — SQLite, single local DB holding carriers, trunks, decks,
-   files, jobs, assignments.
-5. **Dashboard** — Flask web app: upload/mapping, upload-vs-assign steps,
-   UTC activation scheduling, job/import status.
-6. **Scheduler** — background thread checks the DB for due assignments and
-   fires the activation at the scheduled UTC time.
+* **Base URL:** `https://switchportal.instacall.digital`
+* **Authentication:** `POST /api/admin/v1/session/login` with `{"username": "...", "password": "..."}`. Returns session cookies (`__Host-nx_adm`) and Bearer token.
+* **Carriers Discovery:** `GET /api/admin/v1/carriers`
+* **Trunks Discovery:** `GET /api/admin/v1/carrier-trunks?limit=1000` (provides `id`, `name`, `tech_prefix`, `enabled`, and current `rate_deck_id`).
+* **Rate Decks List:** `GET /api/admin/v1/rate-decks`
+* **Create Deck:** `POST /api/admin/v1/rate-decks`
+  ```json
+  {
+    "name": "BTCL TNT 11/14/2026",
+    "type": "carrier",
+    "currency": "USD",
+    "mode": "npanxx",
+    "description": "BTCL TNT",
+    "enabled": true,
+    "lrn_billing": true
+  }
+  ```
+* **Upload Rates (Async Import):** `POST /api/admin/v1/rate-decks/{deck_id}/rates/import` (multipart CSV). Returns `202 Accepted` with `job.id`.
+* **Poll Import Status:** `GET /api/admin/v1/jobs/{job_id}` until `state == "done"`. Verifies `errors == 0`.
+* **Assign Deck to Trunk:** `PATCH /api/admin/v1/carrier-trunks/{trunk_id}` with `{"rate_deck_id": deck_id}`.
+* **Verify Assignment:** Read trunk cost-deck badge or `rate_deck_id` to confirm exact match.
+* **Rollback Assignment:** `PATCH /api/admin/v1/carrier-trunks/{trunk_id}` with `{"rate_deck_id": previous_deck_id}`.
+* **Delete / Orphan Cleanup:** `DELETE /api/admin/v1/rate-decks/{deck_id}`. Automatically removes unassigned decks created by failed uploads.
 
-### VPS consideration
+---
 
-On a VPS nobody watches stdout, so Dummy logs to **files** (`logs/dummy.log`)
-and exposes status via the dashboard + SQLite. The dashboard is the primary
-output surface in both local and VPS modes; CLI prints only are avoided.
+## 4. UI/UX Design: Simple, Minimalist & Beautiful Dashboard
 
-## 4. Switch API contract (already verified)
+The dashboard is the primary interface for operators. It must be clean, elegant, distraction-free, and visually transparent.
 
-- Base: `https://switchportal.instacall.digital`, prefix `/api/admin/v1`.
-- **Auth:** `POST /api/admin/v1/session/login` with
-  `{"username","password"}` → sets `__Host-nx_adm` cookie. (Alt:
-  `Authorization: Bearer nvx_adm_...`.)
-- **Create deck:** `POST /api/admin/v1/rate-decks` with
-  `{name, type, currency, mode, description, enabled, lrn_billing}` → `201`
-  `{id, name, reload_pushed}`. Name = `[Carrier] [Trunk] [Date MM/DD/YYYY]`,
-  and **`lrn_billing` must be true**.
-- **Upload rates (CSV):** `POST /api/admin/v1/rate-decks/{id}/rates/import`,
-  multipart field **`file`** → `202` job, poll `GET /api/admin/v1/jobs/{id}`
-  until `state == "done"`; result has `imported`/`errors`/`replaced`.
-- **Single/bulk rates:** `POST .../rates` (JSON, `prefix` required, money is
-  numeric) and `POST .../rates/bulk` (`{"rows":[...]}`).
-- **Carriers/trunks:** parse `https://switchportal.instacall.digital/carriers`
-  (boxes with `Trunks` links `carrier_trunks.php?id=X`) — plain `requests`
-  scraping is enough; no Playwright needed for discovery.
-- **Template:** `rate_deck_upload.php?id=37&template=1`.
+### 4.1 Aesthetic & Visual Principles
+* **Design Language:** Modern Scandinavian minimalism — subtle borders (`1px solid #E2E8F0`), generous whitespace, refined typography (Inter / system sans-serif), and soft elevation shadows.
+* **Color Palette:**
+  - **Canvas & Surface:** Light stone / slate background (`#F8FAFC`), crisp white cards (`#FFFFFF`).
+  - **Primary Brand / Action:** Deep Indigo (`#4F46E5`), Hover Indigo (`#4338CA`).
+  - **Status Accents:**
+    - `Ready / Dry-Run`: Soft Emerald (`#ECFDF5` bg, `#059669` text)
+    - `Uploaded`: Soft Cyan (`#ECFEFF` bg, `#0891B2` text)
+    - `Assigned`: Soft Violet (`#F5F3FF` bg, `#7C3AED` text)
+    - `Needs Action / Mappings`: Soft Amber (`#FFFBEB` bg, `#D97706` text)
+    - `Error / Failed`: Soft Rose (`#FFF1F2` bg, `#E11D48` text)
+* **Dark Console Live Drawer:** Bottom-anchored or overlay console (`#0F172A` dark slate) streaming real-time log lines with Monospace font (`JetBrains Mono` / `Consolas`) during background actions (Scan, Convert, Upload, Assign). Automatically dismisses or collapses upon job completion.
 
-## 5. Conversion rules (carrier CSV → switch CSV)
+### 4.2 Dashboard Layout & Information Architecture
 
-Switch columns (order matters):
-`Prefix, Destination, Inter Rate, Intra Rate, Indeterminate Rate, Connect Fee,
-Init Duration, Increment, Grace Time`
+```
+┌─────────────────────────────────────────────────────────────────────────────────┐
+│  INSTACALL  •  Dummy Rate Deck Engine                     [Sync Trunks] [Scan]  │
+├─────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                 │
+│   [ 12 Total ]   [ 3 Mapped ]   [ 4 Dry-Run ]   [ 2 Uploaded ]   [ 3 Assigned ] │
+│                                                                                 │
+├─────────────────────────────────────────────────────────────────────────────────┤
+│  INCOMING & STAGED RATE DECKS                          [ Search... ] [ Filter ▾]│
+│  ┌───────────────────────────────────────────────────────────────────────────┐  │
+│  │ File Name          Carrier / Trunk    Effective Date   Status    Actions  │  │
+│  ├───────────────────────────────────────────────────────────────────────────┤  │
+│  │ BLC_Q4_Nov12.csv   Nuso / NOS PLAT    11/12/2026       Dry-Run   [Upload] │  │
+│  │ Fractel_Deluxe.csv Fractel / Deluxe   11/15/2026       Uploaded  [Assign] │  │
+│  │ Mystery_Decks.csv  (Select Trunk ▾)   Needs Date       Needs Map [Fix AI] │  │
+│  │ BTCL_TNT_1114.csv  BTCL TNT TRUNK     11/14/2026       Assigned  [Verify] │  │
+│  └───────────────────────────────────────────────────────────────────────────┘  │
+│                                                                                 │
+├─────────────────────────────────────────────────────────────────────────────────┤
+│  SWITCH TRUNKS INVENTORY (52 Trunks)                   [ Filter Approved Only ] │
+│  ┌───────────────────────────────────────────────────────────────────────────┐  │
+│  │ Trunk Name         Carrier    Prefix    Cost Deck           Write Status  │  │
+│  ├───────────────────────────────────────────────────────────────────────────┤  │
+│  │ BTCL TNT TRUNK     BTCL       6060      BTCL TNT 11/02/2026  Dev Trunk    │  │
+│  │ DW USA CONVO 6060  DW Telco   6060      CONVO 11/01/2026     [Approve]    │  │
+│  └───────────────────────────────────────────────────────────────────────────┘  │
+│                                                                                 │
+├─────────────────────────────────────────────────────────────────────────────────┤
+│  ACTIVITY & AUDIT TRAIL (Last 20 Actions)                                       │
+│  • 10:42 UTC - Assigned deck 'BTCL TNT 11/14/2026' (ID 188) to trunk 87        │
+│  • 10:40 UTC - Uploaded deck 'BTCL TNT 11/14/2026' (ID 188, 205,862 rates)     │
+└─────────────────────────────────────────────────────────────────────────────────┘
+```
 
-Mapping:
+### 4.3 Key Interactive UX Features
+1. **Per-Row Contextual Actions:**
+   - Unmapped row ➔ Dropdown with fuzzy-matched suggestions + "Save Mapping" button.
+   - Missing date row ➔ Inline date picker prefilled with filename date hint + "Apply".
+   - Mapped row ➔ "Convert" button.
+   - Converted row ➔ "Upload to Deck" button (shows exact deck name preview).
+   - Uploaded row ➔ "Assign to Trunk" button + "Schedule" button + "Redo" button.
+   - Assigned row ➔ "Verify" button + "Rollback" button.
+2. **Safety Confirmation Modals:**
+   - Clicking "Upload" or "Assign" triggers a concise confirmation showing Trunk Name, Target Deck Name, Row Count, and Effective Date before issuing switch requests.
+3. **Scheduled UTC Activation Widget:**
+   - On uploaded rows, operators can pick a future UTC activation date/time. The background scheduler automatically wires the deck at that exact minute without operator presence.
 
-| Switch column      | Source                                                  |
-|--------------------|---------------------------------------------------------|
-| Prefix             | carrier (normalize 6-digit NPA-NXX → prepend `1`)       |
-| Destination        | always `NANPA`                                          |
-| Inter Rate         | carrier                                                 |
-| Intra Rate         | carrier                                                 |
-| Indeterminate Rate | carrier, else `MAX(inter, intra)`                       |
-| Connect Fee        | template default (`0.000000`)                           |
-| Init Duration      | default `12`                                            |
-| Increment          | default `6`                                             |
-| Grace Time         | **blank** (empty)                                       |
+---
 
-- **Short prefixes** (fewer than 7 digits after normalization) are **flagged
-  for human review**, not silently uploaded (template samples are 4-digit but
-  the validator wants 7-digit NPANXX).
-- **DeepSeek** (`deepseek-chat`) is used to (a) parse carrier/trunk/date from
-  arbitrary filenames and (b) map unknown carrier headers → switch columns.
-  Needs `DEEPSEEK_API_KEY` in `.env`.
+## 5. Unified System Architecture & Unified State Machine
 
-## 6. SQLite schema (initial)
+The previous duality between System A (`orchestrator.py`, `pending` table) and System B (`engine.py`, `deck_jobs` table) is unified into a single coherent system.
 
-- `carriers(id, name, switch_id, UNIQUE(name))`
-- `trunks(id, carrier_id, name, switch_trunk_id, UNIQUE(carrier_id,name))`
-- `rate_decks(id, switch_deck_id, carrier, trunk, name, effective_date,
-  status, created_at)`
-- `files(id, filename, path, carrier, trunk, detected_date, status)`
-- `jobs(id, switch_job_id, deck_id, kind, state, result_json, created_at)`
-- `assignments(id, deck_id, trunk_id, scheduled_at_utc, status, fired_at)`
+### 5.1 Unified State Machine (`deck_jobs`)
 
-## 7. End-to-end workflow
+```mermaid
+stateDiagram-v2
+    [*] --> received: Dropped in inbox/ or Received via IMAP
+    
+    received --> needs_mapping: Trunk or columns unknown
+    received --> needs_date: Effective date missing
+    received --> dry_run: Auto-mapped & Validated Clean
+    received --> validation_error: Invalid prefixes or bad rates
+    received --> needs_review: Rate jump >20% or row drop >5%
+    
+    needs_mapping --> dry_run: Operator / AI maps columns
+    needs_date --> dry_run: Operator applies date
+    needs_review --> dry_run: Operator acknowledges warnings
+    
+    dry_run --> uploading: Operator clicks "Upload"
+    uploading --> uploaded: Switch creates deck & imports rates
+    uploading --> failed: Switch import error (Auto orphan cleanup)
+    
+    uploaded --> dry_run: Redo Upload (Deletes unassigned deck)
+    uploaded --> scheduled: Operator sets UTC activation time
+    scheduled --> assigning: Scheduled time arrived
+    uploaded --> assigning: Operator clicks "Assign"
+    
+    assigning --> assigned: Trunk patched & cost badge verified
+    assigning --> failed: Trunk patch failed
+    
+    assigned --> rolled_back: Operator clicks "Rollback"
+```
 
-1. **Ingest** — read inbox / watch a local `inbox/` folder; download CSV.
-2. **Detect** — parse filename → carrier, trunk, effective date (DeepSeek if
-   not parseable by rules).
-3. **Match** — compare against trunks in SQLite (seeded from the switch).
-   Ambiguous/missing trunk → surface on dashboard for human decision.
-4. **Convert** — run converter → switch-format CSV.
-5. **Create deck** — `POST /rate-decks` with the trunk+date name, LRN billing
-   on; store returned `{id, name, reload_pushed}`.
-6. **Upload (step 1)** — `POST .../rates/import` with the converted CSV;
-   poll the job; record `imported`/`errors`.
-7. **Assign (step 2)** — map deck → trunk (separate explicit action, never
-   auto-merged with upload).
-8. **Schedule** — user sets a UTC activation time on the dashboard.
-9. **Activate** — scheduler fires the assignment at that time.
+---
 
-The **upload** and **assign** steps stay separate by design (two dashboard
-buttons, two DB records).
+## 6. Target Project Structure
 
-## 8. Dashboard (the primary UI)
+```
+Dummy/
+├── .env.example
+├── .gitignore
+├── README.md
+├── plan.md                       # Single Source of Truth (This File)
+├── AGENTS.md                     # Telecom Business Specs & Locked Rules
+├── ARCHITECTURE.md               # Historical Working Context & Architecture Log
+├── DEPLOY.md                     # Deployment Guide (Windows Desktop & Linux VPS)
+├── Dockerfile                    # Containerization for VPS Deployment
+├── docker-compose.yml            # Unified Compose (App + Caddy TLS)
+├── start.bat                     # Double-click launcher for Windows desktop
+├── requirements.txt              # Production dependencies
+│
+├── dummy/                        # Unified Python Application
+│   ├── __init__.py
+│   ├── config.py                 # Central environment & path settings
+│   ├── cli.py                    # Unified CLI command suite (dummyctl)
+│   │
+│   ├── domain/                   # Pure Telecom Domain Logic (Zero Network I/O)
+│   │   ├── cleaner.py            # Messy CSV/XLSX/ZIP reader, BOM & comment stripping
+│   │   ├── mapper.py             # 10-column canonical template mapping & MAX rates
+│   │   ├── validator.py          # 7-digit NPANXX, positive rates, jump & drop checks
+│   │   └── matcher.py            # Rapidfuzz tech prefix & trunk name matching
+│   │
+│   ├── adapters/                 # Ingestion & External Integrations
+│   │   ├── portal.py             # Switch REST API client (login, decks, import, trunks)
+│   │   ├── mailbox.py            # IMAP client & forward header unwrapping
+│   │   ├── directory.py          # Local inbox drop folder watcher
+│   │   ├── ai_mapping.py         # Bounded DeepSeek column mapping heuristics
+│   │   └── notify.py             # Outbound alerts (Console, SMTP, Webhooks)
+│   │
+│   ├── storage/                  # SQLite Persistence & Migrations
+│   │   ├── database.py           # SQLite connection, WAL mode, transaction context
+│   │   └── repository.py         # Unified query & state repository
+│   │
+│   ├── services/                 # Business Workflows
+│   │   ├── pipeline.py           # Pipeline service (clean -> map -> validate)
+│   │   ├── provisioning.py       # Switch provisioning (upload, assign, verify, rollback)
+│   │   └── scheduler.py          # UTC activation scheduler service
+│   │
+│   └── web/                      # Minimalist Modern Web Interface
+│       ├── app.py                # FastAPI ASGI application with lifespan management
+│       ├── routes.py             # Dashboard, API, SSE console streaming endpoints
+│       ├── static/               # Minimalist CSS, JS, Favicon
+│       └── templates/            # Minimalist Jinja2 templates (dashboard.html, console.html)
+│
+├── tests/                        # Comprehensive Pytest Suite
+│   ├── conftest.py               # Shared offline test fixtures & mock switch
+│   ├── fixtures/                 # Real carrier decks (BLC, Fractel, CONVO, ANI)
+│   ├── test_domain.py            # Cleaner, mapper, and validator tests
+│   ├── test_provisioning.py      # Upload, assign, verify, and rollback tests
+│   └── test_web.py               # API and dashboard tests (ASGI transport)
+│
+├── inbox/                        # Drop folder for incoming rate decks (Git-ignored)
+└── data/                         # Persistent runtime files (Git-ignored)
+    ├── dummy.db                  # Primary SQLite Database (WAL mode)
+    ├── trunks.csv                # Local cache of switch trunks inventory
+    ├── archive/                  # Immutable storage of raw original rate decks
+    └── audit.jsonl               # Append-only JSONL audit log
+```
 
-Local Flask app, launched by a double-click `.bat` that starts the server and
-opens `http://127.0.0.1:5000`. Pages:
+---
 
-- **Inbox/Files** — incoming rate decks + detected metadata + status.
-- **Mapping** — resolve trunk matches (human override when unclear).
-- **Convert** — preview converted rows before writing.
-- **Decks** — created rate decks + upload status + job progress.
-- **Assign** — pick deck + trunk, set UTC activation time.
-- **Logs** — tail of `logs/dummy.log`.
+## 7. Unified Database Schema (`dummy.db`)
 
-No CLI interaction; all decisions on the dashboard.
+```sql
+PRAGMA journal_mode=WAL;
+PRAGMA busy_timeout=5000;
 
-## 9. Resolved decisions & remaining open items
+-- Carriers on switch
+CREATE TABLE IF NOT EXISTS carriers (
+    carrier_id INTEGER PRIMARY KEY,
+    carrier_name TEXT NOT NULL
+);
 
-Resolved:
-- `grace_time` → blank.
-- `init_duration=12`, `increment=6` → keep as defaults.
-- No CAPTCHA on upload.
-- Carrier discovery via `requests` scraping `/carriers`, not Playwright.
-- Indeterminate Rate default → `MAX(inter, intra)`.
+-- Trunks on switch
+CREATE TABLE IF NOT EXISTS trunks (
+    trunk_id INTEGER PRIMARY KEY,
+    carrier_id INTEGER NOT NULL REFERENCES carriers(carrier_id),
+    trunk_name TEXT NOT NULL,
+    tech_prefix TEXT DEFAULT '',
+    status TEXT DEFAULT 'Active',
+    cost_deck TEXT DEFAULT '',
+    approved INTEGER DEFAULT 0,
+    approved_at TEXT,
+    approved_by TEXT,
+    header_aliases TEXT DEFAULT '{}',
+    name_aliases TEXT DEFAULT '[]'
+);
 
-Still open:
-- Portal IP restriction — must be tested when Dummy runs from a VPS.
-- Need one **real full carrier deck** for final acceptance test.
-- Email mailbox credentials / IMAP host for the inbox Dummy reads.
+-- Carrier sender email domains for routing
+CREATE TABLE IF NOT EXISTS carrier_senders (
+    domain TEXT PRIMARY KEY,
+    carrier_id INTEGER NOT NULL REFERENCES carriers(carrier_id)
+);
 
-## 10. Build order (milestones)
+-- Unified rate deck processing jobs
+CREATE TABLE IF NOT EXISTS deck_jobs (
+    job_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_type TEXT NOT NULL,           -- 'directory', 'email', 'manual'
+    source_id TEXT UNIQUE NOT NULL,      -- Hash of file or email Message-ID
+    file_path TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    trunk_id INTEGER REFERENCES trunks(trunk_id),
+    status TEXT NOT NULL,                -- 'received','needs_mapping','needs_date','dry_run',
+                                         -- 'validation_error','needs_review','uploaded','assigned','rolled_back'
+    effective_date TEXT,                 -- ISO YYYY-MM-DD
+    date_hint TEXT,
+    date_source TEXT DEFAULT 'none',
+    rows INTEGER DEFAULT 0,
+    changes INTEGER DEFAULT 0,
+    converted_path TEXT,
+    suggested_aliases TEXT,
+    validation_issues TEXT DEFAULT '[]',
+    
+    -- Provisioning metadata
+    deck_id INTEGER,
+    deck_name TEXT,
+    deck_created_at TEXT,
+    previous_deck_id INTEGER,            -- Snapshot of trunk's prior deck for rollback
+    scheduled_at_utc TEXT,               -- ISO UTC timestamp for future activation
+    assigned_at TEXT,
+    notes TEXT,
+    
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 
-1. `git init` + `engine` branch + directory reorganization + write `plan.md`.
-2. `switch_client.py` (auth, carriers/trunks, create deck, upload, job poll).
-3. `converter.py` (rules + DeepSeek fallback) + unit tests on the two samples.
-4. `store.py` (SQLite schema + seed trunks from the switch).
-5. Email ingestion module (IMAP + attachment/link extraction).
-6. Flask dashboard + `.bat` launcher.
-7. Two-step upload/assign + UTC scheduler + file logging.
-8. End-to-end run with `BTCL TNT TRUNK` as the test trunk.
+-- Append-only audit trail
+CREATE TABLE IF NOT EXISTS audit_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER,
+    trunk_id INTEGER,
+    event TEXT NOT NULL,                 -- 'scan','convert','upload','assign','rollback','approve'
+    actor TEXT NOT NULL,                 -- 'operator', 'scheduler', 'cli'
+    details TEXT NOT NULL,               -- JSON payload
+    created_at TEXT NOT NULL
+);
+```
 
-## 11. Final Core Engine — how I'll build it
+---
 
-### Current state (done + verified)
+## 8. Implementation Roadmap
 
-The folder-first engine is complete and the portal client is **`requests`-based
-(no Playwright/Chromium)**: `engine.py sync/scan/map/run/upload/assign`, the
-localhost dashboard (`engine_web.py` + `start.bat`), SQLite (`store.py`),
-conversion (`cleaner/mapper/validator`), DeepSeek column mapping
-(`mapping_agent.py` / `email_llm.py`), trunk matching (`trunk_matcher.py`).
-`pytest` → **200 passed**; live create → upload → read → delete verified.
+### Phase 1 — Immediate Stabilization & Test Unfreezing
+- Eliminate unconditional thread start on module import in [engine_web.py](file:///G:/Workspace/Learn_Dev/Dummy/engine_web.py#L886).
+- Transition tests from Starlette `TestClient` to `httpx.AsyncClient(transport=ASGITransport(app=app))` to prevent Windows loopback socket deadlocks in sandboxed/offline environments.
+- Verify `pytest` runs completely green and finishes in <20s.
 
-Corrections to earlier notes: the dashboard stack is **FastAPI + Jinja** (not
-Flask), and carriers/trunks come from the **JSON API**
-(`/api/admin/v1/carriers`, `/api/admin/v1/carrier-trunks`), not HTML scraping.
+### Phase 2 — Database Schema Consolidation
+- Deploy unified SQLite schema with migration check.
+- Deprecate separate `pending` table; map all workflow operations to `deck_jobs`.
+- Create clean repository class in `dummy/storage/repository.py`.
 
-### Remaining work to reach the "final" spec
+### Phase 3 — Core Pipeline & Provisioning Unification
+- Consolidate [engine.py](file:///G:/Workspace/Learn_Dev/Dummy/engine.py) and [orchestrator.py](file:///G:/Workspace/Learn_Dev/Dummy/orchestrator.py) into unified services (`dummy/services/pipeline.py`, `dummy/services/provisioning.py`).
+- Implement one-click **Rollback Assignment** restoring `previous_deck_id`.
+- Ensure deck naming strictly enforces `[Carrier] [Trunk] [MM/DD/YYYY]` with trailing "TRUNK" stripped.
 
-Two gaps vs. the latest Core Engine notes:
+### Phase 4 — Minimalist & Beautiful Dashboard Delivery
+- Upgrade `templates/engine.html` and styling into the clean, minimalist aesthetic described in Section 4.
+- Integrate intuitive per-row actions, live streaming console drawer, confirmation modals, and the UTC scheduler widget.
+- Unify [launcher.py](file:///G:/Workspace/Learn_Dev/Dummy/launcher.py) / [start.bat](file:///G:/Workspace/Learn_Dev/Dummy/start.bat) to launch the refined UI directly.
 
-**A. Deck naming → `[Carrier] [Trunk] [MM/DD/YYYY]`** (e.g. `BTCL TNT 11/14/2026`)
+### Phase 5 — Deployment Modernization (Docker & VPS)
+- Update [Dockerfile](file:///G:/Workspace/Learn_Dev/Dummy/Dockerfile) and [docker-compose.yml](file:///G:/Workspace/Learn_Dev/Dummy/docker-compose.yml) to deploy the unified application.
+- Prune obsolete [parse.py](file:///G:/Workspace/Learn_Dev/Dummy/parse.py) and remove unused dependencies from [requirements.txt](file:///G:/Workspace/Learn_Dev/Dummy/requirements.txt).
+- Live verification of upload, assign, and rollback on `BTCL TNT TRUNK`.
 
-1. `config.py` — change `DECK_NAME_DATE_FORMAT` default `%m_%d_%Y` → `%m/%d/%Y`.
-2. `upload.py build_deck_name()` — strip a trailing `TRUNK`/`Trunk` word from
-   the trunk name before appending the date, so `BTCL TNT TRUNK` →
-   `BTCL TNT 11/14/2026`.
-3. `engine.py convert_job()` — the deck *name* keeps slashes, but the converted
-   CSV *filename* must be filesystem-safe, so sanitize `/` → `_` when writing
-   `data/…/<deck_name>.csv`.
+---
 
-**B. UTC scheduled activation** (assign the deck at a user-set UTC time)
+## 9. Verification & Quality Gates
 
-1. `store.py` — add `scheduled_at_utc TEXT` to `deck_jobs` (same ALTER-migration
-   pattern already used there).
-2. `engine.py`
-   - `schedule_activation(store, job_id, utc_iso)` — validate + persist the UTC
-     time on an `uploaded` job (a future `scheduled_at_utc` = "scheduled";
-     status otherwise stays `uploaded`).
-   - `activate_due(store, portal)` — find `uploaded` jobs where
-     `scheduled_at_utc <= now_utc` and run the existing `assign_job` on them.
-   - CLI: `python engine.py schedule --job N --at "<ISO UTC>"` and
-     `python engine.py activate` (fire anything due).
-3. `engine_web.py` — add a **Schedule activation** form on uploaded rows
-   (`POST /schedule/{job_id}` with a UTC datetime) and a background thread that
-   calls `activate_due` every 60s so the dashboard fires it automatically.
-
-### Verification
-
-- Extend the offline tests: `build_deck_name` strips `TRUNK` + slash date;
-  `schedule_activation` + `activate_due` (with `FakePortal`) fire only when due.
-- Live: on `BTCL TNT TRUNK`, upload a small deck, schedule activation ~1–2 min
-  in the future, and confirm the engine assigns it at that time (and skips it
-  before then).
+1. **Deterministic Conversion Proof:**
+   - Real carrier fixtures (`BLC`, `Fractel`, `CONVO`, `Dial World 6060`, `ANI`) must convert cleanly.
+   - Exact text string rate preservation: `assert converted_df["inter_rate"].tolist() == original_inter_rates`.
+   - NPANXX 7-digit normalization must be verified.
+2. **Provisioning Isolation Proof:**
+   - Step 1 (Upload) creates deck and verifies rates via `/jobs/{id}` polling without altering trunk routing.
+   - Failed upload triggers immediate `delete_rate_deck` orphan cleanup.
+   - Step 2 (Assign) updates trunk routing and verifies cost-deck badge.
+   - Rollback action restores the trunk's previous rate deck and confirms badge reversion.
+3. **Automated Offline Test Suite:**
+   - Entire test suite must run 100% offline with zero live portal or mailbox access, finishing in <25 seconds.

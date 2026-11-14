@@ -108,6 +108,41 @@
   });
 
   /* ------------------------------------------------------------------ */
+  /* segmented view tabs                                                */
+  /* ------------------------------------------------------------------ */
+  (function () {
+    var tabBtns = Array.prototype.slice.call(document.querySelectorAll(".tab-btn[data-tab]"));
+    if (!tabBtns.length) return;
+
+    var TAB_KEY = "dummy.active_tab";
+    function setTab(tabId) {
+      tabBtns.forEach(function (btn) {
+        var match = btn.getAttribute("data-tab") === tabId;
+        btn.classList.toggle("is-active", match);
+        btn.setAttribute("aria-selected", match ? "true" : "false");
+      });
+      document.querySelectorAll(".tab-pane").forEach(function (pane) {
+        pane.hidden = pane.id !== tabId;
+      });
+      try { localStorage.setItem(TAB_KEY, tabId); } catch (e) { /* ignore */ }
+    }
+
+    tabBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        setTab(btn.getAttribute("data-tab"));
+      });
+    });
+
+    var savedTab = "decks-view";
+    try { savedTab = localStorage.getItem(TAB_KEY) || "decks-view"; } catch (e) {}
+    if (document.getElementById(savedTab)) {
+      setTab(savedTab);
+    } else {
+      setTab("decks-view");
+    }
+  })();
+
+  /* ------------------------------------------------------------------ */
   /* light / dark theme toggle                                           */
   /* ------------------------------------------------------------------ */
   (function () {
@@ -197,7 +232,42 @@
     if (dClose) dClose.hidden = false;
     if (consoleToggle) consoleToggle.classList.remove("is-live");
     if (tBar) { tBar.style.transitionDuration = "0s"; tBar.style.width = "0%"; }
-    setTimeout(function () { window.location.reload(); }, 950);
+    if (dBody) {
+      var tail = (status === "done")
+        ? "\nJob complete. Refreshing the dashboard view…"
+        : "\nJob finished with issues. Review the status column before retrying.";
+      dBody.textContent += tail;
+      dBody.scrollTop = dBody.scrollHeight;
+    }
+    setTimeout(function () { refreshDashboard(); }, 500);
+  }
+
+  function replacePanel(selector, html) {
+    if (!html) return;
+    var parser = new DOMParser();
+    var doc = parser.parseFromString(html, "text/html");
+    var next = doc.querySelector(selector);
+    if (!next) return;
+    var current = document.querySelector(selector);
+    if (!current) return;
+    current.replaceWith(next);
+  }
+
+  function refreshDashboard() {
+    fetch(window.location.pathname, { headers: { "Accept": "text/html" } })
+      .then(function (r) { return r.text(); })
+      .then(function (html) {
+        if (!html) return;
+        replacePanel("#files", html);
+        var kpiBox = document.querySelector(".kpis");
+        var nextKpis = new DOMParser().parseFromString(html, "text/html").querySelector(".kpis");
+        if (kpiBox && nextKpis) kpiBox.replaceWith(nextKpis);
+        var flashBox = document.querySelector(".flashes");
+        var nextFlashes = new DOMParser().parseFromString(html, "text/html").querySelector(".flashes");
+        if (flashBox && nextFlashes) flashBox.replaceWith(nextFlashes);
+        if (typeof apply === "function") apply();
+      })
+      .catch(function () { /* keep the page usable */ });
   }
 
   function poll() {
@@ -229,6 +299,11 @@
       else if (drawer && !drawer.hidden) { closeDrawer(); }
       else { openDrawer("Console"); if (dBody) dBody.textContent = "No active job. Actions you run will stream here."; if (dFoot) dFoot.textContent = "Idle"; if (dSpin) dSpin.style.display = "none"; }
     });
+  }
+
+  var refreshButton = document.getElementById("refreshDashboardBtn");
+  if (refreshButton) {
+    refreshButton.addEventListener("click", function () { refreshDashboard(); });
   }
 
   /* ------------------------------------------------------------------ */

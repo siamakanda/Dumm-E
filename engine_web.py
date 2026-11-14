@@ -107,6 +107,23 @@ def _mtime_ago(path: Path) -> str:
     return f"{int(secs // 86400)}d ago"
 
 
+def _job_status_reason(job: dict) -> str:
+    """Return a short operator-facing explanation for a blocked or incomplete job."""
+    status = (job.get("status") or "").lower()
+    reasons = {
+        "needs_mapping": "No reliable mapping for this deck. Use Fix with AI or add header aliases before converting.",
+        "needs_date": "Set a valid effective date before upload.",
+        "validation_error": "Converted rows failed validation. Review the issues before trying again.",
+        "failed": "The action failed. Review the job log and fix the root cause before retrying.",
+        "unmapped": "This deck has not been mapped to a trunk yet.",
+        "mapped": "The deck is mapped and ready for conversion.",
+        "dry_run": "The deck has converted cleanly and is ready for review.",
+        "uploaded": "The deck is uploaded on the switch; assign it to the trunk when ready.",
+        "assigned": "This deck is already assigned to a switch trunk.",
+    }
+    return reasons.get(status, "")
+
+
 def _flag_job(job: dict) -> dict:
     """Attach staleness flags used by the dashboard (dates are never acted on here)."""
     job["stale_date"] = False
@@ -127,6 +144,7 @@ def _flag_job(job: dict) -> dict:
                                         and when < dt.datetime.now(dt.timezone.utc))
         except Exception:
             job["scheduled_overdue"] = False
+    job["status_reason"] = _job_status_reason(job)
     return job
 
 
@@ -261,7 +279,7 @@ class _JobManager:
             return items
 
 
-def create_app(*, db_path=None, secret=None) -> FastAPI:
+def create_app(*, db_path=None, secret=None, enable_scheduler: bool = True) -> FastAPI:
     db_path = str(db_path or config.DB_PATH)
     secret_key = secret or config.SESSION_SECRET or "dev-insecure-change-me"
 
@@ -870,8 +888,10 @@ def create_app(*, db_path=None, secret=None) -> FastAPI:
                            item.get("reason") or item.get("error") or "")
 
     def _scheduler_loop():
-        while True:
+        while not getattr(app.state, "stop_scheduler", False):
             time.sleep(60)
+            if getattr(app.state, "stop_scheduler", False):
+                break
             try:
                 store = Store.open(db_path)
                 try:
@@ -883,7 +903,9 @@ def create_app(*, db_path=None, secret=None) -> FastAPI:
             except Exception:
                 log.exception("scheduler pass failed")
 
-    threading.Thread(target=_scheduler_loop, daemon=True, name="dummy-scheduler").start()
+    app.state.stop_scheduler = False
+    if enable_scheduler and not os.getenv("PYTEST_CURRENT_TEST"):
+        threading.Thread(target=_scheduler_loop, daemon=True, name="dummy-scheduler").start()
 
     return app
 

@@ -489,6 +489,24 @@ def test_engine_web_dashboard_and_map(tmp_path):
     check.close()
 
 
+def test_engine_web_dashboard_shows_clear_block_reasons(tmp_path):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    job_id = store.add_job("file:needs-date", file_path="needs-date.csv", file_name="needs-date.csv")
+    store.update_job(job_id, status="needs_date")
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    page = client.get("/")
+
+    assert page.status_code == 200
+    assert "Set a valid effective date before upload." in page.text
+    assert "Refresh status" in page.text
+
+
 def test_engine_web_assign_refuses_unapproved_trunk(tmp_path):
     """Assign must not launch a browser for a trunk it will refuse."""
     import engine_web

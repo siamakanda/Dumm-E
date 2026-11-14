@@ -64,6 +64,10 @@
       <p>Drop rate decks in <code>inbox/</code>, map each to a trunk, convert &amp; validate, then upload the deck and assign it to the trunk. Writes touch live billing only at <strong>Assign</strong>.</p>
     </div>
     <div class="head-actions">
+      <button type="button" class="btn" id="refreshDashboardBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v6h6M20 20v-6h-6"/><path d="M20 9A8 8 0 0 0 6 6M4 15a8 8 0 0 0 14 3"/></svg>
+        Refresh status
+      </button>
       <form class="inline" method="post" action="/sync">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <button class="btn">
@@ -137,6 +141,29 @@
     </button>
   </section>
 
+  <nav class="view-tabs" role="tablist" aria-label="Dashboard sections">
+    <button type="button" class="tab-btn is-active" data-tab="decks-view" role="tab" aria-selected="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+      Rate Decks
+      <span class="tab-badge">{{ total_jobs }}</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="trunks-view" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+      Switch Trunks
+      <span class="tab-badge">{{ trunks | length }}</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="history-view" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      Audit &amp; History
+      <span class="tab-badge">{{ audit | length }}</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="activity-view" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+      Recent Activity
+    </button>
+  </nav>
+
+  <div class="tab-pane" id="decks-view">
   <div class="dropzone" id="dropzone" role="button" tabindex="0"
        data-action="/inbox/upload" data-csrf="{{ csrf }}"
        aria-label="Drop rate decks here or browse">
@@ -260,6 +287,7 @@
                               .get(job.status, job.status) %}
             <span class="st st-{{ job.status }}"><span class="dot"></span>{{ st_label }}</span>
             {% if job.notes %}<div class="note" title="{{ job.notes }}">{{ job.notes }}</div>{% endif %}
+            {% if job.status_reason %}<div class="status-detail">{{ job.status_reason }}</div>{% endif %}
             {% if job.deck_name %}
             <div class="cell-meta">
               {% if job.deck_id %}<span class="tag">deck {{ job.deck_id }}</span>{% endif %}
@@ -441,8 +469,9 @@
     </div>
     {% endif %}
   </section>
+  </div><!-- /#decks-view -->
 
-  <div class="split">
+  <div class="tab-pane" id="trunks-view" hidden>
     <section class="panel registry" id="trunks">
       <div class="panel-head">
         <h2>Trunks</h2>
@@ -505,7 +534,9 @@
       <div class="empty"><h3>No trunks yet</h3><p>Click <strong>Sync trunks</strong> to read them from the switch.</p></div>
       {% endif %}
     </section>
+  </div><!-- /#trunks-view -->
 
+  <div class="tab-pane" id="history-view" hidden>
     <section class="panel history" id="history">
       <div class="panel-head">
         <h2>History</h2>
@@ -546,8 +577,9 @@
       <div class="empty"><h3>No history yet</h3><p>Uploads, assigns and redos will appear here.</p></div>
       {% endif %}
     </section>
-  </div>
+  </div><!-- /#history-view -->
 
+  <div class="tab-pane" id="activity-view" hidden>
   <section class="panel" id="activity">
     <div class="panel-head">
       <h2>Recent activity</h2>
@@ -586,6 +618,7 @@
     <div class="empty"><h3>No activity yet</h3><p>Actions you run will be recorded here, even after a reload.</p></div>
     {% endif %}
   </section>
+  </div><!-- /#activity-view -->
 </main>
 
 <div class="scrim" id="scrim" hidden></div>

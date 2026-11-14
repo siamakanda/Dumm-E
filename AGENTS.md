@@ -98,6 +98,8 @@ Python 3.11+, type hints, small functions, `pandas` (all `dtype=str`), `pydantic
 ## 8b. How to work (for the AI tool)
 1. Restate the milestone's acceptance criteria. 2. Write/extend tests first. 3. Implement. 4. Run `pytest`, fix, repeat. 5. Summarize what changed and what is still uncertain. Do not refactor unrelated modules. If a requirement conflicts with this file, **ask** instead of choosing.
 
+Visual regression check: Check for UI component clipping, cut-off text, truncated badges, or elements overflowing their container boundaries. Flag any partially visible elements as layout regressions.
+
 ## 9. Milestones & acceptance criteria
 - **M1 Trunk scraper** (v1 exists): tune `portal.py`/`parse.py` to the real pages using `data/snapshots/*.html`. Done when `python scrape_trunks.py --ids 1-120` produces a correct `data/trunks.csv` (carrier name + trunk names).
 - **M2 Cleaner + mapper + validator** (offline, no portal): `python convert.py <file> --trunk-config X -o out.csv`. Done when all 5 fixtures convert, the BLC test in section 4 passes, CONVO == Dial World on shared prefixes, and validator reports blank-row/duplicate/bad-rate cases in synthetic tests.
