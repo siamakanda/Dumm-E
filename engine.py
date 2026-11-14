@@ -32,7 +32,7 @@ from input_sources import DirectorySource
 from mapper import missing_required_columns, parse_date_from_filename, parse_effective_date, to_template
 from store import Store
 from trunk_matcher import match_trunks
-from upload import build_deck_name, build_plan, commit_allowed, find_trunk
+from upload import build_deck_name, build_plan, commit_allowed, find_trunk, safe_deck_filename
 from validator import validate
 
 log = logging.getLogger("dummy.engine")
@@ -50,23 +50,12 @@ def _audit(record: dict) -> None:
 
 def cmd_sync(store: Store, args) -> int:
     """Read carriers/trunks from the switch into the store (+ data/trunks.csv)."""
-    from parse import carrier_name, extract_carriers, extract_trunks
     from portal import Portal
 
     out_path = config.DATA_DIR / "trunks.csv"
     with Portal(headless=not args.headed) as portal:
-        ids = [c["carrier_id"] for c in extract_carriers(portal.carriers_html())]
-        print(f"discovered {len(ids)} carriers from /carriers.php")
-        rows = []
-        for cid in ids:
-            html = portal.carrier_trunks_html(cid)
-            trunks = extract_trunks(html)
-            if not trunks:
-                continue
-            name = carrier_name(html, f"carrier_{cid}")
-            for trunk in trunks:
-                rows.append({"carrier_id": cid, "carrier_name": name, **trunk})
-            print(f"  carrier {cid} ({name}): {len(trunks)} trunks")
+        rows = portal.scan_trunks()
+        print(f"discovered {len(rows)} trunks from the switch JSON API")
     fields = ["carrier_id", "carrier_name", "trunk_id", "trunk_name", "prefix", "status", "cost_deck"]
     with open(out_path, "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
@@ -196,7 +185,8 @@ def convert_job(store: Store, job: dict, *, today: dt.date | None = None) -> dic
         store.update_job(job["job_id"], status="needs_date",
                          notes=f"effective date '{job['effective_date']}' is not a valid date")
         return {"status": "needs_date"}
-    converted = path.parent / f"{deck_name}.csv"
+    safe_name = safe_deck_filename(deck_name)
+    converted = path.parent / f"{safe_name}.csv"
     frame.to_csv(converted, index=False, encoding="utf-8")
     if errors:
         log.warning("Validation failed for %s (%d error(s))", path.name, len(errors))
@@ -450,6 +440,91 @@ def assign_jobs(store: Store, portal, *, commit: bool, job_id: int | None = None
     return results
 
 
+def _parse_utc(value: str) -> dt.datetime | None:
+    """Parse an ISO-8601 UTC datetime (optional 'Z'); naive input is treated as UTC."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = dt.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def schedule_activation(store: Store, job_id: int, utc_iso: str) -> dict:
+    """Set (or clear) the UTC activation time for an uploaded deck."""
+    job = store.get_job(job_id)
+    if not job:
+        return {"job_id": job_id, "status": "failed", "error": "no such job"}
+    if job.get("status") == "assigned":
+        return {"job_id": job_id, "status": "skipped", "reason": "already assigned"}
+    if not job.get("deck_id"):
+        return {"job_id": job_id, "status": "skipped", "reason": "no uploaded deck - upload first"}
+    value = (utc_iso or "").strip()
+    if value and _parse_utc(value) is None:
+        return {"job_id": job_id, "status": "failed",
+                "error": "invalid UTC datetime - use ISO 8601 (e.g. 2026-11-14T12:00:00Z)"}
+    store.update_job(job_id, scheduled_at_utc=value or None)
+    return {"job_id": job_id, "status": "scheduled", "scheduled_at_utc": value or None}
+
+
+def due_jobs(store: Store, *, now: dt.datetime | None = None) -> list[dict]:
+    """Uploaded jobs whose scheduled activation time has arrived."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    due = []
+    for job in store.list_jobs("uploaded"):
+        scheduled = job.get("scheduled_at_utc")
+        if not scheduled:
+            continue
+        parsed = _parse_utc(scheduled)
+        if parsed is not None and parsed <= now:
+            due.append(job)
+    return due
+
+
+def activate_due(store: Store, portal, *, now: dt.datetime | None = None) -> list[dict]:
+    """Assign every uploaded deck whose scheduled activation time has arrived."""
+    return [assign_job(store, portal, job) for job in due_jobs(store, now=now)]
+
+
+def cmd_schedule(store: Store, args) -> int:
+    result = schedule_activation(store, args.job, args.at or "")
+    if result.get("status") == "scheduled":
+        when = result.get("scheduled_at_utc") or "(cleared - manual assign)"
+        print(f"job #{args.job}: activation scheduled for {when}")
+    else:
+        print(f"job #{args.job}: {result.get('status')} - "
+              f"{result.get('reason') or result.get('error') or ''}")
+    return 0
+
+
+def cmd_activate(store: Store, args) -> int:
+    due = due_jobs(store)
+    if not due:
+        print("nothing due to activate")
+        return 0
+    if not args.commit:
+        for job in due:
+            print(f"DRY RUN #{job['job_id']}: would assign deck {job.get('deck_id')} "
+                  f"{job.get('deck_name') or ''} [add --commit]")
+        return 0
+    from portal import Portal
+    with Portal() as portal:
+        results = activate_due(store, portal)
+    for item in results:
+        if item.get("status") == "assigned":
+            print(f"#{item['job_id']} {item.get('deck_name', '')}: assigned deck={item.get('deck_id')}")
+        else:
+            print(f"#{item['job_id']} {item.get('deck_name', '')}: {item['status']} "
+                  f"{item.get('reason') or item.get('error') or ''}".rstrip())
+    return 0
+
+
 def cmd_run(store: Store, args) -> int:
     results = run_mapped(store, args.job)
     if not results:
@@ -554,13 +629,19 @@ def main(argv: list[str] | None = None) -> int:
     p_redo = sub.add_parser("redo", help="delete an uploaded (unassigned) deck and reset the job")
     p_redo.add_argument("--job", type=int, required=True)
     p_redo.add_argument("--commit", action="store_true")
+    p_schedule = sub.add_parser("schedule", help="set the UTC activation time for an uploaded deck")
+    p_schedule.add_argument("--job", type=int, required=True)
+    p_schedule.add_argument("--at", help="UTC datetime (ISO 8601), e.g. 2026-11-14T12:00:00Z")
+    p_activate = sub.add_parser("activate", help="assign uploaded decks whose scheduled time has arrived")
+    p_activate.add_argument("--commit", action="store_true")
 
     args = parser.parse_args(argv)
     Path(config.INBOX_DIR).mkdir(parents=True, exist_ok=True)
     with Store.open(args.db) as store:
         return {"sync": cmd_sync, "scan": cmd_scan, "list": cmd_list,
                 "map": cmd_map, "run": cmd_run, "upload": cmd_upload,
-                "assign": cmd_assign, "redo": cmd_redo}[args.command](store, args)
+                "assign": cmd_assign, "redo": cmd_redo, "schedule": cmd_schedule,
+                "activate": cmd_activate}[args.command](store, args)
 
 
 if __name__ == "__main__":

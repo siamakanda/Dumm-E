@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS deck_jobs (
     deck_created_at TEXT,
     date_hint      TEXT,
     date_source    TEXT,
+    scheduled_at_utc TEXT,
     rows           INTEGER DEFAULT 0,
     changes        INTEGER DEFAULT 0,
     notes          TEXT,
@@ -151,6 +152,7 @@ class Store:
             "ALTER TABLE deck_jobs ADD COLUMN deck_created_at TEXT",
             "ALTER TABLE deck_jobs ADD COLUMN date_hint TEXT",
             "ALTER TABLE deck_jobs ADD COLUMN date_source TEXT",
+            "ALTER TABLE deck_jobs ADD COLUMN scheduled_at_utc TEXT",
         ):
             try:
                 self.conn.execute(statement)

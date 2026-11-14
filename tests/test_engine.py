@@ -134,6 +134,36 @@ def test_assign_twice_is_idempotent(tmp_path, monkeypatch):
     store.close()
 
 
+def test_schedule_activation_then_activate_due(tmp_path, monkeypatch):
+    import datetime as dt
+    store, job_id = _mapped_job(tmp_path, monkeypatch)
+    engine.upload_jobs(store, FakePortal(), commit=True, job_id=job_id)
+
+    past = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)).isoformat()
+    assert engine.schedule_activation(store, job_id, past)["status"] == "scheduled"
+    assert store.get_job(job_id)["scheduled_at_utc"]
+
+    portal = FakePortal()
+    results = engine.activate_due(store, portal)
+    assert len(results) == 1 and results[0]["status"] == "assigned"
+    assert store.get_job(job_id)["status"] == "assigned"
+    store.close()
+
+
+def test_schedule_future_activation_not_due_yet(tmp_path, monkeypatch):
+    import datetime as dt
+    store, job_id = _mapped_job(tmp_path, monkeypatch)
+    engine.upload_jobs(store, FakePortal(), commit=True, job_id=job_id)
+
+    future = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1)).isoformat()
+    assert engine.schedule_activation(store, job_id, future)["status"] == "scheduled"
+
+    assert engine.due_jobs(store) == []
+    assert engine.activate_due(store, FakePortal()) == []
+    assert store.get_job(job_id)["status"] == "uploaded"       # still waiting
+    store.close()
+
+
 def test_convert_needs_date_then_apply_date(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "INBOX_DIR", tmp_path / "inbox")
     monkeypatch.setattr(config, "ARCHIVE_DIR", tmp_path / "archive")
@@ -154,7 +184,7 @@ def test_convert_needs_date_then_apply_date(tmp_path, monkeypatch):
     result = engine.apply_date(store, job_id, "2026-11-13")
 
     assert result["status"] == "dry_run"
-    assert "11_13_2026" in store.get_job(job_id)["deck_name"]
+    assert "11/13/2026" in store.get_job(job_id)["deck_name"]
     store.close()
 
 

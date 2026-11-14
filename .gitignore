@@ -1,43 +1,27 @@
-# --- Secrets / environment ---------------------------------------------------
+# Secrets
 .env
-.env.*
-!.env.example
-*.pem
-*.key
 
-# --- Dummy runtime data (archives, SQLite DB, logs, scraped snapshots) -------
-data/
-.state/
-samples/
-archive/
-inbox/
-*.log
-
-# --- Python ------------------------------------------------------------------
+# Python
 __pycache__/
-*.py[cod]
-*$py.class
-*.egg-info/
-.eggs/
-build/
-dist/
+*.pyc
 .venv/
 venv/
-env/
-.mypy_cache/
-.ruff_cache/
-.pytest_cache/
-.coverage
-htmlcov/
 
-# --- Playwright --------------------------------------------------------------
-playwright-report/
-test-results/
-.ms-playwright/
+# Local data & logs
+logs/
+*.log
+*.db
+*.sqlite
+*.sqlite3
 
-# --- Editors / OS ------------------------------------------------------------
-.idea/
-.vscode/
-.DS_Store
+# Dummy runtime artifacts
+inbox/
+outbox/
+
+# Runtime data & large real sample decks
+data/
+samples/
+
+# OS
 Thumbs.db
-desktop.ini
+.DS_Store

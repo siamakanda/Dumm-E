@@ -27,7 +27,7 @@ MATCH_THRESHOLD = float(os.getenv("MATCH_THRESHOLD", "0.85"))
 
 # Portal writer (M4): the only trunk we may write to during development.
 DEV_TRUNK_NAME = "BTCL TNT TRUNK"
-DECK_NAME_DATE_FORMAT = os.getenv("DECK_NAME_DATE_FORMAT", "%m_%d_%Y")
+DECK_NAME_DATE_FORMAT = os.getenv("DECK_NAME_DATE_FORMAT", "%m/%d/%Y")
 
 # Mailbox + archive (M5)
 ARCHIVE_DIR = DATA_DIR / "archive"

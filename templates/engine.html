@@ -473,6 +473,12 @@
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <button class="btn">Verify</button>
               </form>
+              <form class="inline" method="post" action="/schedule/{{ job.job_id }}">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="text" name="scheduled_at_utc" class="datein" placeholder="2026-11-14T12:00:00Z" value="{{ job.scheduled_at_utc or '' }}">
+                <button class="btn">Schedule (UTC)</button>
+              </form>
+              {% if job.scheduled_at_utc %}<span class="tag">scheduled {{ job.scheduled_at_utc }}</span>{% endif %}
               {% else %}
               <form class="inline" method="post" action="/approve/{{ job.job_id }}"
                     data-confirm="Approve this trunk for future automatic writes?"

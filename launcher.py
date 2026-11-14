@@ -26,8 +26,7 @@ def _preflight() -> bool:
         import uvicorn  # noqa: F401
     except ImportError as exc:
         print(f"\n  Missing dependency: {exc.name}")
-        print("  Install them first:   pip install -r requirements.txt")
-        print("  (and once:  playwright install chromium )\n")
+        print("  Install them first:   pip install -r requirements.txt\n")
         return False
     return True
 

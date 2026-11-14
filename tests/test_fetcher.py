@@ -49,23 +49,15 @@ def test_download_url_writes_file(tmp_path, monkeypatch):
     assert path.read_bytes().startswith(b"prefix")
 
 
-def test_download_url_falls_back_to_browser(tmp_path, monkeypatch):
+def test_download_url_raises_when_blocked(tmp_path, monkeypatch):
+    import pytest
+
     def boom(url, **kwargs):
         raise RuntimeError("blocked")
 
     monkeypatch.setattr(fetcher.requests, "get", boom)
-    seen = {}
-
-    def fake_browser(url, dest_dir):
-        seen["url"] = url
-        out = pathlib.Path(dest_dir) / "from_browser.csv"
-        out.write_bytes(b"x")
-        return out
-
-    monkeypatch.setattr(fetcher, "download_with_browser", fake_browser)
-    path = fetcher.download_url("https://x.example/page", tmp_path, use_browser=True)
-    assert seen["url"] == "https://x.example/page"
-    assert path.name == "from_browser.csv"
+    with pytest.raises(RuntimeError):
+        fetcher.download_url("https://x.example/page", tmp_path, use_browser=True)
 
 
 def test_fetch_deck_files_unzips_nuso(tmp_path):

@@ -164,5 +164,5 @@ def test_directory_end_to_end_dry_run(tmp_path, monkeypatch):
     assert len(results) == 1
     assert results[0]["status"] == "dry_run"
     assert results[0]["trunk_id"] == 87
-    assert results[0]["deck_name"] == "BTCL TNT TRUNK 11_02_2026"
+    assert results[0]["deck_name"] == "BTCL TNT 11/02/2026"
     assert pathlib.Path(results[0]["converted_path"]).exists()

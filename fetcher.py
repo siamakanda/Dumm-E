@@ -50,42 +50,16 @@ def _filename_from_response(url: str, response) -> str:
     return safe_filename(Path(url.split("?")[0]).name or "download.bin")
 
 def download_url(url: str, dest_dir, *, use_browser: bool = False, timeout: int = 30) -> Path:
+    # `use_browser` is kept for call-site compatibility; downloads are requests-only now.
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        response = retry_call(requests.get, url, timeout=timeout, allow_redirects=True,
-                              exceptions=(requests.RequestException,), attempts=3, base_delay=0.3)
-        response.raise_for_status()
-        if use_browser and response.text[:400].lstrip().lower().startswith(("<html", "<!doctype")):
-            raise ValueError(f"{url} returned an HTML page, not a file")
-        dest = dest_dir / _filename_from_response(url, response)
-        dest.write_bytes(response.content)
-        return dest
-    except Exception:
-        if not use_browser:
-            raise
-        return download_with_browser(url, dest_dir)
-
-def download_with_browser(url: str, dest_dir) -> Path:
-    from playwright.sync_api import sync_playwright
-    dest_dir = Path(dest_dir)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
-        context = browser.new_context(accept_downloads=True)
-        page = context.new_page()
-        try:
-            with page.expect_download() as info:
-                try:
-                    page.goto(url)
-                except Exception:
-                    pass  # a download aborts the navigation
-            download = info.value
-            dest = dest_dir / safe_filename(download.suggested_filename or "download.bin")
-            download.save_as(str(dest))
-        finally:
-            context.close()
-            browser.close()
+    response = retry_call(requests.get, url, timeout=timeout, allow_redirects=True,
+                          exceptions=(requests.RequestException,), attempts=3, base_delay=0.3)
+    response.raise_for_status()
+    if response.text[:400].lstrip().lower().startswith(("<html", "<!doctype")):
+        raise ValueError(f"{url} returned an HTML page, not a file")
+    dest = dest_dir / _filename_from_response(url, response)
+    dest.write_bytes(response.content)
     return dest
 
 def fetch_deck_files(parsed: ParsedEmail, dest_dir, *, use_browser: bool = False) -> list[Path]:

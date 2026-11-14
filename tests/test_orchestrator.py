@@ -130,7 +130,7 @@ def test_dialworld_download_dry_run(tmp_path, monkeypatch):
 
     assert result["status"] == "dry_run"
     assert result["trunk_id"] == 82
-    assert result["deck_name"] == "DW USA CONVO TRUNK 6060 11_01_2026"
+    assert result["deck_name"] == "DW USA CONVO TRUNK 6060 11/01/2026"
 
 
 def btcl_email(message_id="<btcl-1103@instacall.digital>"):
@@ -150,12 +150,12 @@ def test_commit_dev_trunk_uploads_and_assigns(tmp_path, monkeypatch):
 
     assert result["status"] == "uploaded"
     assert result["deck_id"] == 999
-    assert portal.created[0][0] == "BTCL TNT TRUNK 11_03_2026"
+    assert portal.created[0][0] == "BTCL TNT 11/03/2026"
     assert portal.created[0][1]["lrn_billing"] is True
     assert portal.uploaded[0][0] == 999
     assert portal.uploaded[0][2]["replace"] is True
     assert portal.assigned[0][2] == 999
-    assert portal.assigned[0][3] == "BTCL TNT TRUNK 11_03_2026"
+    assert portal.assigned[0][3] == "BTCL TNT 11/03/2026"
     assert portal.deleted == []
     assert store.last_deck(87)["deck_id"] == 999
 

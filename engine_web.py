@@ -456,6 +456,29 @@ def create_app(*, db_path=None, secret=None) -> FastAPI:
 
         return {"job": jobs.start("Assign to trunk", work, write=True)}
 
+    @app.post("/schedule/{job_id}")
+    async def schedule_route(request: Request, job_id: int):
+        form = await request.form()
+        if not csrf_ok(request, form):
+            return PlainTextResponse("bad csrf", status_code=403)
+
+        def work():
+            store = Store.open(db_path)
+            try:
+                result = engine.schedule_activation(
+                    store, job_id, str(form.get("scheduled_at_utc") or ""))
+            finally:
+                store.close()
+            if result.get("status") == "scheduled":
+                when = result.get("scheduled_at_utc") or "manual"
+                jobs.flash("success", "Activation scheduled",
+                           f"Deck will activate at {when} (UTC).")
+            else:
+                jobs.flash("warning", "Could not schedule",
+                           result.get("reason") or result.get("error") or "")
+
+        return {"job": jobs.start("Schedule activation", work)}
+
     @app.post("/approve/{job_id}")
     async def approve_trunk_route(request: Request, job_id: int):
         form = await request.form()
@@ -649,6 +672,38 @@ def create_app(*, db_path=None, secret=None) -> FastAPI:
         except Exception as exc:
             return PlainTextResponse(f"unhealthy: {exc}", status_code=503)
         return {"ok": True, "unmapped": unmapped}
+
+    def _activate_due():
+        store = Store.open(db_path)
+        try:
+            from portal import Portal
+            with Portal(headless=True) as portal:
+                results = engine.activate_due(store, portal)
+        finally:
+            store.close()
+        for item in results:
+            if item.get("status") == "assigned":
+                jobs.flash("success", "Deck activated",
+                           f"{item.get('deck_name', '')} is now assigned to its trunk.")
+            elif item.get("status") not in ("skipped",):
+                jobs.flash("error", "Activation failed",
+                           item.get("reason") or item.get("error") or "")
+
+    def _scheduler_loop():
+        while True:
+            time.sleep(60)
+            try:
+                store = Store.open(db_path)
+                try:
+                    due = engine.due_jobs(store)
+                finally:
+                    store.close()
+                if due:
+                    jobs.start("Activate scheduled decks", _activate_due, write=True)
+            except Exception:
+                log.exception("scheduler pass failed")
+
+    threading.Thread(target=_scheduler_loop, daemon=True, name="dummy-scheduler").start()
 
     return app
 

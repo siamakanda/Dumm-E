@@ -32,7 +32,7 @@ from mapper import LAYOUT_REQUIRED, missing_required_columns, resolve_columns, t
 from notify import get_notifier
 from store import Store
 from trunk_matcher import carrier_from_sender, match_trunks
-from upload import build_deck_name, commit_allowed, find_trunk
+from upload import build_deck_name, commit_allowed, find_trunk, safe_deck_filename
 from validator import validate
 
 log = logging.getLogger("dummy.orchestrator")
@@ -105,7 +105,7 @@ def _commit(store: Store, run_id: int, source_id: str, trunk: dict, deck_name: s
             *, portal, notify, reuse: bool = False) -> dict:
     """create-or-reuse -> upload -> (assign -> verify). Orphan cleanup only for decks we created."""
     work_dir = Path(converted_path).parent
-    final_path = work_dir / f"{deck_name}.csv"
+    final_path = work_dir / f"{safe_deck_filename(deck_name)}.csv"
     if Path(converted_path) != final_path:
         shutil.copyfile(converted_path, final_path)
 
@@ -250,7 +250,7 @@ def _process_single(store: Store, source_id: str, facts: EmailFacts, path: Path,
     if trunk_id:
         trunk = store.get_trunk(trunk_id)
         deck_name = build_deck_name(trunk["trunk_name"], facts.effective_date)
-        converted_path = work_dir / f"{deck_name}.csv"
+        converted_path = work_dir / f"{safe_deck_filename(deck_name)}.csv"
     else:
         trunk = None
         deck_name = ""

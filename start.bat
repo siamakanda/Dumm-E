@@ -19,7 +19,6 @@ echo   Python was not found on this computer.
 echo   Install Python 3.11+ from https://www.python.org/downloads/
 echo   (tick "Add Python to PATH"), then run:
 echo       pip install -r requirements.txt
-echo       playwright install chromium
 echo.
 pause
 exit /b 1

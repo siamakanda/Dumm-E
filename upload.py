@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import re
 import sys
 from dataclasses import dataclass
 
@@ -41,10 +42,11 @@ def load_effective_date(csv_path) -> str | None:
 
 def build_deck_name(trunk_name: str, effective_date: str | None,
                     today: dt.date | None = None) -> str | None:
-    """`<trunk name> MM_DD_YYYY` from the effective date; ``None`` when there is no usable date.
+    """`[Carrier] [Trunk] MM/DD/YYYY` from the effective date; ``None`` when there is no usable date.
 
     Never invents a date: a missing/unparseable date must be set by a human (``today`` is kept for
-    signature compatibility only and is ignored).
+    signature compatibility only and is ignored). A trailing ``TRUNK``/``Trunk`` word is stripped
+    from the trunk name, so ``BTCL TNT TRUNK`` becomes ``BTCL TNT``.
     """
     if not effective_date:
         return None
@@ -58,7 +60,13 @@ def build_deck_name(trunk_name: str, effective_date: str | None,
             continue
     if day is None:
         return None
-    return f"{trunk_name} {day.strftime(config.DECK_NAME_DATE_FORMAT)}"
+    base = re.sub(r"\s*trunk\s*$", "", str(trunk_name).strip(), flags=re.IGNORECASE).strip()
+    return f"{base} {day.strftime(config.DECK_NAME_DATE_FORMAT)}"
+
+
+def safe_deck_filename(deck_name: str) -> str:
+    """Replace path separators so a deck name can also be used as a file name."""
+    return str(deck_name or "").replace("/", "_").replace("\\", "_")
 
 def find_trunk(store: Store, trunk_name: str) -> dict | None:
     wanted = trunk_name.strip().lower()
@@ -138,9 +146,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-replace", action="store_true", help="do not tick 'replace all existing rates'")
     parser.add_argument("--reuse-deck", action="store_true",
                         help="upload into the trunk's existing deck instead of creating a new one")
-    parser.add_argument("--preview", action="store_true", help="open the browser and screenshot, no writes")
     parser.add_argument("--commit", action="store_true", help="actually create the deck and upload")
-    parser.add_argument("--headed", action="store_true", help="show the browser window")
     parser.add_argument("--db", default=str(config.DB_PATH))
     args = parser.parse_args(argv)
 
@@ -169,26 +175,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"\nREFUSED: {reason}", file=sys.stderr)
                 return 2
 
-        if not (args.commit or args.preview):
+        if not args.commit:
             print("\n(dry run) no changes made.")
             return 0
 
-        from portal import Portal      # imported here so dry-run never needs Playwright
-        with Portal(headless=not args.headed) as portal:
-            if args.preview:
-                portal.goto("rate_decks.php")
-                portal.snapshot("preview_rate_decks")
-                if args.deck_id:
-                    portal.goto(f"rate_deck_upload.php?id={args.deck_id}")
-                    portal.snapshot(f"preview_upload_{args.deck_id}")
-                print(f"\nPreview screenshots written to {config.SNAP_DIR} (no changes made).")
-                return 0
-
+        from portal import Portal      # imported here so dry-run never touches the network
+        with Portal() as portal:
             if args.deck_id:
                 result = portal.upload_rate_deck(args.deck_id, plan.csv_path,
                                                  effective_date=plan.effective_date, replace=plan.replace)
-                print(f"\nUploaded to existing deck {args.deck_id}: ok={result.get('ok')} "
-                      f"({result.get('screenshot')})")
+                print(f"\nUploaded to existing deck {args.deck_id}: ok={result.get('ok')}")
                 return 0 if result.get("ok") else 1
 
             result = execute(plan, portal, commit=True, reuse=args.reuse_deck)
@@ -196,7 +192,6 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"\nNot committed: {result['error']}")
                 return 1
             print(f"\nCommitted: deck {result.get('deck_id')} ok={result.get('ok')}")
-            print(f"  screenshot: {result.get('screenshot')}")
             return 0 if result.get("ok") else 1
 
 if __name__ == "__main__":

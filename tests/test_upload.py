@@ -7,7 +7,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 from mapper import parse_date_from_filename
 from store import Store
 from upload import (build_deck_name, build_plan, commit_allowed, execute,
-                    load_effective_date, print_plan)
+                    load_effective_date, print_plan, safe_deck_filename)
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 
@@ -48,7 +48,16 @@ def make_store(tmp_path):
 
 
 def test_build_deck_name_with_date():
-    assert build_deck_name("DW USA CONVO TRUNK 6060", "2026-11-01") == "DW USA CONVO TRUNK 6060 11_01_2026"
+    assert build_deck_name("DW USA CONVO TRUNK 6060", "2026-11-01") == "DW USA CONVO TRUNK 6060 11/01/2026"
+
+
+def test_build_deck_name_strips_trunk_suffix():
+    assert build_deck_name("BTCL TNT TRUNK", "2026-11-14") == "BTCL TNT 11/14/2026"
+    assert build_deck_name("NOS PLATINUM Trunk", "2026-11-01") == "NOS PLATINUM 11/01/2026"
+
+
+def test_safe_deck_filename():
+    assert safe_deck_filename("BTCL TNT 11/14/2026") == "BTCL TNT 11_14_2026"
 
 
 def test_build_deck_name_without_date():
@@ -109,7 +118,7 @@ def test_build_plan(tmp_path):
     deck = write_deck(tmp_path / "deck.csv", effective="2026-11-01", rows=2)
     plan = build_plan(store, "BTCL TNT TRUNK", deck)
     assert plan.trunk_id == 87
-    assert plan.deck_name == "BTCL TNT TRUNK 11_01_2026"
+    assert plan.deck_name == "BTCL TNT 11/01/2026"
     assert plan.lrn_billing is True and plan.replace is True
     assert plan.rows == 2
 
@@ -163,6 +172,6 @@ def test_print_plan(tmp_path):
     lines = []
     print_plan(plan, out=lines.append)
     text = "\n".join(lines)
-    assert "BTCL TNT TRUNK 11_01_2026" in text
+    assert "BTCL TNT 11/01/2026" in text
     assert "Use LRN for billing" in text
     assert str(deck) in text
