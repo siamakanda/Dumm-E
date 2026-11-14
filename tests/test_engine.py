@@ -679,3 +679,128 @@ def test_unknown_layout_marks_needs_mapping(tmp_path, monkeypatch):
     assert job["status"] == "needs_mapping"        # never silently converts empty rates
     assert "inter_rate" in job["notes"]
     store.close()
+
+
+def test_engine_web_serves_converted_deck(tmp_path):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    converted = tmp_path / "converted.csv"
+    converted.write_text("prefix,destination\n1201200,NANPA\n", encoding="utf-8")
+    job_id = store.add_job("file:cv", file_path="cv.csv", file_name="cv.csv")
+    store.update_job(job_id, status="dry_run", converted_path=str(converted))
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    response = client.get(f"/jobs/{job_id}/converted")
+
+    assert response.status_code == 200
+    assert "1201200" in response.text
+    assert "text/csv" in response.headers["content-type"]
+    assert response.headers["content-disposition"].startswith("inline")
+
+
+def test_engine_web_converted_missing_returns_404(tmp_path):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    job_id = store.add_job("file:none", file_path="n.csv", file_name="n.csv")
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    assert client.get(f"/jobs/{job_id}/converted").status_code == 404
+
+
+def test_engine_web_dashboard_preview_and_stale(tmp_path):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    converted = tmp_path / "c.csv"
+    converted.write_text("prefix,destination\n1201200,NANPA\n", encoding="utf-8")
+    job_id = store.add_job("file:prev", file_path="prev.csv", file_name="prev.csv")
+    store.set_job_mapping(job_id, 87)
+    store.update_job(job_id, status="dry_run", converted_path=str(converted),
+                     effective_date="2000-01-01")
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    page = client.get("/").text
+
+    assert "Preview CSV" in page                  # review-before-upload affordance
+    assert "past" in page                         # stale effective-date flag
+
+
+def test_engine_web_inbox_upload_saves_and_scans(tmp_path, monkeypatch):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(config, "INBOX_DIR", tmp_path / "inbox")
+    monkeypatch.setattr(config, "ARCHIVE_DIR", tmp_path / "archive")
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    dash = client.get("/")
+    response = client.post(
+        "/inbox/upload",
+        data={"_csrf": _csrf(dash.text)},
+        files={"files": (BLC.name, BLC.read_bytes(), "text/csv")},
+    )
+    _wait_job(client, response)
+
+    assert (tmp_path / "inbox" / BLC.name).exists()
+    check = Store(db)
+    jobs = check.list_jobs()
+    check.close()
+    assert len(jobs) == 1                          # dropped file was scanned into a job
+
+
+def test_engine_web_paginates_large_tables(tmp_path):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    for i in range(25):
+        store.add_job(f"file:p{i}", file_path=f"p{i}.csv", file_name=f"p{i}.csv")
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    page2 = client.get("/?size=20&page=2")
+
+    assert page2.status_code == 200
+    assert "Page 2 of 2" in page2.text
+    assert "of 25 decks" in page2.text             # server-side page window
+
+
+def test_engine_web_persists_job_activity(tmp_path):
+    import engine_web
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "dummy.db"
+    store = make_store(tmp_path)
+    store.add_job("file:act", file_path="act.csv", file_name="act.csv")
+    store.close()
+
+    client = TestClient(engine_web.create_app(db_path=db, secret="test-secret"))
+    dash = client.get("/")
+    response = client.post("/map/1", data={"_csrf": _csrf(dash.text), "trunk_id": "87"})
+    _wait_job(client, response)
+
+    log = tmp_path / "jobs.jsonl"
+    for _ in range(100):                            # background thread flushes in finally
+        if log.exists() and log.read_text(encoding="utf-8").strip():
+            break
+        time.sleep(0.02)
+    assert "Save mapping" in log.read_text(encoding="utf-8")
+
+    page = client.get("/").text
+    assert "Recent activity" in page and "Save mapping" in page
+

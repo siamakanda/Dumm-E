@@ -21,6 +21,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -31,6 +32,7 @@ from upload import commit_allowed
 
 log = logging.getLogger("dummy.engine_web")
 TEMPLATES_DIR = Path(__file__).parent / "templates"
+STATIC_DIR = Path(__file__).parent / "static"
 
 FAVICON = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
@@ -59,11 +61,73 @@ def _read_audit(limit: int = 200) -> list[dict]:
     return entries
 
 
+def _read_job_log(path: Path, limit: int = 8) -> list[dict]:
+    """Newest-first persisted job records (data/jobs.jsonl)."""
+    entries: list[dict] = []
+    try:
+        if path.exists():
+            lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
+            for line in reversed(lines):
+                try:
+                    entry = json.loads(line)
+                except Exception:
+                    continue
+                when = entry.get("finished")
+                if when:
+                    entry["when"] = dt.datetime.fromtimestamp(when).strftime("%Y-%m-%d %H:%M:%S")
+                entry["last_line"] = (entry.get("lines") or [""])[-1]
+                entries.append(entry)
+    except Exception:
+        pass
+    return entries
+
+
 def _mtime_label(path: Path) -> str:
     try:
         return dt.datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
     except Exception:
         return ""
+
+
+def _mtime_ago(path: Path) -> str:
+    """Human "x ago" label for a file's mtime (empty when the file is missing)."""
+    try:
+        then = dt.datetime.fromtimestamp(path.stat().st_mtime)
+    except Exception:
+        return ""
+    secs = (dt.datetime.now() - then).total_seconds()
+    if secs < 0:
+        return "just now"
+    if secs < 60:
+        return "just now"
+    if secs < 3600:
+        return f"{int(secs // 60)}m ago"
+    if secs < 86400:
+        return f"{int(secs // 3600)}h ago"
+    return f"{int(secs // 86400)}d ago"
+
+
+def _flag_job(job: dict) -> dict:
+    """Attach staleness flags used by the dashboard (dates are never acted on here)."""
+    job["stale_date"] = False
+    ed = job.get("effective_date")
+    if ed:
+        try:
+            job["stale_date"] = dt.date.fromisoformat(str(ed)[:10]) < dt.date.today()
+        except Exception:
+            job["stale_date"] = False
+    job["scheduled_overdue"] = False
+    scheduled = job.get("scheduled_at_utc")
+    if scheduled:
+        try:
+            when = dt.datetime.fromisoformat(str(scheduled).replace("Z", "+00:00"))
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=dt.timezone.utc)
+            job["scheduled_overdue"] = (job.get("status") == "uploaded"
+                                        and when < dt.datetime.now(dt.timezone.utc))
+        except Exception:
+            job["scheduled_overdue"] = False
+    return job
 
 
 class _BufferHandler(logging.Handler):
@@ -87,13 +151,31 @@ class _BufferHandler(logging.Handler):
 class _JobManager:
     """Tiny in-memory job + flash store for a single-user local dashboard."""
 
-    def __init__(self, timeout: float = 300.0):
+    def __init__(self, timeout: float = 300.0, log_path=None):
         self._lock = threading.Lock()
         self._jobs: dict[int, dict] = {}
         self._counter = 0
         self._flashes: list[dict] = []
         self._write_lock = threading.Lock()          # one switch write at a time
         self.timeout = timeout                       # seconds before a job is marked timed-out
+        self._log_path = Path(log_path) if log_path else None
+
+    def _persist(self, job: dict) -> None:
+        """Append a finished job to the on-disk activity log (best effort)."""
+        if not self._log_path:
+            return
+        try:
+            self._log_path.parent.mkdir(parents=True, exist_ok=True)
+            record = {
+                "id": job["id"], "kind": job["kind"], "status": job["status"],
+                "started": job.get("started"), "finished": job.get("finished"),
+                "elapsed": round((job.get("finished") or time.time()) - job["started"], 1),
+                "lines": list(job["lines"])[-40:],
+            }
+            with self._log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record) + "\n")
+        except Exception:
+            log.exception("could not persist job log")
 
     def start(self, kind: str, action, *, write: bool = False) -> int:
         with self._lock:
@@ -114,6 +196,7 @@ class _JobManager:
                            "Another switch action is running - wait for it to finish, then retry.")
                 job["status"] = "done"
                 job["finished"] = time.time()
+                self._persist(job)
                 return
             timer = None
             if self.timeout and self.timeout > 0:
@@ -142,6 +225,7 @@ class _JobManager:
                 job["finished"] = time.time()
                 if write:
                     self._write_lock.release()
+                self._persist(job)
 
         threading.Thread(target=run, daemon=True, name=f"dummy-job-{job_id}").start()
         return job_id
@@ -184,8 +268,12 @@ def create_app(*, db_path=None, secret=None) -> FastAPI:
     app = FastAPI(title="Dummy engine", docs_url=None, redoc_url=None)
     app.add_middleware(SessionMiddleware, secret_key=secret_key, session_cookie="dummy_engine",
                        same_site="lax")
+    if STATIC_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
-    jobs = _JobManager(timeout=float(os.getenv("DUMMY_JOB_TIMEOUT", "300")))
+    job_log_path = Path(db_path).parent / "jobs.jsonl"
+    jobs = _JobManager(timeout=float(os.getenv("DUMMY_JOB_TIMEOUT", "300")),
+                       log_path=job_log_path)
 
     # ---- session helpers -------------------------------------------------
     def csrf_token(request: Request) -> str:
@@ -221,16 +309,46 @@ def create_app(*, db_path=None, secret=None) -> FastAPI:
                 stats[job["status"]] = stats.get(job["status"], 0) + 1
                 trunk = store.get_trunk(job["trunk_id"]) if job["trunk_id"] else None
                 job["trunk_label"] = trunk["trunk_name"] if trunk else ""
+                job["carrier_name"] = trunk.get("carrier_name", "") if trunk else ""
                 job["can_write"] = bool(trunk) and commit_allowed(store, trunk)[0]
+                _flag_job(job)
             trunks = store.all_trunks()
             counts = store.trunk_job_counts()
             approved = {t["trunk_id"]: store.is_approved(t["trunk_id"]) for t in trunks}
             last = {t["trunk_id"]: store.last_deck(t["trunk_id"]) for t in trunks}
         finally:
             store.close()
-        return render(request, "engine.html", jobs=all_jobs, trunks=trunks, stats=stats,
+        carriers = sorted({t.get("carrier_name", "") for t in trunks if t.get("carrier_name")})
+        trunks_csv = config.DATA_DIR / "trunks.csv"
+        host = request.url.hostname or "127.0.0.1"
+        port = request.url.port or int(os.getenv("DUMMY_PORT", "8090"))
+
+        # server-side pagination for large job tables (small tables render on one page)
+        try:
+            page_size = int(request.query_params.get("size", "100"))
+        except (TypeError, ValueError):
+            page_size = 100
+        page_size = max(20, min(500, page_size))
+        try:
+            page = int(request.query_params.get("page", "1"))
+        except (TypeError, ValueError):
+            page = 1
+        total_jobs = len(all_jobs)
+        pages = max(1, (total_jobs + page_size - 1) // page_size)
+        page = max(1, min(page, pages))
+        start = (page - 1) * page_size
+        page_jobs = all_jobs[start:start + page_size]
+
+        return render(request, "engine.html", jobs=page_jobs, trunks=trunks, stats=stats,
                       flashes=flashes, counts=counts, approved=approved, last=last,
-                      audit=_read_audit(60), last_synced=_mtime_label(config.DATA_DIR / "trunks.csv"))
+                      audit=_read_audit(60), last_synced=_mtime_label(trunks_csv),
+                      synced_ago=_mtime_ago(trunks_csv), carriers=carriers,
+                      env_label=f"LOCAL ENGINE \u00b7 {host}:{port}",
+                      portal_ready=bool(trunks) and bool(_mtime_label(trunks_csv)),
+                      total_jobs=total_jobs, page=page, pages=pages, page_size=page_size,
+                      showing_from=(start + 1 if total_jobs else 0),
+                      showing_to=min(start + page_size, total_jobs),
+                      job_runs=_read_job_log(job_log_path, 8))
 
     @app.get("/jobs/{job_id}")
     async def job_status(job_id: int):
@@ -238,6 +356,68 @@ def create_app(*, db_path=None, secret=None) -> FastAPI:
         if job is None:
             return PlainTextResponse("unknown job", status_code=404)
         return job
+
+    @app.get("/jobs/{job_id}/converted")
+    async def converted_deck(job_id: int):
+        """Serve the converted deck for human review before an upload (read-only)."""
+        store = Store.open(db_path)
+        try:
+            job = store.get_job(job_id)
+        finally:
+            store.close()
+        if not job or not job.get("converted_path"):
+            return PlainTextResponse("no converted deck for this job", status_code=404)
+        path = Path(str(job["converted_path"]))
+        if not path.is_file():
+            return PlainTextResponse("converted deck is not on disk", status_code=404)
+        data = path.read_text(encoding="utf-8", errors="replace")
+        name = (Path(job.get("file_name") or path.name).stem or "deck") + "_converted.csv"
+        return Response(content=data, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'inline; filename="{name}"'})
+
+    @app.post("/inbox/upload")
+    async def inbox_upload(request: Request):
+        """Save dropped deck files into inbox/ then scan them (dry, local-only)."""
+        form = await request.form()
+        if not csrf_ok(request, form):
+            return PlainTextResponse("bad csrf", status_code=403)
+        allowed = {".csv", ".xlsx", ".zip"}
+        received: list[tuple[str, bytes]] = []
+        for item in form.getlist("files"):
+            filename = getattr(item, "filename", None)
+            if not filename:
+                continue
+            name = Path(filename).name.strip()
+            if Path(name).suffix.lower() not in allowed:
+                log.warning("inbox upload: ignoring unsupported file %r", name)
+                continue
+            received.append((name, await item.read()))
+        if not received:
+            return PlainTextResponse("no supported files (use .csv, .xlsx or .zip)",
+                                     status_code=400)
+
+        def work():
+            inbox = Path(config.INBOX_DIR)
+            inbox.mkdir(parents=True, exist_ok=True)
+            saved = 0
+            for name, blob in received:
+                (inbox / name).write_bytes(blob)
+                saved += 1
+                log.info("inbox upload: saved %s (%d bytes)", name, len(blob))
+            store = Store.open(db_path)
+            try:
+                scanned, created = engine.scan_inbox(store)
+            finally:
+                store.close()
+            if created:
+                jobs.flash("success", "Files received",
+                           f"{saved} file(s) saved to the inbox; {created} new deck(s) added.")
+            else:
+                jobs.flash("info", "No new decks",
+                           f"{saved} file(s) saved, but nothing new was added.")
+
+        return {"job": jobs.start("Receive files", work)}
+
 
     @app.post("/map/{job_id}")
     async def map_job(request: Request, job_id: int):
