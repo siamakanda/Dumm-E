@@ -13,7 +13,7 @@ The admin API accepts **either** a session cookie **or** a bearer API key. Witho
 POST /api/admin/v1/session/login
 Content-Type: application/json
 
-{ "username": "Siam", "password": "<REDACTED-PASSWORD>" }
+{ "username": "<PORTAL_USERNAME>", "password": "<PORTAL_PASSWORD>" }
 ```
 
 Returns `200` with the user profile (id, name, email, permissions, features) and sets the cookie:
@@ -280,7 +280,9 @@ Content-Type: application/json
 ## Python example (login → upload CSV → poll)
 
 ```python
+import os
 import time
+
 import requests
 
 BASE = "https://switchportal.instacall.digital"
@@ -292,7 +294,8 @@ s.headers.update({"accept": "application/json", "user-agent": UA, "origin": BASE
 
 # 1. login
 s.post(BASE + "/api/admin/v1/session/login",
-       json={"username": "Siam", "password": "<REDACTED-PASSWORD>"})
+       json={"username": os.environ["PORTAL_USERNAME"],
+             "password": os.environ["PORTAL_PASSWORD"]})
 
 # 2. upload CSV (async)
 with open("BTCL_TNT_TRUNK_11_06_2026_rates.csv", "rb") as f:

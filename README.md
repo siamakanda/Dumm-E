@@ -29,8 +29,10 @@ Rates are kept as exact text (`0.0012` stays `0.0012`); `Decimal` is used only t
 
 ## Quick start (Windows)
 
+Requires **Python 3.11 or newer**.
+
 ```powershell
-cd G:\Workspace\Learn_Dev\Dummy
+cd G:\Workspace\Learn_Dev\Dumm-E
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
@@ -50,7 +52,7 @@ From a terminal you can also pass everything up front. Files given on the comman
 inbox:
 
 ```powershell
-python dumm_e.py "G:\Workspace\Learn_Dev\Dummy\samples\BLC_Platinum_Plus_Q3_2026_11_02.csv" --trunk "BTCL TNT TRUNK" --billing-cycle 12/6 --effective-date 11/14/2026
+python dumm_e.py "tests\fixtures\BLC_Platinum_Plus_Q3_2026_11_02.csv" --trunk "BTCL TNT TRUNK" --billing-cycle 12/6 --effective-date 11/14/2026
 ```
 
 Multiple files — one converted CSV each, or merged into one:
@@ -92,6 +94,35 @@ whether to reuse it — it never creates a duplicate.
 - **Errors are readable** — a rejected login or a failed portal call prints a one-line message, not a
   traceback.
 
+## Terminal output
+
+A run opens with a banner, then reads top to bottom: what it found, which trunk, the run summary
+with every check, then the deck creation and per-file uploads ending in a single `Result` line.
+
+```
+  ╭─ Dumm-E ────────────────────╮
+  │ carrier rate deck converter │
+  ╰─────────────────────────────╯
+
+  Run summary
+  ────────────────────────────────────────────────────────────
+  Trunk        BTCL TNT TRUNK  · BTCL
+  Deck name    BTCL TNT 11/14/2026
+  Effective    2026-11-14
+  LRN billing  ✓ on
+  Files        2 converted
+    • ANI_10_28_2026_rates.converted.csv
+    • BLC_Platinum_Plus.converted.csv
+  Rows         468,120 (merged)
+  Checks       ✓ passed
+```
+
+Colour is a convenience, never the only signal — every status also has a glyph (`✓` ok, `⚠` warning,
+`✗` error). It switches off automatically when the output is piped or redirected, when `NO_COLOR` is
+set, or when the terminal cannot render the box-drawing characters (it falls back to ASCII). Set
+`DUMME_PLAIN=1` to force plain output. An upload job that takes a while shows a spinner so the window
+never looks frozen.
+
 ## Tests
 
 ```powershell
@@ -105,10 +136,18 @@ Fully offline: the portal is mocked in the CLI tests, and conversion runs on the
 
 ```
 config.py     .env + paths + conversion defaults
+ui.py         terminal presentation: alignment, colour, glyphs, spinner
+dates.py      carrier date formats -> date / ISO string
 cleaner.py    messy CSV/XLSX/ZIP -> clean string DataFrame
 mapper.py     column aliases -> SBC template (+ prefix normalization)
-validator.py  row/column checks -> errors block, warnings inform
-pipeline.py   offline orchestration (convert, prompt, validate, write)
+validator.py  one _check_* per rule -> errors block, warnings inform
+domain.py     shared vocabulary: Conversion, errors, deck naming, billing cycle
+prompting.py  interactive prompts (and what "no human available" means)
+inputs.py     named files, or scan the inbox drop folder
+trunks.py     trunk selection: exact match or numbered menu
+pipeline.py   offline orchestration: read -> convert -> validate -> write
+report.py     the run log printed before anything is created
+publish.py    create/reuse the deck and upload the CSV(s)
 portal.py     switch portal JSON API client (the only place with endpoints)
 dumm_e.py     the terminal CLI
 run.bat       double-click launcher (scans inbox\)

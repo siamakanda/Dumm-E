@@ -1,26 +1,29 @@
-# Secrets
+# Secrets — never commit these
 .env
+.env.local
 
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
 venv/
+.pytest_cache/
+.coverage
+htmlcov/
 
-# Local data & logs
+# Local data & logs — runtime state, never committed
+data/
+inbox/
+samples/
+outbox/
 logs/
 *.log
 *.db
 *.sqlite
 *.sqlite3
-data/deck_responses.jsonl
 
-# Runtime data & large real sample decks
-data/
-samples/
-inbox/
-outbox/
-
-# OS
+# Editor / OS
+.vscode/
 Thumbs.db
 .DS_Store
+Instacall Logo.png

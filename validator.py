@@ -71,8 +71,26 @@ def has_errors(issues: list[Issue]) -> bool:
     return any(issue.level == "error" for issue in issues)
 
 def validate(df: pd.DataFrame) -> list[Issue]:
+    """Run every check in order; errors block the upload, warnings are reported."""
     issues: list[Issue] = []
 
+    if not _check_shape(df, issues):
+        return issues
+
+    _check_prefixes(df, issues)
+    _check_rates(df, issues)
+    _check_int_fields(df, issues)
+    _check_connect_fee(df, issues)
+    _check_grace_time(df, issues)
+    _check_effective_date(df, issues)
+    return issues
+
+
+# --------------------------------------------------------------------------- #
+# one function per check, each appending to ``issues``                         #
+# --------------------------------------------------------------------------- #
+def _check_shape(df: pd.DataFrame, issues: list[Issue]) -> bool:
+    """Header, required columns and at least one row. False means stop checking."""
     if list(df.columns) != TEMPLATE_COLUMNS:
         issues.append(Issue("error", "header_mismatch",
                             f"output header must be exactly {TEMPLATE_COLUMNS}"))
@@ -80,12 +98,15 @@ def validate(df: pd.DataFrame) -> list[Issue]:
     missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
     if missing:
         issues.append(Issue("error", "missing_columns", f"missing required columns: {missing}"))
-        return issues
+        return False
 
     if len(df) == 0:
         issues.append(Issue("error", "empty_deck", "the deck has no data rows"))
-        return issues
+        return False
+    return True
 
+
+def _check_prefixes(df: pd.DataFrame, issues: list[Issue]) -> None:
     prefix = _text(df["prefix"])
     is_digits = prefix.str.fullmatch(r"[0-9]+").fillna(False).astype(bool)
     is_npanxx = prefix.str.fullmatch(r"1[0-9]{6}").fillna(False).astype(bool)
@@ -104,6 +125,8 @@ def validate(df: pd.DataFrame) -> list[Issue]:
                             f"duplicate prefixes: {sorted(set(prefix[duplicates]))[:10]}",
                             _rows(duplicates)))
 
+
+def _check_rates(df: pd.DataFrame, issues: list[Issue]) -> None:
     for column in RATE_COLUMNS:
         if column not in df.columns:
             continue
@@ -116,6 +139,8 @@ def validate(df: pd.DataFrame) -> list[Issue]:
             issues.append(Issue("error", "bad_rate", f"{column} must be a number >= 0",
                                 _rows(values.isin(bad_values))))
 
+
+def _check_int_fields(df: pd.DataFrame, issues: list[Issue]) -> None:
     for column in INT_COLUMNS:
         if column not in df.columns:
             continue
@@ -126,33 +151,40 @@ def validate(df: pd.DataFrame) -> list[Issue]:
                                 f"{column} must be a positive integer",
                                 _rows(values.isin(bad_values))))
 
-    if "connect_fee" in df.columns:
-        values = _text(df["connect_fee"])
-        bad_values = {value for value in pd.unique(values) if value != "" and not _is_rate(value)}
-        if bad_values:
-            issues.append(Issue("error", "bad_connect_fee",
-                                "connect_fee must be a number >= 0",
-                                _rows(values.isin(bad_values))))
 
-    if "grace_time" in df.columns:
-        values = _text(df["grace_time"])
-        bad_values = {value for value in pd.unique(values)
-                      if value != "" and not _is_whole_number(value)}
-        if bad_values:
-            issues.append(Issue("error", "bad_grace_time",
-                                "grace_time must be blank or a whole number of seconds",
-                                _rows(values.isin(bad_values))))
+def _check_connect_fee(df: pd.DataFrame, issues: list[Issue]) -> None:
+    if "connect_fee" not in df.columns:
+        return
+    values = _text(df["connect_fee"])
+    bad_values = {value for value in pd.unique(values) if value != "" and not _is_rate(value)}
+    if bad_values:
+        issues.append(Issue("error", "bad_connect_fee",
+                            "connect_fee must be a number >= 0",
+                            _rows(values.isin(bad_values))))
 
-    if "effective_date" in df.columns:
-        values = _text(df["effective_date"])
-        if bool(values.eq("").all()):
-            issues.append(Issue("warn", "missing_effective_date",
-                                "no effective date in the deck - set one before uploading"))
-        bad_values = {value for value in pd.unique(values) if value and not _parses_date(value)}
-        if bad_values:
-            issues.append(Issue("error", "bad_effective_date",
-                                f"effective_date must match {config.EFFECTIVE_DATE_FORMAT}",
-                                _rows(values.isin(bad_values))))
 
-    return issues
+def _check_grace_time(df: pd.DataFrame, issues: list[Issue]) -> None:
+    if "grace_time" not in df.columns:
+        return
+    values = _text(df["grace_time"])
+    bad_values = {value for value in pd.unique(values)
+                  if value != "" and not _is_whole_number(value)}
+    if bad_values:
+        issues.append(Issue("error", "bad_grace_time",
+                            "grace_time must be blank or a whole number of seconds",
+                            _rows(values.isin(bad_values))))
+
+
+def _check_effective_date(df: pd.DataFrame, issues: list[Issue]) -> None:
+    if "effective_date" not in df.columns:
+        return
+    values = _text(df["effective_date"])
+    if bool(values.eq("").all()):
+        issues.append(Issue("warn", "missing_effective_date",
+                            "no effective date in the deck - set one before uploading"))
+    bad_values = {value for value in pd.unique(values) if value and not _parses_date(value)}
+    if bad_values:
+        issues.append(Issue("error", "bad_effective_date",
+                            f"effective_date must match {config.EFFECTIVE_DATE_FORMAT}",
+                            _rows(values.isin(bad_values))))
 

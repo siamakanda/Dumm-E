@@ -12,25 +12,29 @@ if errorlevel 1 goto :nopython
 if errorlevel 1 goto :nodeps
 
 cls
+title Dumm-E - rate deck converter
 "%PY%" dumm_e.py %*
 set "CODE=%ERRORLEVEL%"
 
 echo.
-if "%CODE%"=="0" echo Done.
 pause
 endlocal & exit /b %CODE%
 
 :nopython
-echo Python 3.11+ was not found on this PC.
-echo Install it from https://www.python.org/downloads/ and tick "Add Python to PATH".
+echo.
+echo   Python 3.11 or newer was not found on this PC.
+echo   Install it from https://www.python.org/downloads/
+echo   and tick "Add python.exe to PATH" during setup.
 echo.
 pause
 exit /b 1
 
 :nodeps
-echo Dependencies are missing.
-echo Run this once in this folder:
-echo     pip install -r requirements.txt
+echo.
+echo   Some dependencies are missing.
+echo   Run this once in this folder:
+echo.
+echo       pip install -r requirements.txt
 echo.
 pause
 exit /b 1

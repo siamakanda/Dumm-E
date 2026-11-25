@@ -74,13 +74,21 @@ Also test: CONVO and Dial World 6060 produce identical prefix/inter/intra values
 ## 5. Architecture
 ```
 config.py     .env + paths + conversion defaults
+ui.py         terminal presentation: alignment, colour, glyphs, spinner
+dates.py      carrier date formats -> date / ISO string
 cleaner.py    messy CSV/XLSX/ZIP -> clean DataFrame of strings
 mapper.py     column aliases -> template DataFrame (+ prefix normalization)
-validator.py  checks (section 6) -> list of Issues (error/warn)
+validator.py  checks (section 6), one _check_* per rule -> list of Issues (error/warn)
+domain.py     shared vocabulary: Conversion, errors, deck naming, billing cycle
+prompting.py  interactive prompts (and what "no human available" means)
+inputs.py     named files, or scan the inbox drop folder
+trunks.py     trunk selection: exact match or numbered menu
 pipeline.py   offline orchestration: read -> prompt -> convert -> validate -> write
+report.py     the run log
+publish.py    create/reuse the deck and upload the CSV(s)
 portal.py     switch portal JSON API client (ONLY place with endpoints)
-dumm_e.py     terminal CLI: file/trunk prompts, conversion, run log, create + upload
-tests/ + tests/fixtures/
+dumm_e.py     terminal CLI: argument parsing, wiring, exit code
+tests/ + tests/fixtures/   one test file per module
 ```
 Pipeline: `files -> cleaner -> mapper -> validator -> (human: billing cycle / date / merge) ->
 run log -> portal create deck -> portal upload`, with converted CSVs written to `inbox/converted/`.

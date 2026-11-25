@@ -1,26 +1,30 @@
 # Dumm-E architecture
 
-A small, offline-first converter with a thin terminal front-end. Seven modules, one job:
-turn carrier rate decks into the SBC template and upload them to the switch.
+A small, offline-first converter with a thin terminal front-end. One job: turn carrier rate decks
+into the SBC template and upload them to the switch. Each module is small enough to read in one
+sitting and has its own test file.
 
 ```
-                 ┌──────────── dumm_e.py (CLI) ──────────────┐
-                 │  pick files · pick trunk · prompt · confirm │
-                 └───────┬───────────────────────────┬─────────┘
-                         │                           │
-              convert_files()                  create + upload
-                         │                           │
-                 ┌───────▼────────┐          ┌───────▼────────┐
-                 │  pipeline.py   │          │   portal.py    │
-                 │  orchestration │          │   JSON API     │
-                 └──┬───┬───┬───┬─┘          └────────────────┘
-                    │   │   │   │
-             cleaner │   │   │  writes CSV
-                     │   │   │
-        ┌────────────▼┐ ┌▼──────────┐ ┌▼───────────┐
-        │ cleaner.py │ │ mapper.py │ │validator.py│
-        │ read clean │ │→ template │ │  checks    │
-        └────────────┘ └───────────┘ └────────────┘
+                     ┌──────────── dumm_e.py (CLI) ─────────────┐
+                     │  parse args · wire the pieces · exit code │
+                     └───┬───────┬───────┬───────┬───────┬──────┘
+                         │       │       │       │       │
+                   inputs.py  trunks.py  │   report.py  publish.py
+                    resolve    choose    │    run log    create+upload
+                         │       │       │       │           │
+                         │       │  pipeline.py  │           │
+                         │       │  convert_files│           │
+                         │       │       │       │           │
+                         │       │  ┌────┴────┐  │      (portal.py)
+                         │       │  │cleaner  │  │
+                         │       │  │mapper   │  │
+                         │       │  │validator│  │
+                         │       │  └─────────┘  │
+                         └───────┴───────────────┴───────────┘
+                            domain.py · dates.py · prompting.py
+                            config.py  (shared vocabulary & defaults)
+
+                     ui.py — every module above prints through this one
 ```
 
 ## Modules
@@ -28,12 +32,20 @@ turn carrier rate decks into the SBC template and upload them to the switch.
 | Module | Responsibility |
 |---|---|
 | `config.py` | `.env` credentials, paths (`inbox/`, `inbox/converted/`, `data/deck_responses.jsonl`), conversion defaults (12/6, ISO dates, country code). |
+| `ui.py` | The only module that decides how things look: aligned fields, headings, status glyphs (`✓ ⚠ ✗`), ASCII fallback, colour, and the upload spinner. Everything degrades to plain ASCII when stdout is not a terminal or `NO_COLOR` is set, so piped logs stay clean. |
+| `dates.py` | `DATE_FORMATS` and the three ways we use them: `to_date` (parse), `to_iso` (our template, raises), `format_carrier_date` (template, passes junk through). |
 | `cleaner.py` | `read_clean(path)` → DataFrame of strings. Handles zip, xlsx, UTF-8 BOM, UTF-16, `cp1252`, `#` comment lines (including a header written as a `#` line), blank `,,,` rows, Excel numeric cells (`1201200.0` → `1201200`). Rejects rows with extra non-empty fields. |
-| `mapper.py` | Alias table → template. Normalises prefixes (bare 6-digit NPANXX get `1` prepended), forces `destination=NANPA`, fills `indeterminate_rate=MAX(inter,intra)` where blank, `connect_fee=0`, `init_duration`/`increment` defaults, parses effective dates to ISO. |
-| `validator.py` | Vectorised checks → `list[Issue]`. Errors (bad/duplicate prefix, bad/empty rate, bad int field, bad date, header mismatch) block upload; warnings (prefix length, missing date) are reported. |
-| `pipeline.py` | `convert_files(paths, ...)` — reads, prompts (billing cycle, merge, effective date), converts, validates, writes CSV(s). Returns a `Conversion`. No network. |
+| `mapper.py` | Alias table → template. `to_template` is a thin assembly of `_indeterminate_max`, `_default_when_blank`, `_format_dates` and `normalize_prefix` (bare 6-digit NPANXX get `1` prepended). Rates stay exact text; `Decimal` is only used to compare. |
+| `validator.py` | `validate` runs one `_check_*` function per rule and collects `Issue`s: `_check_shape` (header, required columns, empty deck — fatal, so it short-circuits), then prefixes, rates, int fields, connect fee, grace time and effective date. Errors block upload; warnings are reported. |
+| `domain.py` | The vocabulary the rest shares: `Conversion`, `UnknownLayout`, `MissingInput`, `build_deck_name`, `parse_billing_cycle`, `needs_billing_cycle`. No I/O. |
+| `prompting.py` | `make_ask()` (non-tty or EOF → `MissingInput`) and `ask_required()`. One place decides what "no human available" means. |
+| `inputs.py` | `resolve_inputs(files)` — the named paths, or every deck in `inbox/` — and `scan_folder()`. |
+| `trunks.py` | `choose_trunk(portal, wanted, ask)` → `(trunk, carrier_name)`: exact name match, else a numbered menu. Ambiguous names always reach the menu. |
+| `report.py` | `print_report()` — the run log printed before anything is created — and `print_first_error()`. |
+| `publish.py` | `publish()` — reuse-or-create the deck (never a duplicate), upload each CSV, append the raw response to `deck_responses.jsonl`, and delete a deck created in this run if the upload failed. |
+| `pipeline.py` | `convert_files()` — six named steps: read, billing cycle, convert, merge, validate, date, stamp, write. Returns a `Conversion`. No network. |
 | `portal.py` | The only module with portal URLs. Login, list carriers/trunks/decks, find a deck by name, create a deck (`lrn_billing=true`), upload a CSV via the async import job and poll it, delete a deck (orphan cleanup). |
-| `dumm_e.py` | CLI: argument parsing, trunk menu, run log, deck create + upload, response persistence. |
+| `dumm_e.py` | CLI: argument parsing, wiring, and the exit code. `_report_and_publish` is the only branch logic left. |
 
 ## Data flow
 
@@ -73,7 +85,24 @@ Details and sample payloads: `docs/Learnings.md`.
 
 ## Tests
 
-`tests/` is fully offline. `test_convert.py` covers cleaner/mapper/validator on the real fixtures;
-`test_pipeline.py` covers the conversion flow (prompts injected via `ask`); `test_portal.py` mocks the
-HTTP session for pagination and retry; `test_dumm_e.py` mocks `Portal` for the create/upload paths.
-`conftest.py` redirects `DECK_RESPONSES` and `CONVERTED_DIR` into `tmp_path`.
+`tests/` is fully offline and one file per module, so a failure names the piece that broke:
+
+| Test file | Covers |
+|---|---|
+| `test_convert.py` | cleaner/mapper/validator end to end on the real fixtures |
+| `test_dates.py` | every carrier date format, passthrough, `to_iso` errors |
+| `test_ui.py` | alignment, colour on/off, ASCII fallback, panel widths, spinner clear |
+| `test_domain.py` | deck naming, billing cycle, `needs_billing_cycle` |
+| `test_inputs.py` | named paths, drop-folder scan, empty-inbox message |
+| `test_prompting.py` | non-tty / EOF → `MissingInput` |
+| `test_trunks.py` | exact match, menu fallback, ambiguous names, refusals |
+| `test_report.py` | run-log contents and the failure message |
+| `test_publish.py` | create/reuse/abort, upload failure, orphan cleanup, JSONL log |
+| `test_pipeline.py` | `convert_files` across all fixtures, prompts injected via `ask` |
+| `test_pipeline_steps.py` | each named step (read, billing, merge, date, stamp, write) |
+| `test_validator.py` | each `_check_*` rule in isolation |
+| `test_portal.py` | HTTP session mock: pagination and retry |
+| `test_dumm_e.py` | `Portal` mocked: the CLI's create/upload/abort paths |
+
+`conftest.py` redirects `DECK_RESPONSES`, `INBOX_DIR` and `CONVERTED_DIR` into `tmp_path`, so no test
+touches real data or the network.

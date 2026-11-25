@@ -8,6 +8,17 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import config
 import dumm_e
+from ui import console
+
+
+def setup_function():
+    """Assertions check wording, so pin plain ASCII with no colour codes."""
+    console.configure(unicode=False, color=False)
+
+
+def teardown_function():
+    console.configure(unicode=None, color=None)
+
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 ANI = FIXTURES / "ANI_10_28_2026_rates.csv"
@@ -96,7 +107,7 @@ def test_run_creates_deck_and_uploads(fake, tmp_path, capsys):
     assert fake.uploaded[0][0] == 199
     out = capsys.readouterr().out
     assert "BTCL TNT 11/14/2026" in out
-    assert "Done." in out
+    assert "done" in out
 
 
 def test_run_stores_api_response(fake, tmp_path):
