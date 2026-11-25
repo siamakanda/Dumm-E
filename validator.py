@@ -1,6 +1,6 @@
 """Validation checks for a converted template deck (AGENTS.md section 6).
 
-Errors block the upload; warnings require human approval. Checks are vectorised so they stay
+Errors block the upload; warnings are reported to the human. Checks are vectorised so they stay
 fast on full decks (~240k rows).
 """
 from __future__ import annotations
@@ -8,7 +8,6 @@ from __future__ import annotations
 import datetime as _dt
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from typing import Mapping
 
 import numpy as np
 import pandas as pd
@@ -19,9 +18,6 @@ from mapper import TEMPLATE_COLUMNS
 RATE_COLUMNS = ("inter_rate", "intra_rate", "indeterminate_rate")
 REQUIRED_COLUMNS = ("prefix", "inter_rate", "intra_rate")
 INT_COLUMNS = ("init_duration", "increment")
-
-DEFAULT_RATE_CHANGE_PCT = 20.0
-DEFAULT_RATE_CHANGE_SHARE = 0.01
 
 @dataclass
 class Issue:
@@ -74,12 +70,7 @@ def _parses_date(text: object) -> bool:
 def has_errors(issues: list[Issue]) -> bool:
     return any(issue.level == "error" for issue in issues)
 
-def validate(
-    df: pd.DataFrame,
-    previous: pd.DataFrame | None = None,
-    overrides: Mapping | None = None,
-) -> list[Issue]:
-    options = overrides or {}
+def validate(df: pd.DataFrame) -> list[Issue]:
     issues: list[Issue] = []
 
     if list(df.columns) != TEMPLATE_COLUMNS:
@@ -163,44 +154,5 @@ def validate(
                                 f"effective_date must match {config.EFFECTIVE_DATE_FORMAT}",
                                 _rows(values.isin(bad_values))))
 
-    if previous is not None:
-        issues.extend(_compare_to_previous(df, previous, options))
-
     return issues
 
-def _compare_to_previous(df: pd.DataFrame, previous: pd.DataFrame, options: Mapping) -> list[Issue]:
-    issues: list[Issue] = []
-    previous_count, count = len(previous), len(df)
-    if previous_count and count < previous_count * 0.95:
-        issues.append(Issue("warn", "row_count_drop",
-                            f"row count dropped {previous_count} -> {count} (>5%)"))
-
-    pct = float(options.get("rate_change_pct", DEFAULT_RATE_CHANGE_PCT))
-    share = float(options.get("rate_change_share", DEFAULT_RATE_CHANGE_SHARE))
-    if not (previous_count and count and "prefix" in previous.columns and "prefix" in df.columns):
-        return issues
-
-    current_prefix = _text(df["prefix"])
-    changed_rows: set[int] = set()
-    for column in RATE_COLUMNS:                    # every rate column, not just inter
-        if column not in previous.columns or column not in df.columns:
-            continue
-        prior = dict(zip(_text(previous["prefix"]), _text(previous[column])))
-        old = pd.to_numeric(current_prefix.map(prior), errors="coerce")
-        new = pd.to_numeric(_text(df[column]), errors="coerce")
-        known = old.notna() & new.notna()
-        with np.errstate(divide="ignore", invalid="ignore"):
-            ratio = ((new - old).abs() / old.abs()) * 100
-        moved = known & old.ne(0) & (ratio > pct)
-        # moving to or away from zero is a change even though the percentage is undefined
-        from_zero = known & old.eq(0) & new.ne(0)
-        to_zero = known & old.ne(0) & new.eq(0)
-        changed_rows.update(_rows(moved | from_zero | to_zero))
-
-    ordered = sorted(changed_rows)
-    if ordered and len(ordered) / count > share:
-        issues.append(Issue("warn", "rate_change",
-                            f"{len(ordered)}/{count} prefixes changed by >{pct:g}% vs previous deck "
-                            "(any inter/intra/indeterminate move)",
-                            ordered))
-    return issues

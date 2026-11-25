@@ -1,166 +1,120 @@
-# Dummy — carrier rate-deck engine
+# Dumm-E — carrier rate-deck converter & uploader
 
-Dummy automates the recurring chore of **"update the rate deck"** for a VoIP carrier. A carrier sends
-a rate deck (CSV / XLSX / ZIP); we map it to a trunk on the switch, convert it to our fixed template,
-validate it, **upload** it as a rate deck (with **"Use LRN for billing"** ticked), then **assign** that
-deck to the trunk — safely (dry-run by default, allowed trunks only).
+Dumm-E takes a carrier's rate-deck file (CSV / XLSX / ZIP), converts it into the SBC switch
+template, and uploads it as a new rate deck on the switch portal.
 
-The primary, day-to-day experience is the **folder-first engine + local dashboard** (Windows): drop
-decks in a folder, map each file to a trunk, convert, upload the deck, then assign it. The original
-**email pipeline** is still included for unattended intake (see [Email pipeline](#email-pipeline-included)).
+**Flow:** choose file(s) → choose trunk → convert to the SBC template → validate →
+create a rate deck → upload the CSV(s).
 
-> The portal is live billing infrastructure. Nothing is written unless you **Upload** / **Assign**
-> (or pass `--commit`), and only for the development trunk or a trunk a human approved.
+The portal is live billing infrastructure, so a run goes straight through to create the deck and
+upload it — but it stops before writing anything if the converted deck fails validation, and never
+creates a second deck with an existing name.
+
+## Converted template
+
+Exactly these columns, in this order:
+
+```
+prefix,destination,inter_rate,intra_rate,indeterminate_rate,connect_fee,init_duration,increment,grace_time,effective_date
+```
+
+- `prefix` — bare 6-digit NPANXX codes get the country code prepended (`201555` → `1201555`).
+- `destination` — always the literal `NANPA`.
+- `indeterminate_rate` — the carrier value, else `MAX(inter_rate, intra_rate)`.
+- `connect_fee` — carrier value, else `0`. `grace_time` — carrier value, else blank.
+- `init_duration` / `increment` — carrier value, else the billing cycle you supply (`12/6`).
+- `effective_date` — the carrier/file date if present, else the date you supply (ISO in the CSV).
+
+Rates are kept as exact text (`0.0012` stays `0.0012`); `Decimal` is used only to compare.
 
 ## Quick start (Windows)
 
-1. Install Python 3.11+, then once:
-   ```bat
-   python -m venv .venv
-   .venv\Scripts\activate
-   pip install -r requirements.txt
-   playwright install chromium
-   copy .env.example .env        :: fill in PORTAL_USERNAME / PORTAL_PASSWORD
-   ```
-2. **Double-click `start.bat`.** It opens the dashboard in your browser at <http://127.0.0.1:8090> and
-   keeps the engine running in that terminal window. Keep it open; Ctrl+C stops it.
-
-Every option lives in the dashboard — the terminal is just the engine's console.
-
-## The daily workflow
-
-1. **Drop** the carrier's rate-deck files (`csv` / `xlsx` / `zip`) into the **`inbox/`** folder.
-2. **Scan inbox/** — Dummy reads each file and lists it as a job with *suggested* trunks.
-3. **Map** each file to the right trunk (pick from the full trunk list; click a suggestion to pre-select).
-4. **Convert** — turns the carrier layout into our template and validates it (row count, prefixes, rates).
-5. **Upload to deck** — creates the rate deck on the switch and uploads the rates (not assigned yet).
-6. **Assign to trunk** — wires that uploaded deck to the trunk and verifies it.
-
-Every action reports back: a live console overlay streams what Dummy is doing, and a colour-coded banner
-summarises the result. Real writes happen only on **Upload** / **Assign** (or `--commit`) for an allowed trunk.
-
-## Dashboard
-
-- **Stat cards** — deck files · unmapped · mapped · ready to upload · uploaded · assigned · problems.
-- **Filter bar** — live search (file / trunk / status) + a status dropdown with an “N of M” count.
-- **Table** — filename, effective date, suggested trunks, a grouped trunk dropdown, a colour status chip,
-  and **per-row actions** (Convert · Upload · Assign · assigned).
-- **Approve trunk** — if the mapped trunk isn't approved yet, the row offers a one-click **Approve trunk**
-  button (same effect as `review.py approve-trunk`); Assign then unlocks.
-- **Deck reference + Verify** — an uploaded/assigned deck shows its id, name and creation time; **Verify**
-  re-reads the switch to confirm the deck still exists and the name matches what we recorded.
-- **Fix with AI** — an unknown layout offers a one-click agent that proposes column aliases, converts
-  and validates **locally** (no portal access), and applies only if the result is clean; otherwise it
-  explains what couldn't be mapped. It can only name columns that actually exist.
-- **Effective date is never guessed** — if the email/file has no reliable date, the row shows **date
-  needed** with a date input and a filename hint; Upload stays blocked until you set it.
-- **Redo** — an uploaded (not yet assigned) deck can be deleted and the job reset (to fix a wrong name or
-  date), then uploaded again. Assigned decks are never deleted.
-- **Trunks & History sections** — approve a trunk (with its status and last deck) and see recent
-  upload/assign/redo events, all on the same page; **Sync trunks** refreshes from the switch and shows
-  the last-synced time.
-- **Assignment drift is detected** — if a deck is replaced or un-assigned on the switch after Dummy
-  assigned it, the row drops back to **uploaded** (so the Assign button returns) with a note saying
-  which deck the trunk uses now. Checked on Sync, on Verify, and every `DUMMY_RECONCILE_MINUTES`.
-- **One write at a time, never two decks** — a cross-process lock (`data/.portal-write.lock`) serialises
-  the CLI, the daemon and the dashboard; before creating a deck Dummy looks the name up and **reuses** it,
-  so a retry or a crash mid-upload cannot leave a second deck for the same trunk + date.
-- **Conversion is defensive** — Excel numeric cells are normalised (`1201200.0` → `1201200`), the largest
-  sheet wins, UTF-16/`cp1252` CSVs decode correctly, a row with more fields than the header is an error
-  instead of a silent truncation, and the validator rejects `Infinity`, non-ASCII digits, empty decks and
-  bad `connect_fee`/`grace_time`.
-- **Mail is never lost on a crash** — IMAP is read with `BODY.PEEK` and a message is only marked `\Seen`
-  *after* its deck is on disk; corrupt/encrypted zips are skipped instead of killing the poll, and
-  archives/downloads are size-capped.
-- **Job timeout** — a stuck switch action is marked failed after `DUMMY_JOB_TIMEOUT` (default 300s)
-  instead of spinning forever.
-- **Live console overlay** — streams the engine’s log lines while a background job runs.
-- **Flash messages** — success / info / warning / error, with auto-dismiss.
-- Localhost only, **no login** (CSRF-protected), with a favicon.
-
-Run it directly if you prefer:
-```bat
-uvicorn engine_web:app --host 127.0.0.1 --port 8090
+```powershell
+cd G:\Workspace\Learn_Dev\Dummy
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env        # then fill in PORTAL_USERNAME / PORTAL_PASSWORD
 ```
 
-## Engine CLI
+## Usage
 
-```bat
-python engine.py sync                 :: read trunks from the switch -> SQLite (+ data/trunks.csv)
-python engine.py scan                 :: scan inbox/ -> one job per deck (with suggestions)
-python engine.py list --trunks        :: jobs + the switch trunks
-python engine.py map 1 "BTCL TNT TRUNK"
-python engine.py run                  :: convert + validate mapped jobs (dry run)
-python engine.py upload               :: step 1: create the deck + upload the CSV (add --commit)
-python engine.py assign               :: step 2: assign an uploaded deck to its trunk (add --commit)
+**Put the carrier's file(s) in the `inbox\` folder, then double-click `run.bat`.** That's the whole
+routine — no paths to type. Dumm-E scans `inbox\`, lists what it found, prompts for the trunk
+(numbered menu), the billing cycle, the effective date, and whether to merge, then converts, creates
+the rate deck and uploads it. Converted files are written to `inbox\converted\`. It uses `.venv` when
+present, tells you if Python or dependencies are missing, and keeps the window open so you can read
+the report.
+
+From a terminal you can also pass everything up front. Files given on the command line override the
+inbox:
+
+```powershell
+python dumm_e.py "G:\Workspace\Learn_Dev\Dummy\samples\BLC_Platinum_Plus_Q3_2026_11_02.csv" --trunk "BTCL TNT TRUNK" --billing-cycle 12/6 --effective-date 11/14/2026
 ```
 
-`upload` creates the deck and uploads the rates; `assign` wires the deck to the trunk and verifies it.
-Each is dry-run unless `--commit`; a failed upload deletes its orphan deck.
+Multiple files — one converted CSV each, or merged into one:
 
-## Configuration (`.env`)
+```powershell
+python dumm_e.py a.csv b.csv --trunk "BTCL TNT TRUNK" --merge
+python dumm_e.py a.csv b.csv --trunk "BTCL TNT TRUNK" --no-merge
+```
 
-| Key | Purpose |
+Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
+
+### Options
+
+| Flag | Purpose |
 |---|---|
-| `PORTAL_BASE_URL`, `PORTAL_USERNAME`, `PORTAL_PASSWORD` | switch portal (login + writes) |
-| `DUMMY_PORT` | dashboard port (default `8090`) |
-| `DUMMY_RECONCILE_MINUTES` | how often to re-check trunk assignments on the switch (default `10`, `0` disables) |
-| `MAX_DOWNLOAD_BYTES` | per-file download cap (default 50 MB) |
-| `MAX_UNCOMPRESSED_BYTES`, `MAX_ZIP_MEMBERS` | zip expansion caps (default 200 MB / 200 members) |
-| `INBOX_DIR` | engine drop folder (default `./inbox`) |
-| `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASSWORD`, `IMAP_FOLDER` | email intake |
-| `IMAP_MARK_SEEN` | `false` leaves mail unread (`BODY.PEEK`) |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | optional LLM (DeepSeek by default) |
-| `ADMIN_USER`, `ADMIN_PASSWORD`, `SESSION_SECRET` | VPS web admin |
-| `SMTP_*` | email notifications (port 465 uses implicit SSL) |
-| `LOG_LEVEL`, `LOG_FILE` | logging |
+| `--trunk NAME` | trunk to apply the deck to (else an interactive menu) |
+| `--effective-date D` | effective date, e.g. `11/14/2026` (prompted if the file has none) |
+| `--billing-cycle I/N` | init/increment, e.g. `12/6` (prompted if the file has none) |
+| `--merge` / `--no-merge` | one merged CSV, or one CSV per input (prompted for multiple files) |
+| `--out-dir DIR` | where converted CSVs are written (default `inbox/converted/`) |
 
-Secrets live only in `.env` (git-ignored). `.env.example` is the committed template.
+The deck is named `[Carrier Trunk] MM/DD/YYYY` — e.g. `BTCL TNT 11/14/2026` (a trailing
+`TRUNK` in the trunk name is dropped). The switch's deck-creation response
+(`{"id":…, "name":…, "reload_pushed":…}`) is appended to `data/deck_responses.jsonl`, and
+"Use LRN for billing" is always ticked. If a deck with that name already exists, Dumm-E asks
+whether to reuse it — it never creates a duplicate.
 
-## Safety model
+## Safety
 
-- **Dry-run by default** — writes require **Upload** / **Assign** (dashboard) or `--commit` (CLI).
-- **Assign is gated, Upload isn't** — `Upload` only creates a deck (no trunk/billing change), so any trunk is fine; `Assign` changes billing and is limited to `BTCL TNT TRUNK` or a human-approved trunk.
-- **Never guess** — an ambiguous trunk goes to a human, not a guess. Declared **trunk aliases** resolve
-  known naming variants deterministically.
-- **No orphans from uploading** — a failed upload deletes its half-created deck; an uploaded-but-never-assigned deck is swept by `cleanup.py --orphans`.
-- **Audit trail** — `data/dummy.db`, `data/audit.jsonl`, archived originals under `data/archive/`.
-
-## Repository layout
-
-    *.py                  flat modules (see ARCHITECTURE.md for the map)
-    tests/                pytest suite + small offline fixtures (no portal/email/browser)
-    templates/            Jinja templates (dashboard + web admin)
-    docs/                 PROMPTS.md
-    samples/              large real sample decks (git-ignored; manual scale checks)
-    inbox/                drop folder for the engine (git-ignored)
-    data/                 runtime: SQLite DB, archives, logs (git-ignored)
-    .env / .env.example   secrets (ignored) and the committed template
+- **Nothing is uploaded for an invalid deck** — a validation error stops the run before anything is
+  created or uploaded.
+- **Never a duplicate deck** — an existing deck with the same name is found, and you choose reuse or
+  abort.
+- **Warnings are shown, not hidden** — unusual prefixes and big rate moves are reported in the run log.
+- **One deck per run** — the deck name carries the trunk and the effective date, so a re-run on the
+  same date finds the existing deck instead of creating a second one.
+- **No empty decks left behind** — if the upload fails, a deck created in that run is deleted again;
+  a deck you chose to reuse is never touched.
+- **Errors are readable** — a rejected login or a failed portal call prints a one-line message, not a
+  traceback.
 
 ## Tests
 
-```bat
-python -m pytest -q        :: 172 tests, fully offline
+```powershell
+python -m pytest -q
 ```
 
-## Email pipeline (included)
+Fully offline: the portal is mocked in the CLI tests, and conversion runs on the fixtures in
+`tests/fixtures/`.
 
-Unattended intake over IMAP: read the forwarded email, fetch the deck (attachment / zip / link), match the
-trunk, convert, validate, dry-run, then (gated) create + upload + assign, with notifications and audit.
+## Layout
 
-```bat
-python mailbox.py --check                 :: verify IMAP credentials (no processing)
-python orchestrator.py --eml tests/fixtures/emails/nuso.eml   :: one email (dry-run)
-python orchestrator.py --loop --interval 300                  :: poll continuously
-python orchestrator.py --loop --commit                        :: write (gated)
+```
+config.py     .env + paths + conversion defaults
+cleaner.py    messy CSV/XLSX/ZIP -> clean string DataFrame
+mapper.py     column aliases -> SBC template (+ prefix normalization)
+validator.py  row/column checks -> errors block, warnings inform
+pipeline.py   offline orchestration (convert, prompt, validate, write)
+portal.py     switch portal JSON API client (the only place with endpoints)
+dumm_e.py     the terminal CLI
+run.bat       double-click launcher (scans inbox\)
+inbox\              drop folder for carrier files (git-ignored)
+inbox\converted\    converted / merged decks, ready to upload (git-ignored)
+data\               deck_responses.jsonl (git-ignored)
 ```
 
-See **`DEPLOY.md`** for the VPS setup (Docker / systemd / cron) and `web.py` for the authenticated admin
-over the pending queue.
-
-## Docs
-
-- **`AGENTS.md`** — the authoritative spec (business rules, template, milestones).
-- **`ARCHITECTURE.md`** — how the pieces fit together, the current implementation map.
-- **`STATUS.md`** — what's done, verified, and what's left.
-- **`DEPLOY.md`** — server deployment.
+Switch API facts live in `docs/Learnings.md`; the build spec is in `AGENTS.md`.

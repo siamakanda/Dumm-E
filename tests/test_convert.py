@@ -9,8 +9,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 from cleaner import read_clean
-from convert import load_trunk_config, main
-from mapper import TEMPLATE_COLUMNS, parse_effective_date, to_template
+from mapper import TEMPLATE_COLUMNS, normalize_prefix, parse_effective_date, to_template
 from validator import has_errors, validate
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
@@ -160,14 +159,6 @@ def test_trunk_config_defaults_and_aliases(tmp_path):
     assert row[6] == "6" and row[7] == "1"
 
 
-def test_load_trunk_config_yaml(tmp_path):
-    path = tmp_path / "trunk.yaml"
-    path.write_text("default_increment: 1\nheader_aliases:\n  prefix: [mydial]\n", encoding="utf-8")
-    cfg = load_trunk_config(str(path))
-    assert cfg["default_increment"] == 1
-    assert cfg["header_aliases"]["prefix"] == ["mydial"]
-
-
 # --- validator -------------------------------------------------------------
 
 def make_template(rows):
@@ -226,41 +217,7 @@ def test_validator_header_mismatch():
     assert "header_mismatch" in codes(validate(df))
 
 
-def test_validator_previous_row_drop_warns():
-    previous = make_template([good_row(f"120120{i}") for i in range(10)])
-    current = make_template([good_row("1201200"), good_row("1201201")])
-    issues = validate(current, previous=previous)
-    assert "row_count_drop" in codes(issues)
-    assert not has_errors(issues)
-
-
-def test_validator_previous_rate_change_warns():
-    previous = make_template([good_row(f"12012{i:02d}", "0.001", "0.001", "0.001") for i in range(100)])
-    current = make_template([good_row(f"12012{i:02d}", "0.010", "0.010", "0.010") for i in range(100)])
-    issues = validate(current, previous=previous)
-    assert "rate_change" in codes(issues)
-    assert not has_errors(issues)
-
-
 # --- convert CLI -----------------------------------------------------------
-
-def test_cli_writes_on_success(tmp_path):
-    source = tmp_path / "good.csv"
-    source.write_text("Prefix,Inter Rate,Intra Rate\n1201200,0.0005,0.0009\n", encoding="utf-8")
-    out = tmp_path / "out.csv"
-    assert main([str(source), "-o", str(out)]) == 0
-    lines = out.read_text(encoding="utf-8").splitlines()
-    assert lines[0] == ",".join(TEMPLATE_COLUMNS)
-    assert lines[1] == "1201200,NANPA,0.0005,0.0009,0.0009,0,12,6,,"
-
-
-def test_cli_blocks_on_error(tmp_path):
-    source = tmp_path / "bad.csv"
-    source.write_text("Prefix,Inter Rate,Intra Rate\n1201200,abc,0.001\n", encoding="utf-8")
-    out = tmp_path / "out.csv"
-    assert main([str(source), "-o", str(out)]) == 1
-    assert not out.exists()
-
 
 def test_missing_required_columns():
     from mapper import missing_required_columns
@@ -270,6 +227,25 @@ def test_missing_required_columns():
     assert missing_required_columns(["Code", "Interstate", "Intrastate"]) == []
 
 
+# --- prefix normalization ---------------------------------------------------
+
+def test_bare_npanxx_prefix_gets_country_code(tmp_path):
+    path = tmp_path / "bare.csv"
+    path.write_text("Prefix,Inter Rate,Intra Rate\n201555,0.0005,0.0009\n", encoding="utf-8")
+
+    row = by_prefix(convert(path))["1201555"]
+
+    assert row[0] == "1201555"
+
+
+def test_normalize_prefix_leaves_other_lengths_untouched():
+    series = pd.Series(["201555", "1201555", "44201234", "2015555", "abcd"])
+
+    out = normalize_prefix(series).tolist()
+
+    assert out == ["1201555", "1201555", "44201234", "2015555", "abcd"]
+
+
 def test_explicit_none_defaults_fall_back():
     frame = pd.DataFrame({"Prefix": ["1201200"], "Inter Rate": ["0.001"], "Intra Rate": ["0.001"]})
 
@@ -277,15 +253,6 @@ def test_explicit_none_defaults_fall_back():
 
     assert out.iloc[0]["init_duration"] == "12"      # not the string "None"
     assert out.iloc[0]["increment"] == "6"
-
-
-def test_cli_blocks_when_columns_cannot_be_mapped(tmp_path):
-    source = tmp_path / "odd.csv"
-    source.write_text("Foo,Bar,Baz\n1,2,3\n", encoding="utf-8")
-    out = tmp_path / "out.csv"
-
-    assert main([str(source), "-o", str(out)]) == 1
-    assert not out.exists()
 
 
 # --- hardening: cleaner ----------------------------------------------------
@@ -360,22 +327,6 @@ def test_validator_checks_connect_fee_and_grace_time():
     assert "bad_connect_fee" in codes(validate(make_template([good_row("1201200", init="free")])))
     assert "bad_grace_time" in codes(validate(make_template([good_row("1201200", grace="abc")])))
     assert validate(make_template([good_row("1201200", grace="0")])) == []
-
-
-def test_validator_flags_zero_to_nonzero_rate_change():
-    previous = make_template([good_row("1201200", inter="0", intra="0", ind="0")])
-    current = make_template([good_row("1201200", inter="0.001", intra="0.001", ind="0.001")])
-
-    issues = validate(current, previous=previous)
-
-    assert "rate_change" in codes(issues) and not has_errors(issues)
-
-
-def test_validator_flags_intra_only_change():
-    previous = make_template([good_row("1201200", inter="0.001", intra="0.001")])
-    current = make_template([good_row("1201200", inter="0.001", intra="0.05")])
-
-    assert "rate_change" in codes(validate(current, previous=previous))
 
 
 def test_rate_headers_with_rate_suffix():

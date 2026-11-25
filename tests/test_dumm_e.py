@@ -1,0 +1,304 @@
+"""CLI tests for dumm_e: the portal is mocked, nothing touches the network."""
+import pathlib
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+
+import config
+import dumm_e
+
+FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+ANI = FIXTURES / "ANI_10_28_2026_rates.csv"
+
+
+class FakePortal:
+    """Records every write; the context manager logs in but does nothing else."""
+
+    carriers = [{"id": 1, "name": "BTCL"}]
+    trunks = [
+        {"id": 10, "carrier_id": 1, "name": "BTCL TNT TRUNK", "tech_prefix": "6060"},
+        {"id": 11, "carrier_id": 1, "name": "USA CONVO (C)", "tech_prefix": ""},
+    ]
+
+    def __init__(self):
+        self.created = []
+        self.uploaded = []
+        self.deleted = []
+        self.existing = None
+        self._next_id = 199
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def list_carriers(self):
+        return list(self.carriers)
+
+    def list_trunks(self, carrier_id=None):
+        return list(self.trunks)
+
+    def find_deck_id(self, name):
+        return self.existing
+
+    def create_rate_deck(self, name, *, description="", lrn_billing=True, **_):
+        self.created.append({"name": name, "lrn": lrn_billing, "description": description})
+        response = {"id": self._next_id, "name": name, "reload_pushed": True}
+        self._next_id += 1
+        return response
+
+    def upload_rate_deck(self, deck_id, csv_path):
+        self.uploaded.append((deck_id, pathlib.Path(csv_path).name))
+        return {"ok": True, "imported": 3, "errors": 0}
+
+    def delete_rate_deck(self, deck_id):
+        self.deleted.append(deck_id)
+        return True
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    portal = FakePortal()
+    monkeypatch.setattr(dumm_e, "Portal", lambda: portal)
+    return portal
+
+
+@pytest.fixture
+def answer(monkeypatch):
+    """Patch the interactive prompt with a canned answer (default '2')."""
+    def _set(value="2"):
+        monkeypatch.setattr(dumm_e, "_make_ask", lambda: lambda _q: value)
+    return _set
+
+
+def run(argv):
+    return dumm_e.main(argv)
+
+
+def base_args(tmp_path, *extra):
+    return [str(ANI), "--trunk", "BTCL TNT TRUNK", "--billing-cycle", "12/6",
+            "--effective-date", "11/14/2026", "--out-dir", str(tmp_path)] + list(extra)
+
+
+# --- the run goes straight through to upload ---------------------------------
+
+def test_run_creates_deck_and_uploads(fake, tmp_path, capsys):
+    code = run(base_args(tmp_path))
+
+    assert code == 0
+    assert len(fake.created) == 1
+    assert fake.created[0]["name"] == "BTCL TNT 11/14/2026"
+    assert fake.created[0]["lrn"] is True            # "Use LRN for billing"
+    assert len(fake.uploaded) == 1
+    assert fake.uploaded[0][0] == 199
+    out = capsys.readouterr().out
+    assert "BTCL TNT 11/14/2026" in out
+    assert "Done." in out
+
+
+def test_run_stores_api_response(fake, tmp_path):
+    run(base_args(tmp_path))
+
+    lines = config.DECK_RESPONSES.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert '"id": 199' in lines[0]
+    assert '"reload_pushed": true' in lines[0]
+
+
+def test_converted_files_land_in_inbox_converted(fake):
+    """With no --out-dir, converted decks are written to inbox/converted/."""
+    run([str(ANI), "--trunk", "BTCL TNT TRUNK", "--billing-cycle", "12/6",
+         "--effective-date", "11/14/2026"])
+
+    assert list(config.CONVERTED_DIR.glob("*.converted.csv"))
+
+
+def test_upload_failure_is_reported(fake, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(FakePortal, "upload_rate_deck",
+                        lambda self, deck_id, csv_path: {"ok": False, "error": "boom"})
+
+    code = run(base_args(tmp_path))
+
+    assert code == 1
+    assert "FAILED: boom" in capsys.readouterr().out
+
+
+def test_failed_upload_removes_the_new_empty_deck(fake, tmp_path, monkeypatch, capsys):
+    """A deck created in this run must not be left empty on the switch."""
+    monkeypatch.setattr(FakePortal, "upload_rate_deck",
+                        lambda self, deck_id, csv_path: {"ok": False, "error": "boom"})
+
+    run(base_args(tmp_path))
+
+    assert fake.deleted == [199]
+    assert "removed the empty deck 199" in capsys.readouterr().out
+
+
+def test_failed_upload_keeps_an_existing_deck(fake, tmp_path, answer, monkeypatch, capsys):
+    """If we reused a pre-existing deck we must not delete it on failure."""
+    fake.existing = 42
+    answer("r")
+    monkeypatch.setattr(FakePortal, "upload_rate_deck",
+                        lambda self, deck_id, csv_path: {"ok": False, "error": "boom"})
+
+    run(base_args(tmp_path))
+
+    assert fake.deleted == []
+    assert "FAILED: boom" in capsys.readouterr().out
+
+
+def test_portal_error_is_reported_not_raised(fake, tmp_path, monkeypatch, capsys):
+    """A rejected login / failed API call must print a clean error, not a traceback."""
+    monkeypatch.setattr(FakePortal, "create_rate_deck",
+                        lambda self, *a, **k: (_ for _ in ()).throw(
+                            RuntimeError("create deck failed (500): boom")))
+
+    code = run(base_args(tmp_path))
+
+    assert code == 2
+    assert "create deck failed (500)" in capsys.readouterr().err
+
+
+# --- existing deck: never a duplicate ---------------------------------------
+
+def test_existing_deck_reuse_does_not_create_another(fake, tmp_path, answer):
+    fake.existing = 42
+    answer("r")
+
+    code = run(base_args(tmp_path))
+
+    assert code == 0
+    assert fake.created == []                 # never a duplicate deck
+    assert fake.uploaded[0][0] == 42
+
+
+def test_existing_deck_abort_writes_nothing(fake, tmp_path, answer):
+    fake.existing = 42
+    answer("a")
+
+    code = run(base_args(tmp_path))
+
+    assert code == 0
+    assert fake.created == [] and fake.uploaded == []
+
+
+# --- blocking paths ---------------------------------------------------------
+
+def test_validation_error_uploads_nothing(fake, tmp_path, capsys):
+    bad = tmp_path / "bad.csv"
+    bad.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n1201200,abc,0.001,12,6\n",
+                   encoding="utf-8")
+
+    code = run([str(bad), "--trunk", "BTCL TNT TRUNK", "--billing-cycle", "12/6",
+                "--effective-date", "11/14/2026", "--out-dir", str(tmp_path)])
+
+    assert code == 1
+    assert fake.created == [] and fake.uploaded == []
+    assert "bad_rate" in capsys.readouterr().err
+
+
+def test_unknown_trunk_errors(fake, tmp_path, capsys):
+    code = run([str(ANI), "--trunk", "NOPE", "--billing-cycle", "12/6",
+                "--effective-date", "11/14/2026", "--out-dir", str(tmp_path)])
+
+    assert code == 2
+    assert "not found" in capsys.readouterr().err.lower()
+
+
+def test_noninteractive_missing_flag_errors(fake, tmp_path, monkeypatch, capsys):
+    class _NotATty:
+        def isatty(self):
+            return False
+
+    monkeypatch.setattr(sys, "stdin", _NotATty())
+
+    code = run([str(ANI), "--trunk", "BTCL TNT TRUNK", "--out-dir", str(tmp_path)])
+
+    assert code == 2
+    assert "effective date" in capsys.readouterr().err.lower()
+
+
+def test_prompt_eof_is_a_clean_error(monkeypatch, tmp_path, capsys):
+    """Redirected stdin (a pipe/file) must not raise an uncaught EOFError."""
+    class _Tty:
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr(sys, "stdin", _Tty())
+    monkeypatch.setattr("builtins.input", lambda _prompt="": (_ for _ in ()).throw(EOFError()))
+
+    code = dumm_e.main([str(ANI), "--billing-cycle", "12/6", "--effective-date", "11/14/2026",
+                        "--out-dir", str(tmp_path)])
+
+    assert code == 2
+    assert "no input available" in capsys.readouterr().err.lower()
+
+
+# --- inbox scan -------------------------------------------------------------
+
+def test_no_files_uses_the_drop_folder(fake, tmp_path, capsys):
+    """With no arguments Dumm-E scans inbox/ instead of asking for a path."""
+    deck = config.INBOX_DIR / "dropped.csv"
+    deck.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+                    "1201200,0.001,0.001,12,6\n", encoding="utf-8")
+
+    code = run(["--trunk", "BTCL TNT TRUNK", "--effective-date", "11/14/2026",
+                "--out-dir", str(tmp_path)])
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "dropped.csv" in out
+    assert len(fake.uploaded) == 1
+
+
+def test_converted_folder_is_never_reingested(fake, tmp_path):
+    deck = config.INBOX_DIR / "dropped.csv"
+    deck.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+                    "1201200,0.001,0.001,12,6\n", encoding="utf-8")
+    already = config.CONVERTED_DIR / "old.converted.csv"
+    already.write_text("prefix,destination\n", encoding="utf-8")
+
+    code = run(["--trunk", "BTCL TNT TRUNK", "--effective-date", "11/14/2026",
+                "--out-dir", str(tmp_path)])
+
+    assert code == 0
+    assert len(fake.uploaded) == 1            # the converted file is not treated as input
+
+
+def test_empty_drop_folder_explains_what_to_do(fake, capsys):
+    code = run(["--trunk", "BTCL TNT TRUNK"])
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "no rate deck files" in err
+    assert "inbox" in err
+
+
+# --- trunk menu & merge -----------------------------------------------------
+
+def test_trunk_menu_selection(fake, tmp_path, answer, capsys):
+    answer("2")
+
+    code = run([str(ANI), "--billing-cycle", "12/6", "--effective-date", "11/14/2026",
+                "--out-dir", str(tmp_path)])
+
+    assert code == 0
+    assert "USA CONVO (C)" in capsys.readouterr().out
+
+
+def test_merge_two_files_single_upload(fake, tmp_path):
+    first = tmp_path / "first.csv"
+    first.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+                     "1201200,0.001,0.001,12,6\n", encoding="utf-8")
+    second = tmp_path / "second.csv"
+    second.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+                      "1201300,0.002,0.002,12,6\n", encoding="utf-8")
+
+    code = run([str(first), str(second), "--trunk", "BTCL TNT TRUNK", "--billing-cycle", "12/6",
+                "--effective-date", "11/14/2026", "--merge", "--out-dir", str(tmp_path)])
+
+    assert code == 0
+    assert len(fake.uploaded) == 1

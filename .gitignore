@@ -13,14 +13,13 @@ logs/
 *.db
 *.sqlite
 *.sqlite3
-
-# Dummy runtime artifacts
-inbox/
-outbox/
+data/deck_responses.jsonl
 
 # Runtime data & large real sample decks
 data/
 samples/
+inbox/
+outbox/
 
 # OS
 Thumbs.db

@@ -1,8 +1,4 @@
-"""Test-wide guards: keep the suite offline regardless of the developer's .env.
-
-A real ``DEEPSEEK_LLM`` / ``LLM_API_KEY`` or mail server in ``.env`` must not make tests hit the network,
-so we blank those settings for every test (individual tests pass their own fakes instead).
-"""
+"""Test-wide guards: keep the suite offline and out of the real data/ directory."""
 import pathlib
 import sys
 
@@ -14,11 +10,14 @@ import config
 
 
 @pytest.fixture(autouse=True)
-def _offline(monkeypatch, tmp_path):
-    monkeypatch.setattr(config, "LLM_API_KEY", "")
-    monkeypatch.setattr(config, "IMAP_HOST", "")
-    monkeypatch.setattr(config, "SMTP_HOST", "")
-    monkeypatch.setattr(config, "IMAP_MARK_SEEN", True)
-    # Keep the audit log out of the real data/ dir: the suite exercises the same
-    # upload/assign/redo code, so without this it pollutes data/audit.jsonl.
-    monkeypatch.setattr(config, "AUDIT_LOG", tmp_path / "audit.jsonl")
+def _isolated(monkeypatch, tmp_path):
+    # Deck responses must never land in the real data/ dir during tests.
+    monkeypatch.setattr(config, "DECK_RESPONSES", tmp_path / "deck_responses.jsonl")
+    # An empty drop folder, so tests never pick up real inbox files.
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    monkeypatch.setattr(config, "INBOX_DIR", inbox)
+    # Converted output follows the temp inbox (inbox/converted).
+    converted = inbox / "converted"
+    converted.mkdir()
+    monkeypatch.setattr(config, "CONVERTED_DIR", converted)
