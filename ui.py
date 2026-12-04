@@ -138,6 +138,9 @@ class Console:
     def live(self) -> bool:
         return _is_tty(self.stream()) and not self._plain()
 
+    def cursor_ok(self) -> bool:
+        return _is_tty(self.stream()) and _enable_windows_ansi()
+
     # ---- styling ---------------------------------------------------------
     def _paint(self, code: str, text: str) -> str:
         """Wrap ``text`` in a style, re-opening it after any nested reset.

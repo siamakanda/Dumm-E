@@ -24,7 +24,7 @@ from domain import (
 )
 from mapper import TEMPLATE_COLUMNS, missing_required_columns, to_template
 from inputs import INPUT_SUFFIXES
-from prompting import ask_required
+from prompting import ask_choice, ask_required
 from validator import Issue, has_errors, validate
 
 __all__ = [
@@ -85,8 +85,13 @@ def _billing_config(frames: list[pd.DataFrame], billing_cycle, ask) -> dict:
     """Trunk config carrying the billing cycle, only when a file is missing init/increment."""
     if not any(needs_billing_cycle(frame) for frame in frames):
         return {}
-    cycle = billing_cycle if billing_cycle is not None else ask_required(
-        ask, "billing cycle (e.g. 12/6)")
+    cycle = billing_cycle if billing_cycle is not None else ask_choice(
+        ask,
+        "billing cycle",
+        list(config.BILLING_CYCLE_PRESETS),
+        custom_label="Custom",
+        custom_default=config.DEFAULT_BILLING_CYCLE,
+    )
     init, increment = parse_billing_cycle(cycle)
     return {"default_init_duration": init, "default_increment": increment}
 

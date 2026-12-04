@@ -309,3 +309,12 @@ def test_bullet_indents_deeper_than_a_label():
 
     lines = stream.getvalue().splitlines()
     assert lines[0].index("Files") < lines[1].index(UNICODE_GLYPHS.bullet)
+
+
+def test_cursor_ok_requires_tty_and_vt_support(monkeypatch):
+    console_tty, _ = make(tty=True)
+    monkeypatch.setattr("ui._enable_windows_ansi", lambda: True)
+    assert console_tty.cursor_ok() is True
+
+    console_pipe, _ = make(tty=False)
+    assert console_pipe.cursor_ok() is False

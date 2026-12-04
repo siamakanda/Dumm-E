@@ -89,6 +89,27 @@ def test_billing_config_without_a_prompt_is_a_missing_input():
         _billing_config([bare], None, None)
 
 
+def test_billing_config_accepts_preset_menu_selection():
+    bare = pd.DataFrame({"Prefix": ["1201200"], "Inter Rate": ["0.001"], "Intra Rate": ["0.001"]})
+
+    assert _billing_config([bare], None, lambda _q: "1") == {
+        "default_init_duration": 12, "default_increment": 6}
+    assert _billing_config([bare], None, lambda _q: "2") == {
+        "default_init_duration": 6, "default_increment": 6}
+
+
+def test_billing_config_custom_selection_uses_default_or_custom_value():
+    bare = pd.DataFrame({"Prefix": ["1201200"], "Inter Rate": ["0.001"], "Intra Rate": ["0.001"]})
+
+    replies_default = iter(["3", ""])
+    assert _billing_config([bare], None, lambda _q: next(replies_default)) == {
+        "default_init_duration": 12, "default_increment": 6}
+
+    replies_custom = iter(["3", "30/6"])
+    assert _billing_config([bare], None, lambda _q: next(replies_custom)) == {
+        "default_init_duration": 30, "default_increment": 6}
+
+
 # --- merging ---------------------------------------------------------------
 
 def test_single_file_is_never_merged_or_prompted():
