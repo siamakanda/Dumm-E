@@ -108,13 +108,13 @@ that already succeeded stays done. Run the worker manually with:
 python dumm_e.py --run-scheduled
 ```
 
-Install the hourly Windows Task Scheduler job once:
+Install the hourly Windows Task Scheduler job once — **double-click `install.bat`**, or:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "G:\Workspace\Learn_Dev\Dumm-E\install-scheduler.ps1"
+.\install.bat
 ```
 
-Remove it with `... install-scheduler.ps1 -Remove`. On a VPS, use cron instead:
+Remove it with `.\install.bat remove`. On a VPS, use cron instead:
 
 ```
 0 * * * * cd /path/to/Dumm-E && .venv/bin/python dumm_e.py --run-scheduled >> logs/scheduler.log 2>&1
@@ -191,9 +191,13 @@ trunks.py     trunk selection: exact match or numbered menu
 pipeline.py   offline orchestration: read -> convert -> validate -> write
 report.py     the run log printed before anything is created
 publish.py    create/reuse the deck and upload the CSV(s)
+assignments.py  SQLite queue of scheduled deck assignments
+scheduling.py   the assignment prompt (writes the queue)
+worker.py       the due worker (assigns decks, retries, audits)
 portal.py     switch portal JSON API client (the only place with endpoints)
 dumm_e.py     the terminal CLI
-run.bat       double-click launcher (scans inbox\)
+run.bat       launcher: double-click (interactive) or --run-scheduled (worker)
+install.bat   install/remove the hourly Task Scheduler job
 inbox\              drop folder for carrier files (git-ignored)
 inbox\converted\    converted / merged decks, ready to upload (git-ignored)
 data\               deck_responses.jsonl (git-ignored)

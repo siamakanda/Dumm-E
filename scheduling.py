@@ -63,7 +63,7 @@ def schedule_after_upload(
         console.field("When", console.dim("due now - assigning immediately"))
         result = run_job(portal, job_id, now=now)
         return result or {"job_id": job_id, "status": assignments.PENDING}
-    installer = config.ROOT / "install-scheduler.ps1"
+    installer = config.ROOT / "install.bat"
     console.field("Worker", console.dim("hourly - not installed yet"))
-    console.field("Install", console.dim(f'powershell -ExecutionPolicy Bypass -File "{installer}"'))
+    console.field("Install", console.dim(f'run "{installer}" once'))
     return {"job_id": job_id, "status": assignments.PENDING, "run_at": run_at}
