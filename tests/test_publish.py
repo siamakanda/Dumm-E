@@ -66,8 +66,9 @@ def answer(value):
 
 
 def run(portal, conv, reply="r"):
-    return publish(portal, deck_name="BTCL TNT 11/14/2026", carrier_name="BTCL",
-                   trunk_name="BTCL TNT TRUNK", conversion=conv, ask=answer(reply))
+    result = publish(portal, deck_name="BTCL TNT 11/14/2026", carrier_name="BTCL",
+                     trunk_name="BTCL TNT TRUNK", conversion=conv, ask=answer(reply))
+    return result.exit_code
 
 
 # --- create -----------------------------------------------------------------
@@ -220,3 +221,10 @@ def test_no_written_files_publishes_nothing(tmp_path):
 
     assert code == 1
     assert portal.created == [] and portal.uploaded == []
+
+
+def test_publish_returns_the_deck_id_for_assignment(tmp_path):
+    result = publish(FakePortal(), deck_name="D", carrier_name="C", trunk_name="T",
+                     conversion=conversion(tmp_path), ask=answer("r"))
+
+    assert (result.exit_code, result.deck_id, result.created) == (0, 199, True)

@@ -73,12 +73,42 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--billing-cycle I/N` | init/increment, e.g. `12/6` (prompted if the file has none) |
 | `--merge` / `--no-merge` | one merged CSV, or one CSV per input (prompted for multiple files) |
 | `--out-dir DIR` | where converted CSVs are written (default `inbox/converted/`) |
+| `--assign-date D` | schedule the assignment without prompting, e.g. `12/01/2026` |
+| `--assign-now` | assign the deck immediately after upload, no prompt |
+| `--no-assign` | stop after upload; never schedule an assignment |
+| `--run-scheduled` | worker mode: assign every due deck and exit (for Task Scheduler / cron) |
 
 The deck is named `[Carrier Trunk] MM/DD/YYYY` — e.g. `BTCL TNT 11/14/2026` (a trailing
 `TRUNK` in the trunk name is dropped). The switch's deck-creation response
 (`{"id":…, "name":…, "reload_pushed":…}`) is appended to `data/deck_responses.jsonl`, and
 "Use LRN for billing" is always ticked. If a deck with that name already exists, Dumm-E asks
 whether to reuse it — it never creates a duplicate.
+
+## Scheduled assignment
+
+After a successful upload, Dumm-E offers a **separate** step: *"assign this deck to the trunk on a
+date?"*. A yes opens a date pre-filled with the deck's effective date (00:00 UTC; `--assign-date`
+skips the prompt, `--assign-now` assigns immediately, `--no-assign` skips the step entirely).
+
+The job is stored in `data\dumm_e.db` and an hourly worker assigns it when due by PATCHing the
+trunk's `rate_deck_id`; the previous deck id and the raw response are kept in
+`data\assignments.jsonl` so the change can be rolled back. Run the worker manually with:
+
+```powershell
+python dumm_e.py --run-scheduled
+```
+
+Install the hourly Windows Task Scheduler job once:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "G:\Workspace\Learn_Dev\Dumm-E\install-scheduler.ps1"
+```
+
+Remove it with `... install-scheduler.ps1 -Remove`. On a VPS, use cron instead:
+
+```
+0 * * * * cd /path/to/Dumm-E && .venv/bin/python dumm_e.py --run-scheduled >> logs/scheduler.log 2>&1
+```
 
 ## Safety
 
@@ -91,6 +121,9 @@ whether to reuse it — it never creates a duplicate.
   same date finds the existing deck instead of creating a second one.
 - **No empty decks left behind** — if the upload fails, a deck created in that run is deleted again;
   a deck you chose to reuse is never touched.
+- **Assignment is a separate, explicit step** — it never runs automatically on upload. The worker
+  verifies the deck is enabled and has rates, skips a trunk that already points at it, retries failed
+  PATCHes up to three times, and keeps the previous deck id for rollback.
 - **Errors are readable** — a rejected login or a failed portal call prints a one-line message, not a
   traceback.
 

@@ -112,7 +112,38 @@ class Portal:
         ids = [d["deck_id"] for d in self.list_decks() if str(d["name"]).strip() == target]
         return max(ids) if ids else None
 
+    def get_deck(self, deck_id: int) -> dict:
+        """One rate deck's detail (``enabled``, ``rate_count``, ``assigned_count`` …)."""
+        response = self._request("GET", f"rate-decks/{deck_id}")
+        if response.status_code != 200:
+            raise RuntimeError(f"get deck {deck_id} failed ({response.status_code}): "
+                               f"{response.text[:300]}")
+        return response.json()
+
+    def get_trunk(self, trunk_id: int) -> dict:
+        """The editable trunk object; the API wraps it as ``{owner, trunk}``."""
+        response = self._request("GET", f"carrier-trunks/{trunk_id}")
+        if response.status_code != 200:
+            raise RuntimeError(f"get trunk {trunk_id} failed ({response.status_code}): "
+                               f"{response.text[:300]}")
+        body = response.json()
+        return body.get("trunk", body)
+
     # ---- write -----------------------------------------------------------
+    def assign_rate_deck(self, trunk_id: int, deck_id: int, *, inbound: bool = False) -> dict:
+        """Point a trunk's cost deck at ``deck_id`` by PATCHing the full trunk body."""
+        trunk = self.get_trunk(trunk_id)
+        payload = {key: value for key, value in trunk.items() if key not in ("id", "carrier_id")}
+        payload["inbound_rate_deck_id" if inbound else "rate_deck_id"] = deck_id
+        response = self._request("PATCH", f"carrier-trunks/{trunk_id}", json=payload)
+        if response.status_code not in (200, 201, 204):
+            raise RuntimeError(f"assign deck {deck_id} to trunk {trunk_id} failed "
+                               f"({response.status_code}): {response.text[:300]}")
+        try:
+            return response.json()
+        except ValueError:
+            return {}
+
     def create_rate_deck(self, name: str, *, description: str = "", lrn_billing: bool = True,
                          deck_type: str = "carrier", currency: str = "USD",
                          mode: str = "npanxx", enabled: bool = True) -> dict:

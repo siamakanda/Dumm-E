@@ -41,6 +41,14 @@ for _directory in (DATA_DIR, INBOX_DIR, CONVERTED_DIR):
 # Raw responses from deck creation, kept for further processing.
 DECK_RESPONSES = DATA_DIR / "deck_responses.jsonl"
 
+# ---- scheduled assignment (step 7) --------------------------------------
+# Pending assignments and their status live in SQLite; raw responses go to JSONL.
+ASSIGNMENTS_DB = Path(os.getenv("ASSIGNMENTS_DB", str(DATA_DIR / "dumm_e.db")))
+ASSIGNMENTS_AUDIT = DATA_DIR / "assignments.jsonl"
+# Assignments fire at 00:00 UTC on the chosen date.
+ASSIGN_HOUR_UTC = 0
+ASSIGN_MAX_ATTEMPTS = 3
+
 
 def require_credentials() -> None:
     if not USERNAME or not PASSWORD:

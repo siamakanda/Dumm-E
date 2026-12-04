@@ -91,6 +91,7 @@ def _billing_config(frames: list[pd.DataFrame], billing_cycle, ask) -> dict:
         list(config.BILLING_CYCLE_PRESETS),
         custom_label="Custom",
         custom_default=config.DEFAULT_BILLING_CYCLE,
+        validate=parse_billing_cycle,
     )
     init, increment = parse_billing_cycle(cycle)
     return {"default_init_duration": init, "default_increment": increment}

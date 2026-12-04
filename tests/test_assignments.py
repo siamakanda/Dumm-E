@@ -1,0 +1,100 @@
+"""The SQLite assignment queue: scheduling, due selection and atomic claims."""
+import pathlib
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+
+import assignments
+
+
+def _job(**overrides):
+    base = dict(deck_id=412, deck_name="BTCL TNT 12/01/2026", trunk_id=87,
+                trunk_name="BTCL TNT TRUNK", run_at="2026-12-01T00:00:00Z")
+    base.update(overrides)
+    return base
+
+
+@pytest.fixture
+def conn(tmp_path):
+    connection = assignments.connect(tmp_path / "q.db")
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+def test_schedule_then_read_back(conn):
+    job_id = assignments.schedule(**_job(), conn=conn)
+
+    row = assignments.get(job_id, conn=conn)
+
+    assert row["deck_id"] == 412
+    assert row["trunk_id"] == 87
+    assert row["status"] == assignments.PENDING
+    assert row["attempts"] == 0
+
+
+def test_scheduling_the_same_job_twice_keeps_one_row(conn):
+    first = assignments.schedule(**_job(), conn=conn)
+    second = assignments.schedule(**_job(), conn=conn)
+
+    count = conn.execute("SELECT COUNT(*) FROM assignments").fetchone()[0]
+
+    assert first == second
+    assert count == 1
+
+
+def test_due_returns_only_pending_jobs_at_or_before_now(conn):
+    early = assignments.schedule(**_job(deck_id=1, run_at="2026-12-01T00:00:00Z"), conn=conn)
+    same = assignments.schedule(**_job(deck_id=2, run_at="2026-12-02T00:00:00Z"), conn=conn)
+    assignments.schedule(**_job(deck_id=3, run_at="2026-12-03T00:00:00Z"), conn=conn)
+
+    rows = assignments.due("2026-12-02T00:00:00Z", conn=conn)
+
+    assert [r["id"] for r in rows] == [early, same]
+
+
+def test_claim_is_a_single_winner(conn):
+    job_id = assignments.schedule(**_job(), conn=conn)
+
+    assert assignments.claim(job_id, "2026-12-02T00:00:00Z", conn=conn) is True
+    assert assignments.claim(job_id, "2026-12-02T00:00:00Z", conn=conn) is False
+
+    row = assignments.get(job_id, conn=conn)
+
+    assert row["status"] == assignments.RUNNING
+    assert row["attempts"] == 1
+
+
+def test_finish_records_status_and_error(conn):
+    job_id = assignments.schedule(**_job(), conn=conn)
+    assignments.claim(job_id, "2026-12-02T00:00:00Z", conn=conn)
+
+    assignments.finish(job_id, assignments.FAILED, error="boom",
+                       conn=conn, now="2026-12-02T01:00:00Z")
+    row = assignments.get(job_id, conn=conn)
+
+    assert row["status"] == assignments.FAILED
+    assert row["last_error"] == "boom"
+    assert row["updated_at"] == "2026-12-02T01:00:00Z"
+
+
+def test_connect_creates_the_parent_directory(tmp_path):
+    target = tmp_path / "nested" / "deep" / "q.db"
+
+    connection = assignments.connect(target)
+    try:
+        connection.execute("SELECT 1")
+    finally:
+        connection.close()
+
+    assert target.exists()
+
+
+def test_now_utc_is_iso_utc():
+    text = assignments.now_utc()
+
+    assert text.endswith("Z")
+    assert len(text) == len("2026-12-01T00:00:00Z")

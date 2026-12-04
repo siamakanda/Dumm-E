@@ -41,3 +41,23 @@ def format_carrier_date(text: object) -> str:
     """Format a carrier date for the template, passing unknown text through untouched."""
     day = to_date(text)
     return day.strftime(config.EFFECTIVE_DATE_FORMAT) if day else str(text or "").strip()
+
+
+def require_date(text: object) -> dt.date:
+    """Parse a human date or raise the message the interactive prompt will show."""
+    day = to_date(text)
+    if day is None:
+        raise ValueError(f"date must look like 11/14/2026 (got {text!r})")
+    return day
+
+
+def utc_midnight(text: object) -> str:
+    """A date as an ISO-8601 instant at 00:00 UTC, e.g. ``2026-12-01T00:00:00Z``."""
+    day = require_date(text)
+    return f"{day.isoformat()}T{config.ASSIGN_HOUR_UTC:02d}:00:00Z"
+
+
+def display_date(text: object) -> str:
+    """A date for humans, in ``DECK_NAME_DATE_FORMAT`` (MM/DD/YYYY)."""
+    day = to_date(text)
+    return day.strftime(config.DECK_NAME_DATE_FORMAT) if day else str(text or "").strip()

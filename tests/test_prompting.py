@@ -6,11 +6,13 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
-from domain import MissingInput
+from domain import MissingInput, parse_billing_cycle
+from dates import require_date
 from prompting import (
     _input_with_default,
     _select_with_keys,
     ask_choice,
+    ask_prefilled,
     ask_required,
     make_ask,
 )
@@ -227,3 +229,92 @@ def test_input_with_default_ansi_tty_moves_cursor_left_on_edit(monkeypatch):
 
     assert value == "16/6"
     assert "\033[2D" in stream.getvalue()
+
+
+# --- inline validation ------------------------------------------------------
+
+def test_numbered_choice_reprompts_until_valid(capsys):
+    replies = iter(["3", "12x6", "3", "6/1"])
+
+    value = ask_choice(
+        lambda _q: next(replies),
+        "billing cycle",
+        ["12/6", "6/6"],
+        custom_default="12/6",
+        validate=parse_billing_cycle,
+    )
+
+    assert value == "6/1"
+    assert "billing cycle must look like" in capsys.readouterr().out
+
+
+def test_numbered_choice_valid_preset_skips_custom(capsys):
+    assert ask_choice(lambda _q: "2", "billing cycle", ["12/6", "6/6"],
+                      validate=parse_billing_cycle) == "6/6"
+
+
+def test_select_with_keys_reprompts_on_invalid_custom(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    monkeypatch.setattr("prompting._can_read_keys", lambda: True)
+    monkeypatch.setattr(
+        "prompting._read_key",
+        _keys("DOWN", "DOWN", "ENTER",
+              "CTRL_U", "1", "x", "ENTER",
+              "CTRL_U", "6", "/", "1", "ENTER"),
+    )
+
+    result = ask_choice(
+        make_ask(),
+        "billing cycle",
+        ["12/6", "6/6"],
+        custom_default="12/6",
+        validate=parse_billing_cycle,
+    )
+
+    assert result == "6/1"
+    assert "billing cycle must look like" in capsys.readouterr().out
+
+
+# --- prefilled editor (assignment date) -------------------------------------
+
+class _Editor:
+    def __init__(self, values):
+        self._values = iter(values)
+        self.defaults = []
+
+    def edit(self, _question, default):
+        self.defaults.append(default)
+        return next(self._values)
+
+
+def test_ask_prefilled_returns_the_edited_value():
+    editor = _Editor(["11/15/2026"])
+
+    value = ask_prefilled(editor, "assignment date", "11/14/2026", validate=require_date)
+
+    assert value == "11/15/2026"
+    assert editor.defaults == ["11/14/2026"]
+
+
+def test_ask_prefilled_reprompts_until_the_date_parses(capsys):
+    editor = _Editor(["nope", "11/15/2026"])
+
+    value = ask_prefilled(editor, "assignment date", "11/14/2026", validate=require_date)
+
+    assert value == "11/15/2026"
+    assert editor.defaults == ["11/14/2026", "nope"]
+    assert "date must look like" in capsys.readouterr().out
+
+
+def test_ask_prefilled_callable_fallback_keeps_default_on_empty():
+    assert ask_prefilled(lambda _q: "", "assignment date", "11/14/2026") == "11/14/2026"
+
+
+def test_edit_with_keys_accepts_prefilled_value(monkeypatch):
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    monkeypatch.setattr("prompting._can_read_keys", lambda: True)
+    monkeypatch.setattr("prompting._read_key", _keys("BACKSPACE", "5", "ENTER"))
+
+    value = make_ask().edit("assignment date", "11/14/2026")
+
+    assert value == "11/14/2025"

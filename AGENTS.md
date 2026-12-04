@@ -17,8 +17,13 @@ Dumm-E automates exactly this, and nothing more:
    merge multiple files.
 6. Create a rate deck named `[Carrier Trunk] MM/DD/YYYY` with **"Use LRN for billing" ticked**, store
    the API response, and upload the converted CSV(s) to that deck.
+7. After a successful upload, offer a **separate, explicit assignment step**: ask whether to assign
+   the deck to the trunk on a date (interactive date, pre-filled with the deck's effective date;
+   00:00 UTC). The job is queued in SQLite and an hourly worker (local Task Scheduler or VPS cron)
+   assigns it when due by PATCHing the trunk's `rate_deck_id`.
 
-There is **no email reader, no LLM, no database, no web UI, no deck assignment**. Dumm-E stops at upload.
+There is **no email reader, no LLM, no web UI**. Dumm-E stops after upload plus the optional
+scheduled assignment described above.
 
 Test trunk on the switch: **BTCL TNT TRUNK**. Never test uploads on any other trunk.
 
@@ -32,6 +37,9 @@ Test trunk on the switch: **BTCL TNT TRUNK**. Never test uploads on any other tr
 - All portal-specific URLs and endpoints live **only** in `portal.py`.
 - Keep the switch's deck-creation response — append it to `data/deck_responses.jsonl`.
 - Converted and merged decks are written to `inbox/converted/`.
+- Assignment never runs automatically on upload: it is a separate step, and `--no-assign` disables it.
+  Record the trunk's previous `rate_deck_id` before PATCHing so the change can be rolled back.
+  Keep the assignment response in `data/assignments.jsonl`; the queue lives in `data/dumm_e.db`.
 
 ## 3. Our template (output format)
 Header, exactly, in this order:
@@ -86,12 +94,15 @@ trunks.py     trunk selection: exact match or numbered menu
 pipeline.py   offline orchestration: read -> prompt -> convert -> validate -> write
 report.py     the run log
 publish.py    create/reuse the deck and upload the CSV(s)
+assignments.py  SQLite queue of scheduled assignments (status, retries, rollback snapshot)
+assign.py     scheduling prompt + due worker that PATCHes the trunk's rate_deck_id
 portal.py     switch portal JSON API client (ONLY place with endpoints)
 dumm_e.py     terminal CLI: argument parsing, wiring, exit code
 tests/ + tests/fixtures/   one test file per module
 ```
 Pipeline: `files -> cleaner -> mapper -> validator -> (human: billing cycle / date / merge) ->
-run log -> portal create deck -> portal upload`, with converted CSVs written to `inbox/converted/`.
+run log -> portal create deck -> portal upload -> (separate) schedule assignment -> worker PATCH`,
+with converted CSVs written to `inbox/converted/`.
 
 ## 6. Validator checks
 Required columns present; prefixes digits-only and (warn) 7 digits starting with 1; no duplicate

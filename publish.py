@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,11 +21,20 @@ if TYPE_CHECKING:
     from prompting import Ask
 
 
+@dataclass
+class PublishResult:
+    """The CLI exit code plus the deck that was written, so assignment can follow."""
+
+    exit_code: int
+    deck_id: int | None = None
+    created: bool = False
+
+
 def publish(portal, *, deck_name: str, carrier_name: str, trunk_name: str,
-            conversion: "Conversion", ask: "Ask") -> int:
+            conversion: "Conversion", ask: "Ask") -> PublishResult:
     """Find-or-create the deck, upload every converted file, and report the outcome."""
     if not conversion.written_paths:
-        return 1
+        return PublishResult(1)
 
     console.section("Publishing to the switch")
     target = _reuse_or_create(portal, deck_name, carrier_name, trunk_name, ask,
@@ -32,7 +42,7 @@ def publish(portal, *, deck_name: str, carrier_name: str, trunk_name: str,
     if target is None:
         console.blank()
         console.field("Result", console.yellow("aborted - no duplicate deck created"))
-        return 0
+        return PublishResult(0)
     deck_id, created = target
 
     failures = _upload_all(portal, deck_id, conversion.written_paths)
@@ -42,11 +52,11 @@ def publish(portal, *, deck_name: str, carrier_name: str, trunk_name: str,
                                             f"{'s' * (failures != 1)}"))
         if created:
             remove_orphan(portal, deck_id, deck_name)
-        return 1
+        return PublishResult(1, deck_id, created)
 
     console.blank()
     console.field("Result", console.green(f"{console.glyphs.ok} done"))
-    return 0
+    return PublishResult(0, deck_id, created)
 
 
 # --------------------------------------------------------------------------- #

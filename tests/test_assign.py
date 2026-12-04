@@ -1,0 +1,214 @@
+"""Scheduling and the due-assignment worker (the portal is faked, no network)."""
+import json
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+
+import assignments
+import assign
+import config
+from ui import console
+
+
+def setup_function():
+    console.configure(unicode=False, color=False)
+
+
+def teardown_function():
+    console.configure(unicode=None, color=None)
+
+
+class FakePortal:
+    def __init__(self, *, trunk=None, deck=None, assign_error=None):
+        self.trunk = trunk or {"id": 87, "name": "BTCL TNT TRUNK", "rate_deck_id": 203}
+        self.deck = deck or {"id": 412, "enabled": True, "rate_count": 10}
+        self.assign_error = assign_error
+        self.assigned = []
+
+    def get_deck(self, deck_id):
+        return self.deck
+
+    def get_trunk(self, trunk_id):
+        return self.trunk
+
+    def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False):
+        if self.assign_error:
+            raise RuntimeError(self.assign_error)
+        self.assigned.append((trunk_id, deck_id))
+        self.trunk = {**self.trunk, "rate_deck_id": deck_id}
+        return {"id": trunk_id, "rate_deck_id": deck_id}
+
+
+def answers(*values):
+    replies = iter(values)
+    return lambda _question: next(replies)
+
+
+def jobs():
+    conn = assignments.connect()
+    try:
+        return [dict(row) for row in conn.execute("SELECT * FROM assignments ORDER BY id")]
+    finally:
+        conn.close()
+
+
+def schedule(portal, reply="y", *, date="12/01/2026", now="2026-11-30T00:00:00Z", **kwargs):
+    return assign.schedule_after_upload(
+        portal, deck_id=412, deck_name="BTCL TNT 12/01/2026",
+        trunk={"id": 87, "name": "BTCL TNT TRUNK"}, effective_date="2026-12-01",
+        ask=reply if callable(reply) else answers(reply),
+        assign_date=date, now=now, **kwargs,
+    )
+
+
+# --- scheduling -------------------------------------------------------------
+
+def test_schedules_a_future_job_without_touching_the_switch():
+    portal = FakePortal()
+
+    result = schedule(portal)
+
+    assert result["status"] == assignments.PENDING
+    assert portal.assigned == []
+    row = jobs()[0]
+    assert row["run_at"] == "2026-12-01T00:00:00Z"
+    assert row["previous_deck_id"] == 203
+
+
+def test_declining_the_prompt_schedules_nothing():
+    portal = FakePortal()
+
+    result = assign.schedule_after_upload(
+        portal, deck_id=412, deck_name="D", trunk={"id": 87, "name": "BTCL TNT TRUNK"},
+        effective_date="2026-12-01", ask=answers("n"), now="2026-11-30T00:00:00Z",
+    )
+
+    assert result is None
+    assert jobs() == []
+
+
+def test_date_defaults_to_the_deck_effective_date():
+    portal = FakePortal()
+
+    assign.schedule_after_upload(
+        portal, deck_id=412, deck_name="D", trunk={"id": 87, "name": "T"},
+        effective_date="2026-12-01", ask=answers("y", ""), now="2026-11-30T00:00:00Z",
+    )
+
+    # The date prompt is pre-filled with the effective date; an empty reply keeps it.
+    assert jobs()[0]["run_at"] == "2026-12-01T00:00:00Z"
+
+
+def test_a_past_date_assigns_immediately():
+    portal = FakePortal()
+
+    result = schedule(portal, date="12/01/2026", now="2026-12-02T00:00:00Z")
+
+    assert result["status"] == assignments.DONE
+    assert portal.assigned == [(87, 412)]
+    assert jobs()[0]["status"] == assignments.DONE
+
+
+def test_assign_now_skips_the_confirmation_prompt():
+    portal = FakePortal()
+
+    result = schedule(portal, reply="", date="12/01/2026", now="2026-12-02T00:00:00Z",
+                      assign_now=True)
+
+    assert result["status"] == assignments.DONE
+
+
+def test_assign_now_without_a_date_uses_the_effective_date():
+    portal = FakePortal()
+
+    result = assign.schedule_after_upload(
+        portal, deck_id=412, deck_name="D", trunk={"id": 87, "name": "T"},
+        effective_date="2026-12-01", ask=None, assign_now=True, now="2026-12-02T00:00:00Z",
+    )
+
+    assert result["status"] == assignments.DONE
+    assert jobs()[0]["run_at"] == "2026-12-01T00:00:00Z"
+
+
+# --- worker -----------------------------------------------------------------
+
+def test_worker_assigns_a_due_job_and_writes_the_audit():
+    portal = FakePortal()
+    assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="BTCL TNT TRUNK",
+                         run_at="2026-12-01T00:00:00Z")
+
+    results = assign.run_due(portal, now="2026-12-02T00:00:00Z")
+
+    assert results[0]["status"] == assignments.DONE
+    assert portal.assigned == [(87, 412)]
+    lines = config.ASSIGNMENTS_AUDIT.read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[0])["deck_id"] == 412
+
+
+def test_worker_ignores_jobs_that_are_not_due_yet():
+    portal = FakePortal()
+    assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+                         run_at="2026-12-01T00:00:00Z")
+
+    results = assign.run_due(portal, now="2026-11-30T00:00:00Z")
+
+    assert results == []
+    assert portal.assigned == []
+
+
+def test_worker_is_idempotent_when_the_trunk_already_points_at_the_deck():
+    portal = FakePortal(trunk={"id": 87, "name": "T", "rate_deck_id": 412})
+    assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+                         run_at="2026-12-01T00:00:00Z")
+
+    results = assign.run_due(portal, now="2026-12-02T00:00:00Z")
+
+    assert results[0]["status"] == assignments.DONE
+    assert portal.assigned == []
+
+
+def test_worker_refuses_a_disabled_deck_and_retries():
+    portal = FakePortal(deck={"id": 412, "enabled": False, "rate_count": 10})
+    assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+                         run_at="2026-12-01T00:00:00Z")
+
+    results = assign.run_due(portal, now="2026-12-02T00:00:00Z")
+
+    assert results[0]["will_retry"] is True
+    assert jobs()[0]["status"] == assignments.PENDING
+    assert "disabled" in jobs()[0]["last_error"]
+
+
+def test_worker_refuses_an_empty_deck():
+    portal = FakePortal(deck={"id": 412, "enabled": True, "rate_count": 0})
+    assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+                         run_at="2026-12-01T00:00:00Z")
+
+    assign.run_due(portal, now="2026-12-02T00:00:00Z")
+
+    assert "no rates" in jobs()[0]["last_error"]
+
+
+def test_worker_gives_up_after_three_attempts():
+    portal = FakePortal(assign_error="portal down")
+    assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+                         run_at="2026-12-01T00:00:00Z")
+
+    for _ in range(3):
+        assign.run_due(portal, now="2026-12-02T00:00:00Z")
+
+    row = jobs()[0]
+    assert row["status"] == assignments.FAILED
+    assert row["attempts"] == 3
+    assert "portal down" in row["last_error"]
+
+
+def test_worker_continues_after_one_job_fails():
+    portal = FakePortal(assign_error="boom")
+    assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+                         run_at="2026-12-01T00:00:00Z")
+
+    results = assign.run_due(portal, now="2026-12-02T00:00:00Z")
+
+    assert results[0]["status"] == assignments.FAILED

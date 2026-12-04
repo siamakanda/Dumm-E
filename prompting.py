@@ -9,6 +9,7 @@ from domain import MissingInput
 from ui import _is_tty, console
 
 Ask = Callable[[str], str]
+Validate = Callable[[str], object]
 
 
 class InteractiveAsk:
@@ -30,26 +31,51 @@ class InteractiveAsk:
         *,
         custom_label: str = "Custom",
         custom_default: str | None = None,
+        validate: Validate | None = None,
     ) -> str:
         if not sys.stdin or not sys.stdin.isatty():
             raise MissingInput(f"{question} - not interactive; pass the matching flag")
         if _can_read_keys():
-            menu = list(options) + ([custom_label] if custom_default is not None else [])
-            chosen = _select_with_keys(
-                question,
-                menu,
-                omit_summary_for=custom_label if custom_default is not None else None,
-            )
-            if custom_default is not None and chosen == custom_label:
-                return _input_with_default(f"{question} (custom)", custom_default)
-            return chosen
+            has_custom = custom_default is not None
+            menu = list(options) + ([custom_label] if has_custom else [])
+            prefill = custom_default
+            while True:
+                chosen = _select_with_keys(
+                    question, menu, omit_summary_for=custom_label if has_custom else None,
+                )
+                if has_custom and chosen == custom_label:
+                    while True:
+                        value = _input_with_default(f"{question} (custom)", prefill)
+                        message = _validate(validate, value)
+                        if message is None:
+                            return value
+                        console.warn(message)
+                        prefill = value
+                message = _validate(validate, chosen)
+                if message is None:
+                    return chosen
+                console.warn(message)
         return _ask_numbered_choice(
             self,
             question,
             options,
             custom_label=custom_label,
             custom_default=custom_default,
+            validate=validate,
         )
+
+    def edit(self, question: str, default: str) -> str:
+        """Single-line value pre-filled with ``default`` (empty answer keeps the default)."""
+        if not sys.stdin or not sys.stdin.isatty():
+            raise MissingInput(f"{question} - not interactive; pass the matching flag")
+        if _can_read_keys():
+            return _input_with_default(question, default)
+        try:
+            answer = input(f"\n  {console.cyan('?')} {console.bold(question)} "
+                           f"{console.dim(f'[{default}]')} {console.dim('>')} ").strip()
+        except EOFError:
+            raise MissingInput(f"{question} - no input available; pass the matching flag")
+        return answer or str(default)
 
 
 def make_ask() -> Ask:
@@ -71,6 +97,7 @@ def ask_choice(
     *,
     custom_label: str = "Custom",
     custom_default: str | None = None,
+    validate: Validate | None = None,
 ) -> str:
     """Select from preset options (with optional custom input), or raise when non-interactive."""
     if ask is None:
@@ -82,6 +109,7 @@ def ask_choice(
             options,
             custom_label=custom_label,
             custom_default=custom_default,
+            validate=validate,
         )
     return _ask_numbered_choice(
         ask,
@@ -89,7 +117,43 @@ def ask_choice(
         options,
         custom_label=custom_label,
         custom_default=custom_default,
+        validate=validate,
     )
+
+
+def _validate(validate: Validate | None, value: str) -> str | None:
+    """Run the validator; return the message to show, or ``None`` when the value is good."""
+    if validate is None:
+        return None
+    try:
+        validate(value)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def ask_prefilled(
+    ask,
+    question: str,
+    default: str,
+    *,
+    validate: Validate | None = None,
+) -> str:
+    """Ask for a line pre-filled with ``default`` and re-prompt until ``validate`` accepts it."""
+    if ask is None:
+        raise MissingInput(f"{question} - pass the matching flag when running non-interactively")
+    editor = getattr(ask, "edit", None)
+    prefill = str(default)
+    while True:
+        if callable(editor):
+            value = editor(question, prefill)
+        else:
+            value = str(ask(f"{question} [{prefill}]")).strip() or prefill
+        message = _validate(validate, value)
+        if message is None:
+            return value
+        console.warn(message)
+        prefill = value
 
 
 def _ask_numbered_choice(
@@ -99,6 +163,7 @@ def _ask_numbered_choice(
     *,
     custom_label: str = "Custom",
     custom_default: str | None = None,
+    validate: Validate | None = None,
 ) -> str:
     """Fallback numbered menu for non-raw-key terminals and injected ``ask`` callbacks."""
     menu = list(options)
@@ -111,17 +176,21 @@ def _ask_numbered_choice(
         note = f"default {custom_default}" if has_custom and label == custom_label else ""
         console.item(number, label, note)
 
-    reply = str(ask(question)).strip()
-    if reply.isdigit() and 1 <= int(reply) <= len(menu):
-        picked = menu[int(reply) - 1]
-        if has_custom and picked == custom_label:
-            custom_answer = str(ask(f"custom {question} [{custom_default}]")).strip()
-            return custom_answer or str(custom_default)
-        return picked
-    if has_custom and reply.lower() == custom_label.lower():
-        custom_answer = str(ask(f"custom {question} [{custom_default}]")).strip()
-        return custom_answer or str(custom_default)
-    return reply
+    prefill = custom_default
+    while True:
+        reply = str(ask(question)).strip()
+        value = reply
+        if reply.isdigit() and 1 <= int(reply) <= len(menu):
+            value = menu[int(reply) - 1]
+        if has_custom and (value == custom_label or reply.lower() == custom_label.lower()):
+            custom_answer = str(ask(f"custom {question} [{prefill}]")).strip()
+            value = custom_answer or str(prefill)
+        message = _validate(validate, value)
+        if message is None:
+            return value
+        console.warn(message)
+        if has_custom and value and value != custom_label:
+            prefill = value
 
 
 def _can_read_keys() -> bool:

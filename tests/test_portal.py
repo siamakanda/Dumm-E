@@ -2,6 +2,8 @@
 import pathlib
 import sys
 
+import pytest
+
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 from portal import Portal
@@ -111,3 +113,96 @@ def test_request_does_not_retry_a_client_error(monkeypatch):
     finally:
         portal.session.close()
     assert len(calls) == 1
+
+
+# --------------------------------------------------------------------------- #
+# trunk assignment                                                            #
+# --------------------------------------------------------------------------- #
+class _JsonResponse:
+    def __init__(self, body, status=200):
+        self._body = body
+        self.status_code = status
+        self.text = str(body)
+
+    def json(self):
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+TRUNK = {
+    "id": 87, "carrier_id": 59, "name": "BTCL TNT TRUNK", "enabled": True,
+    "rate_deck_id": 203, "inbound_rate_deck_id": None, "max_channels": 1200,
+}
+
+
+def test_get_trunk_unwraps_the_trunk_object(monkeypatch):
+    portal = Portal()
+    monkeypatch.setattr(portal, "_request",
+                        lambda *a, **k: _JsonResponse({"owner": {"id": 59}, "trunk": TRUNK}))
+    try:
+        assert portal.get_trunk(87)["id"] == 87
+    finally:
+        portal.session.close()
+
+
+def test_assign_rate_deck_patches_the_full_trunk_body(monkeypatch):
+    portal = Portal()
+    calls = []
+
+    def fake_request(method, path, **kwargs):
+        calls.append((method, path, kwargs))
+        if method == "GET":
+            return _JsonResponse({"owner": {}, "trunk": dict(TRUNK)})
+        return _JsonResponse({"id": 87, "rate_deck_id": 412})
+
+    monkeypatch.setattr(portal, "_request", fake_request)
+    try:
+        result = portal.assign_rate_deck(87, 412)
+    finally:
+        portal.session.close()
+
+    method, path, kwargs = calls[-1]
+    body = kwargs["json"]
+    assert (method, path) == ("PATCH", "carrier-trunks/87")
+    assert body["rate_deck_id"] == 412
+    assert body["name"] == "BTCL TNT TRUNK"
+    assert "id" not in body and "carrier_id" not in body
+    assert result["rate_deck_id"] == 412
+
+
+def test_assign_inbound_uses_the_inbound_field(monkeypatch):
+    portal = Portal()
+    sent = {}
+
+    def fake_request(method, path, **kwargs):
+        if method == "PATCH":
+            sent.update(kwargs["json"])
+            return _JsonResponse({})
+        return _JsonResponse({"trunk": dict(TRUNK)})
+
+    monkeypatch.setattr(portal, "_request", fake_request)
+    try:
+        portal.assign_rate_deck(87, 412, inbound=True)
+    finally:
+        portal.session.close()
+
+    assert sent["inbound_rate_deck_id"] == 412
+    assert sent["rate_deck_id"] == 203
+
+
+def test_assign_failure_raises(monkeypatch):
+    portal = Portal()
+
+    def fake_request(method, path, **kwargs):
+        if method == "PATCH":
+            return _JsonResponse({"detail": "nope"}, status=400)
+        return _JsonResponse({"trunk": dict(TRUNK)})
+
+    monkeypatch.setattr(portal, "_request", fake_request)
+    try:
+        with pytest.raises(RuntimeError, match="assign deck 412"):
+            portal.assign_rate_deck(87, 412)
+    finally:
+        portal.session.close()
+

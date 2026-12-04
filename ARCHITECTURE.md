@@ -42,9 +42,11 @@ sitting and has its own test file.
 | `inputs.py` | `resolve_inputs(files)` — the named paths, or every deck in `inbox/` — and `scan_folder()`. |
 | `trunks.py` | `choose_trunk(portal, wanted, ask)` → `(trunk, carrier_name)`: exact name match, else a numbered menu. Ambiguous names always reach the menu. |
 | `report.py` | `print_report()` — the run log printed before anything is created — and `print_first_error()`. |
-| `publish.py` | `publish()` — reuse-or-create the deck (never a duplicate), upload each CSV, append the raw response to `deck_responses.jsonl`, and delete a deck created in this run if the upload failed. |
+| `publish.py` | `publish()` — reuse-or-create the deck (never a duplicate), upload each CSV, append the raw response to `deck_responses.jsonl`, and delete a deck created in this run if the upload failed. Returns a `PublishResult` carrying the deck id so assignment can follow. |
+| `assignments.py` | SQLite queue (`data/dumm_e.db`): `schedule`, `due`, atomic `claim`, `finish`, `get`. WAL + short transactions so the CLI and the hourly worker can share it. |
+| `assign.py` | `schedule_after_upload()` (separate prompt + date pre-filled with the effective date, written as 00:00 UTC) and `run_due()` (the worker: verify deck, PATCH `rate_deck_id`, retry up to 3×, audit to `data/assignments.jsonl`). |
 | `pipeline.py` | `convert_files()` — six named steps: read, billing cycle, convert, merge, validate, date, stamp, write. Returns a `Conversion`. No network. |
-| `portal.py` | The only module with portal URLs. Login, list carriers/trunks/decks, find a deck by name, create a deck (`lrn_billing=true`), upload a CSV via the async import job and poll it, delete a deck (orphan cleanup). |
+| `portal.py` | The only module with portal URLs. Login, list carriers/trunks/decks, find a deck by name, get a deck/trunk, `assign_rate_deck` (PATCH `rate_deck_id`), create a deck (`lrn_billing=true`), upload a CSV via the async import job and poll it, delete a deck (orphan cleanup). |
 | `dumm_e.py` | CLI: argument parsing, wiring, and the exit code. `_report_and_publish` is the only branch logic left. |
 
 ## Data flow
@@ -67,6 +69,12 @@ sitting and has its own test file.
    A validation error stops the run before this step; there is no separate dry-run stage. If an upload
    fails, a deck created **in this run** is deleted so it is never left empty on the switch (a reused
    pre-existing deck is left alone).
+10. **Schedule assignment (separate)** — after a successful upload, ask *"assign this deck on a date?"*;
+    a yes prompts for a date pre-filled with the deck's effective date (00:00 UTC). The job goes into
+    `data/dumm_e.db`; `--no-assign` skips it and `--assign-date`/`--assign-now` bypass the prompts.
+11. **Worker** — `python dumm_e.py --run-scheduled` (hourly via Task Scheduler / VPS cron) assigns every
+    due job: verify the deck is enabled with rates, PATCH `rate_deck_id` onto the trunk, retry 3×,
+    and append the result to `data/assignments.jsonl`. Jobs already pointing at the deck are a no-op.
 
 ## Portal API (all under `{PORTAL_BASE_URL}/api/admin/v1/`)
 
@@ -75,7 +83,10 @@ sitting and has its own test file.
 | POST | `session/login` | cookie session |
 | GET | `carriers?limit&offset` | carrier names |
 | GET | `carrier-trunks?limit&offset` | trunk menu |
+| GET | `carrier-trunks/{id}` | read a trunk (current `rate_deck_id`) |
+| PATCH | `carrier-trunks/{id}` | assign a deck via `rate_deck_id` |
 | GET | `rate-decks?limit&offset` | duplicate-name check |
+| GET | `rate-decks/{id}` | verify a deck before assigning |
 | POST | `rate-decks` | create deck (`lrn_billing: true`) |
 | DELETE | `rate-decks/{id}` | remove a deck left empty by a failed upload |
 | POST | `rate-decks/{id}/rates/import` | multipart upload (field `file`) → 202 + job id |
@@ -97,12 +108,14 @@ Details and sample payloads: `docs/Learnings.md`.
 | `test_prompting.py` | non-tty / EOF → `MissingInput` |
 | `test_trunks.py` | exact match, menu fallback, ambiguous names, refusals |
 | `test_report.py` | run-log contents and the failure message |
-| `test_publish.py` | create/reuse/abort, upload failure, orphan cleanup, JSONL log |
+| `test_publish.py` | create/reuse/abort, upload failure, orphan cleanup, JSONL log, returned deck id |
+| `test_assignments.py` | queue scheduling, due selection, atomic claim, status updates |
+| `test_assign.py` | schedule prompt, past-date immediacy, worker retries, idempotency, audit |
 | `test_pipeline.py` | `convert_files` across all fixtures, prompts injected via `ask` |
 | `test_pipeline_steps.py` | each named step (read, billing, merge, date, stamp, write) |
 | `test_validator.py` | each `_check_*` rule in isolation |
-| `test_portal.py` | HTTP session mock: pagination and retry |
-| `test_dumm_e.py` | `Portal` mocked: the CLI's create/upload/abort paths |
+| `test_portal.py` | HTTP session mock: pagination, retry, trunk read + `rate_deck_id` PATCH |
+| `test_dumm_e.py` | `Portal` mocked: create/upload/abort, `--no-assign`, `--assign-date`, `--run-scheduled` |
 
-`conftest.py` redirects `DECK_RESPONSES`, `INBOX_DIR` and `CONVERTED_DIR` into `tmp_path`, so no test
-touches real data or the network.
+`conftest.py` redirects `DECK_RESPONSES`, `INBOX_DIR`, `CONVERTED_DIR`, `ASSIGNMENTS_DB` and
+`ASSIGNMENTS_AUDIT` into `tmp_path`, so no test touches real data or the network.

@@ -8,6 +8,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import config
 import dumm_e
+import assignments
 from ui import console
 
 
@@ -37,6 +38,8 @@ class FakePortal:
         self.created = []
         self.uploaded = []
         self.deleted = []
+        self.assigned = []
+        self.deck_ids = {t["id"]: None for t in self.trunks}
         self.existing = None
         self._next_id = 199
 
@@ -51,6 +54,18 @@ class FakePortal:
 
     def list_trunks(self, carrier_id=None):
         return list(self.trunks)
+
+    def get_trunk(self, trunk_id):
+        trunk = next(t for t in self.trunks if t["id"] == trunk_id)
+        return {**trunk, "rate_deck_id": self.deck_ids.get(trunk_id)}
+
+    def get_deck(self, deck_id):
+        return {"id": deck_id, "enabled": True, "rate_count": 3}
+
+    def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False):
+        self.assigned.append((trunk_id, deck_id))
+        self.deck_ids[trunk_id] = deck_id
+        return {"id": trunk_id, "rate_deck_id": deck_id}
 
     def find_deck_id(self, name):
         return self.existing
@@ -313,3 +328,41 @@ def test_merge_two_files_single_upload(fake, tmp_path):
 
     assert code == 0
     assert len(fake.uploaded) == 1
+
+
+# --- assignment step --------------------------------------------------------
+
+def _jobs():
+    conn = assignments.connect()
+    try:
+        return [dict(row) for row in conn.execute("SELECT * FROM assignments ORDER BY id")]
+    finally:
+        conn.close()
+
+
+def test_no_assign_flag_stops_after_upload(fake, tmp_path):
+    code = run(base_args(tmp_path, "--no-assign"))
+
+    assert code == 0
+    assert fake.assigned == []
+    assert _jobs() == []
+
+
+def test_assign_date_schedules_a_future_job(fake, tmp_path):
+    code = run(base_args(tmp_path, "--assign-date", "12/01/2027"))
+
+    assert code == 0
+    assert fake.assigned == []
+    row = _jobs()[0]
+    assert row["run_at"] == "2027-12-01T00:00:00Z"
+    assert (row["trunk_id"], row["deck_id"]) == (10, 199)
+
+
+def test_run_scheduled_assigns_due_jobs(fake):
+    assignments.schedule(deck_id=199, deck_name="D", trunk_id=10,
+                         trunk_name="BTCL TNT TRUNK", run_at="2000-01-01T00:00:00Z")
+
+    code = run(["--run-scheduled"])
+
+    assert code == 0
+    assert fake.assigned == [(10, 199)]
