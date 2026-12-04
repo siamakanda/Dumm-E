@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -23,15 +25,16 @@ import requests
 
 import config
 import scheduler
+import state
 from scheduling import schedule_after_upload
 from worker import report_results, run_due
 from dates import display_utc, require_date, to_iso
 from domain import MissingInput, UnknownLayout, build_deck_name, parse_billing_cycle
-from inputs import resolve_inputs
+from inputs import resolve_inputs, scan_folder
 import assignments
 from pipeline import convert_files
 from portal import Portal
-from prompting import ask_choice, ask_confirm, make_ask as _make_ask
+from prompting import ask_choice, ask_confirm, ask_secret, make_ask as _make_ask
 from publish import PublishResult, publish
 from report import print_first_error, print_report
 from trunks import choose_trunk
@@ -41,11 +44,14 @@ __all__ = ["main", "Portal", "_make_ask"]
 
 
 MENU = (
-    "Convert & upload a rate deck",
+    "Convert & upload from inbox",
+    "Choose files to process...",
     "Scheduled assignments (view / cancel)",
+    "Run due assignments now",
+    "Set up portal login",
     "Install hourly worker",
     "Remove hourly worker",
-    "Run due assignments now",
+    "Open inbox folder",
     "Exit",
 )
 
@@ -116,17 +122,25 @@ def _menu(ask) -> int:
     """Interactive control panel: run an action, then come back to the menu."""
     while True:
         try:
+            _status()
             choice = ask_choice(ask, "what would you like to do?", MENU)
             if choice == MENU[0]:
                 _dispatch(_parse_args([]), ask)
             elif choice == MENU[1]:
-                _manage_assignments(ask)
+                _choose_files(ask)
             elif choice == MENU[2]:
-                _install_scheduler()
+                _manage_assignments(ask)
             elif choice == MENU[3]:
-                _remove_scheduler()
+                _run_due_now(ask)
             elif choice == MENU[4]:
-                _run_due_now()
+                _setup_login(ask)
+            elif choice == MENU[5]:
+                _install_scheduler()
+            elif choice == MENU[6]:
+                if ask_confirm(ask, "remove the hourly worker? [y/N]", default=False):
+                    _remove_scheduler()
+            elif choice == MENU[7]:
+                _open_folder(config.INBOX_DIR)
             else:
                 return 0
         except MissingInput as exc:
@@ -142,16 +156,90 @@ def _menu(ask) -> int:
             console.error(str(exc))
 
 
-def _manage_assignments(ask) -> int:
-    _list_assignments()
-    if not assignments.list_all():
-        return 0
-    answer = str(ask("assignment id to cancel (blank to go back)")).strip()
+def _status() -> None:
+    """Live state under the banner: what is waiting, and whether the worker runs."""
+    files = len(scan_folder(Path(config.INBOX_DIR)))
+    pending = sum(1 for row in assignments.list_all()
+                  if row["status"] in (assignments.PENDING, assignments.RUNNING))
+    worker = scheduler.installed()
+    worker_text = "installed" if worker else ("not installed" if worker is False else "unknown")
+    console.section("Status")
+    console.field("Inbox", f"{files} file(s)")
+    console.field("Pending", f"{pending} assignment(s)")
+    console.field("Worker", worker_text)
+    console.field("Last trunk", str(state.get("last_trunk") or "not chosen yet"))
+
+
+def _choose_files(ask) -> int:
+    """Let the user point at a file or folder instead of the inbox."""
+    answer = str(ask("file or folder to process (blank to go back)")).strip().strip('"')
     if not answer:
         return 0
-    if not answer.isdigit():
-        raise ValueError(f"enter a number or leave blank (got {answer!r})")
-    return _cancel_assignment(int(answer))
+    path = Path(answer).expanduser()
+    if path.is_dir():
+        files = scan_folder(path)
+    elif path.is_file():
+        files = [path]
+    else:
+        raise FileNotFoundError(f"not found: {path}")
+    if not files:
+        raise ValueError(f"no rate deck files in {path}")
+    console.section("Selected")
+    for file in files:
+        console.bullet(file.name)
+    return _dispatch(_parse_args([str(file) for file in files]), ask)
+
+
+def _setup_login(ask) -> int:
+    """Save portal credentials to .env and test the login."""
+    console.section("Portal login")
+    current = config.USERNAME
+    prompt = f"portal username [{current}]" if current else "portal username"
+    username = str(ask(prompt)).strip() or current
+    if not username:
+        raise ValueError("a username is required")
+    password = ask_secret(ask, "portal password")
+    if not password:
+        raise ValueError("a password is required")
+    config.save_credentials(username, password)
+    console.ok(f"saved credentials to {config.ENV_FILE}")
+    with Portal() as portal:
+        portal.login()
+    console.ok("the login works")
+    return 0
+
+
+def _open_folder(folder) -> int:
+    """Open a folder in Explorer so a non-technical user can find their files."""
+    target = Path(folder)
+    target.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        subprocess.run(["explorer", str(target)], check=False)
+    else:
+        console.field("Folder", str(target))
+    return 0
+
+
+def _assignment_option(row) -> str:
+    return (f"{row['id']}  {display_utc(row['run_at'])}  {row['deck_name']} #{row['deck_id']} -> "
+            f"{row['trunk_name']}")
+
+
+def _manage_assignments(ask) -> int:
+    """List pending jobs and cancel one through a selector (no typing ids)."""
+    _list_assignments()
+    rows = [row for row in assignments.list_all()
+            if row["status"] in (assignments.PENDING, assignments.RUNNING)]
+    if not rows:
+        return 0
+    options = [_assignment_option(row) for row in rows] + ["Back"]
+    chosen = ask_choice(ask, "cancel which assignment?", options)
+    if chosen == "Back" or chosen not in options:
+        return 0
+    row = rows[options.index(chosen)]
+    if ask_confirm(ask, f"cancel assignment {row['id']}? [y/N]", default=False):
+        return _cancel_assignment(row["id"])
+    return 0
 
 
 def _install_scheduler() -> int:
@@ -166,7 +254,18 @@ def _remove_scheduler() -> int:
     return 0
 
 
-def _run_due_now() -> int:
+def _run_due_now(ask) -> int:
+    """Show what is due and assign it only after confirmation."""
+    due = assignments.due(assignments.now_utc())
+    if not due:
+        console.ok("no assignments are due")
+        return 0
+    console.section("Due now")
+    for job in due:
+        console.bullet(f"deck {job['deck_id']} -> '{job['trunk_name']}'  "
+                       f"{console.dim(display_utc(job['run_at']))}")
+    if not ask_confirm(ask, f"assign {len(due)} deck(s) now? [y/N]", default=False):
+        return 0
     with Portal() as portal:
         results = run_due(portal)
     return report_results(results)

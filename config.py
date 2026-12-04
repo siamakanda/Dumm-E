@@ -9,7 +9,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).parent
-load_dotenv(ROOT / ".env")
+ENV_FILE = ROOT / ".env"
+load_dotenv(ENV_FILE)
 
 # ---- switch portal -------------------------------------------------------
 BASE_URL = os.getenv("PORTAL_BASE_URL", "https://switchportal.instacall.digital").rstrip("/")
@@ -43,6 +44,8 @@ for _directory in (DATA_DIR, INBOX_DIR, CONVERTED_DIR, PROCESSED_DIR):
 
 # Raw responses from deck creation, kept for further processing.
 DECK_RESPONSES = DATA_DIR / "deck_responses.jsonl"
+# Last-used choices (trunk etc.) so the UI can pre-select them.
+STATE_FILE = Path(os.getenv("STATE_FILE", str(DATA_DIR / "state.json")))
 
 # ---- scheduled assignment (step 7) --------------------------------------
 # Pending assignments and their status live in SQLite; raw responses go to JSONL.
@@ -68,3 +71,25 @@ def append_jsonl(path: str | Path, record: dict) -> None:
 def require_credentials() -> None:
     if not USERNAME or not PASSWORD:
         raise RuntimeError("Set PORTAL_USERNAME and PORTAL_PASSWORD in .env")
+
+
+def save_credentials(username: str, password: str) -> None:
+    """Persist portal credentials to .env, keeping any other lines, and update this process."""
+    global USERNAME, PASSWORD
+    values = {"PORTAL_USERNAME": username, "PORTAL_PASSWORD": password}
+    lines = []
+    if Path(ENV_FILE).exists():
+        lines = Path(ENV_FILE).read_text(encoding="utf-8").splitlines()
+    kept, seen = [], set()
+    for line in lines:
+        key = line.split("=", 1)[0].strip()
+        if key in values:
+            kept.append(f"{key}={values[key]}")
+            seen.add(key)
+        else:
+            kept.append(line)
+    for key, value in values.items():
+        if key not in seen:
+            kept.append(f"{key}={value}")
+    Path(ENV_FILE).write_text("\n".join(kept) + "\n", encoding="utf-8")
+    USERNAME, PASSWORD = username, password

@@ -509,7 +509,7 @@ def test_menu_removes_the_worker(monkeypatch):
     called = []
     monkeypatch.setattr(dumm_e.scheduler, "remove", lambda: called.append(True))
 
-    assert dumm_e._menu(MenuAsk(["Remove hourly worker", "Exit"])) == 0
+    assert dumm_e._menu(MenuAsk(["Remove hourly worker", "Exit"], reply="y")) == 0
     assert called == [True]
 
 
@@ -517,7 +517,9 @@ def test_menu_lists_and_cancels_a_job(capsys):
     job_id = assignments.schedule(deck_id=199, deck_name="D", trunk_id=10,
                                   trunk_name="BTCL TNT TRUNK",
                                   run_at="2026-12-01T00:00:00Z")
-    ask = MenuAsk(["Scheduled assignments (view / cancel)", "Exit"], reply=str(job_id))
+    row = assignments.get(job_id)
+    ask = MenuAsk(["Scheduled assignments (view / cancel)",
+                   dumm_e._assignment_option(row), "Exit"], reply="y")
 
     assert dumm_e._menu(ask) == 0
     assert assignments.get(job_id)["status"] == assignments.CANCELLED
@@ -534,6 +536,64 @@ def test_menu_flag_forces_the_panel(monkeypatch):
 def test_menu_without_a_terminal_exits_cleanly(capsys):
     assert dumm_e.main(["--menu"]) == 2
     assert "not interactive" in capsys.readouterr().err.lower()
+
+
+# --- new control-panel actions ----------------------------------------------
+
+def test_run_due_now_asks_before_touching_the_switch(monkeypatch):
+    assignments.schedule(deck_id=199, deck_name="D", trunk_id=10,
+                         trunk_name="T", run_at="2000-01-01T00:00:00Z")
+    monkeypatch.setattr(dumm_e, "Portal",
+                        lambda: (_ for _ in ()).throw(AssertionError("no portal")))
+
+    assert dumm_e._run_due_now(lambda _q: "n") == 0
+
+
+def test_choose_files_dispatches_the_named_file(monkeypatch, tmp_path):
+    deck = tmp_path / "rates.csv"
+    deck.write_text("x", encoding="utf-8")
+    seen = {}
+    monkeypatch.setattr(dumm_e, "_dispatch",
+                        lambda args, _ask: seen.update(files=args.files) or 0)
+
+    assert dumm_e._choose_files(lambda _q: str(deck)) == 0
+    assert seen["files"] == [str(deck)]
+
+
+def test_setup_login_saves_and_tests_the_credentials(monkeypatch):
+    saved = {}
+    monkeypatch.setattr(config, "save_credentials",
+                        lambda user, password: saved.update(user=user, password=password))
+
+    class _Portal:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def login(self):
+            saved["login"] = True
+
+    monkeypatch.setattr(dumm_e, "Portal", lambda: _Portal())
+    replies = iter(["alice", "secret"])
+
+    assert dumm_e._setup_login(lambda _q: next(replies)) == 0
+    assert saved == {"user": "alice", "password": "secret", "login": True}
+
+
+def test_save_credentials_merges_the_env_file(monkeypatch, tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("OTHER=1\n", encoding="utf-8")
+    monkeypatch.setattr(config, "ENV_FILE", env)
+
+    config.save_credentials("alice", "secret")
+
+    text = env.read_text(encoding="utf-8")
+    assert "OTHER=1" in text
+    assert "PORTAL_USERNAME=alice" in text
+    assert "PORTAL_PASSWORD=secret" in text
+    assert (config.USERNAME, config.PASSWORD) == ("alice", "secret")
 
 
 def test_install_scheduler_flag(monkeypatch):

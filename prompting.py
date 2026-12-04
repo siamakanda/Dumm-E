@@ -1,6 +1,7 @@
 """Interactive prompting: one place that decides what "no human available" means."""
 from __future__ import annotations
 
+import getpass
 import os
 import sys
 from typing import Callable, Sequence
@@ -95,6 +96,16 @@ def ask_confirm(ask, question: str, *, default: bool = False) -> bool:
     if not answer:
         return default
     return answer in ("y", "yes")
+
+
+def ask_secret(ask, question: str) -> str:
+    """Read a secret without echoing it when a real terminal is attached."""
+    if sys.stdin and sys.stdin.isatty():
+        try:
+            return getpass.getpass(f"  ? {question}: ")
+        except EOFError:
+            raise MissingInput(f"{question} - no input available")
+    return str(ask_required(ask, question)).strip()
 
 
 def ask_choice(

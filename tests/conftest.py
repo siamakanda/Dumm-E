@@ -28,3 +28,6 @@ def _isolated(monkeypatch, tmp_path):
     # The assignment queue and its audit log must never touch the real data/ dir.
     monkeypatch.setattr(config, "ASSIGNMENTS_DB", tmp_path / "dumm_e.db")
     monkeypatch.setattr(config, "ASSIGNMENTS_AUDIT", tmp_path / "assignments.jsonl")
+    # UI state and credentials must never touch the real files.
+    monkeypatch.setattr(config, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(config, "ENV_FILE", tmp_path / ".env")

@@ -102,6 +102,7 @@ assignments.py  SQLite queue of scheduled assignments (status, retries, rollback
 scheduling.py   assignment prompt: date pre-filled with the effective date -> queue
 worker.py     due worker: PATCH the trunk's rate_deck_id, retries, audit
 scheduler.py  install/remove the hourly Task Scheduler job (run.bat --run-scheduled)
+state.py      last-used UI choices (data/state.json)
 portal.py     switch portal JSON API client (ONLY place with endpoints)
 dumm_e.py     terminal CLI: argument parsing, wiring, exit code
 tests/ + tests/fixtures/   one test file per module

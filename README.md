@@ -44,18 +44,27 @@ copy .env.example .env        # then fill in PORTAL_USERNAME / PORTAL_PASSWORD
 **Double-click `run.bat`.** It opens a control panel:
 
 ```
-  1. Convert & upload a rate deck          (default)
-  2. Scheduled assignments (view / cancel)
-  3. Install hourly worker
-  4. Remove hourly worker
-  5. Run due assignments now
-  6. Exit
+  Status
+  Inbox        1 file(s)
+  Pending      2 assignment(s)
+  Worker       installed
+  Last trunk   BTCL TNT TRUNK
+
+  1. Convert & upload from inbox          (default)
+  2. Choose files to process...
+  3. Scheduled assignments (view / cancel)
+  4. Run due assignments now
+  5. Set up portal login
+  6. Install hourly worker
+  7. Remove hourly worker
+  8. Open inbox folder
+  9. Exit
 ```
 
 Choose **Convert & upload** (or just press Enter) and Dumm-E scans `inbox\`, lists what it found,
 prompts for the trunk, billing cycle, effective date and merge, then converts, creates the rate deck
 and uploads it. Converted files are written to `inbox\converted\`. Every action returns to the menu,
-so you can schedule an assignment and then install the worker (option 3) from the same window. It
+so you can schedule an assignment and then install the worker (option 6) from the same window. It
 uses `.venv` when present, tells you if Python or dependencies are missing, and keeps the window open.
 
 From a terminal you can bypass the menu and pass everything up front. Files given on the command
@@ -211,6 +220,7 @@ assignments.py  SQLite queue of scheduled deck assignments
 scheduling.py   the assignment prompt (writes the queue)
 worker.py       the due worker (assigns decks, retries, audits)
 scheduler.py    install/remove the hourly Task Scheduler job
+state.py        last-used choices (data/state.json)
 portal.py     switch portal JSON API client (the only place with endpoints)
 dumm_e.py     the terminal CLI
 run.bat       launcher: double-click (interactive) or --run-scheduled (worker)

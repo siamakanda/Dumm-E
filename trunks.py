@@ -1,8 +1,9 @@
-"""Trunk selection: an exact ``--trunk`` match, or a numbered menu a human picks from."""
+"""Trunk selection: an exact ``--trunk`` match, or a picker a human chooses from."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import state
 from prompting import ask_choice
 from ui import console
 
@@ -15,6 +16,7 @@ def choose_trunk(portal, wanted: str | None, ask: "Ask") -> tuple[dict, str]:
     with console.spinner("loading trunks"):
         carriers = {c.get("id"): c.get("name", "") for c in portal.list_carriers()}
         trunks = [t for t in portal.list_trunks() if t.get("name")]
+        decks = _deck_names(portal)
     if not trunks:
         raise ValueError("no trunks found on the portal")
 
@@ -22,6 +24,7 @@ def choose_trunk(portal, wanted: str | None, ask: "Ask") -> tuple[dict, str]:
         matches = [t for t in trunks if str(t["name"]).strip().lower() == wanted.strip().lower()]
         if len(matches) == 1:
             trunk = matches[0]
+            _remember(trunk)
             return trunk, carriers.get(trunk.get("carrier_id"), "")
         if not matches:
             available = ", ".join(str(t["name"]) for t in trunks[:10])
@@ -29,18 +32,63 @@ def choose_trunk(portal, wanted: str | None, ask: "Ask") -> tuple[dict, str]:
             raise ValueError(f"trunk '{wanted}' not found (available: {available}{more})")
         # Same name on more than one carrier: fall through to the menu so a human decides.
 
-    trunk = _pick_from_menu(trunks, carriers, ask)
+    trunk = _pick_from_menu(trunks, carriers, decks, ask)
+    _remember(trunk)
     return trunk, carriers.get(trunk.get("carrier_id"), "")
 
 
-def _pick_from_menu(trunks: list[dict], carriers: dict, ask: "Ask") -> dict:
-    labels = [f"{carriers.get(t.get('carrier_id'), '')} {console.glyphs.dot} {t['name']}"
-              for t in trunks]
+def _deck_names(portal) -> dict:
+    """``deck_id -> name`` when the portal can list decks, else an empty map."""
+    lister = getattr(portal, "list_decks", None)
+    if not callable(lister):
+        return {}
+    try:
+        return {d["deck_id"]: d["name"] for d in lister()}
+    except Exception:  # noqa: BLE001 - the deck column is a nicety, not required
+        return {}
+
+
+def _remember(trunk: dict) -> None:
+    try:
+        state.set_value("last_trunk", str(trunk.get("name", "")))
+    except Exception:  # noqa: BLE001 - remembering a choice must never break a run
+        pass
+
+
+def _describe(trunk: dict, carriers: dict, decks: dict) -> tuple[str, str]:
+    """``(label, note)``: carrier · name, and prefix / current deck."""
+    carrier = carriers.get(trunk.get("carrier_id"), "")
+    label = f"{carrier} {console.glyphs.dot} {trunk['name']}"
+    current = trunk.get("rate_deck_id")
+    if current and decks.get(current):
+        deck = f"{decks[current]} #{current}"
+    elif current:
+        deck = f"#{current}"
+    else:
+        deck = "no deck"
+    prefix = f"prefix {trunk['tech_prefix']}" if trunk.get("tech_prefix") else ""
+    note = f"{prefix} {console.glyphs.dot} {deck}" if prefix else deck
+    return label, note
+
+
+def _pick_from_menu(trunks: list[dict], carriers: dict, decks: dict, ask: "Ask") -> dict:
+    last = state.get("last_trunk")
+    labels, notes = zip(*(_describe(t, carriers, decks) for t in trunks))
+    labels = [f"{label} *" if label.endswith(f"{t['name']}") and last == t["name"] else label
+              for label, t in zip(labels, trunks)]
+
     if callable(getattr(ask, "select", None)):
-        options = [
-            f"{label}  (prefix {trunk['tech_prefix']})" if trunk.get("tech_prefix") else label
-            for trunk, label in zip(trunks, labels)
-        ]
+        if len(trunks) > 15:
+            query = str(ask("filter trunks by name (blank = all)")).strip().lower()
+            if query:
+                kept = [(t, label, note) for t, label, note in zip(trunks, labels, notes)
+                        if query in str(t["name"]).lower()
+                        or query in str(carriers.get(t.get("carrier_id"), "")).lower()]
+                if kept:
+                    trunks, labels, notes = (list(col) for col in zip(*kept))
+                else:
+                    console.warn(f"no trunk matches '{query}' - showing all")
+        options = [f"{label}  ({note})" for label, note in zip(labels, notes)]
         chosen = ask_choice(ask, "trunk", options)
         if chosen in options:
             return trunks[options.index(chosen)]
@@ -51,9 +99,7 @@ def _pick_from_menu(trunks: list[dict], carriers: dict, ask: "Ask") -> dict:
     width = max(len(label) for label in labels)
 
     console.section("Select the trunk to apply the deck to")
-    for number, (trunk, label) in enumerate(zip(trunks, labels), start=1):
-        prefix = trunk.get("tech_prefix") or ""
-        note = f"prefix {prefix}" if prefix else ""
+    for number, (label, note) in enumerate(zip(labels, notes), start=1):
         console.item(number, label, note, width=width)
 
     choice = str(ask("trunk number")).strip()
