@@ -165,3 +165,46 @@ def test_rescheduling_a_done_job_keeps_it_done(conn):
     assignments.schedule(**_job(), conn=conn)
 
     assert assignments.get(job_id, conn=conn)["status"] == assignments.DONE
+
+
+# --- retry / migration -------------------------------------------------------
+
+def test_add_minutes_keeps_the_iso_format():
+    assert assignments.add_minutes("2026-12-02T00:00:00Z", 90) == "2026-12-02T01:30:00Z"
+
+
+def test_due_honours_the_retry_time(conn):
+    job_id = assignments.schedule(**_job(run_at="2026-12-01T00:00:00Z"), conn=conn)
+    assignments.claim(job_id, "2026-12-02T00:00:00Z", conn=conn)
+    assignments.finish(job_id, assignments.PENDING, conn=conn,
+                       next_attempt_at="2026-12-02T02:00:00Z")
+
+    assert assignments.due("2026-12-02T01:00:00Z", conn=conn) == []
+    assert [r["id"] for r in assignments.due("2026-12-02T02:00:00Z", conn=conn)] == [job_id]
+
+
+def test_connect_migrates_an_old_schema(tmp_path):
+    import sqlite3
+
+    target = tmp_path / "old.db"
+    raw = sqlite3.connect(target)
+    raw.execute(
+        "CREATE TABLE assignments (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " deck_id INTEGER NOT NULL, deck_name TEXT, trunk_id INTEGER NOT NULL,"
+        " trunk_name TEXT, run_at TEXT NOT NULL, previous_deck_id INTEGER,"
+        " status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,"
+        " last_error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,"
+        " UNIQUE(deck_id, trunk_id, run_at))"
+    )
+    raw.commit()
+    raw.close()
+
+    connection = assignments.connect(target)
+    try:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(assignments)")}
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        connection.close()
+
+    assert "next_attempt_at" in columns
+    assert version == 1

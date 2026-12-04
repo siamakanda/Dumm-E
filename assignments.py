@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS assignments (
     status           TEXT NOT NULL DEFAULT 'pending',
     attempts         INTEGER NOT NULL DEFAULT 0,
     last_error       TEXT,
+    next_attempt_at  TEXT,
     created_at       TEXT NOT NULL,
     updated_at       TEXT NOT NULL,
     UNIQUE(deck_id, trunk_id, run_at)
@@ -43,6 +44,12 @@ CREATE INDEX IF NOT EXISTS idx_assignments_due ON assignments(status, run_at);
 def now_utc() -> str:
     """The current instant as the same ISO-8601 UTC text used for ``run_at``."""
     return dt.datetime.now(dt.timezone.utc).strftime(_UTC_FORMAT)
+
+
+def add_minutes(now: str, minutes: int) -> str:
+    """Add ``minutes`` to an ISO-8601 UTC instant, keeping the same format."""
+    moment = dt.datetime.strptime(now, _UTC_FORMAT) + dt.timedelta(minutes=minutes)
+    return moment.strftime(_UTC_FORMAT)
 
 
 @contextmanager
@@ -65,7 +72,16 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=30000")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Bring an older database up to the current schema (``PRAGMA user_version``)."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(assignments)")}
+    if "next_attempt_at" not in columns:
+        conn.execute("ALTER TABLE assignments ADD COLUMN next_attempt_at TEXT")
+    conn.execute("PRAGMA user_version = 1")
 
 
 def schedule(
@@ -98,7 +114,8 @@ def schedule(
         if row["status"] in (FAILED, CANCELLED):
             active.execute(
                 "UPDATE assignments SET status=?, attempts=0, last_error=NULL,"
-                " previous_deck_id=COALESCE(?, previous_deck_id), updated_at=? WHERE id=?",
+                " next_attempt_at=NULL, previous_deck_id=COALESCE(?, previous_deck_id),"
+                " updated_at=? WHERE id=?",
                 (PENDING, previous_deck_id, stamp, row["id"]),
             )
         return int(row["id"])
@@ -124,10 +141,12 @@ def cancel(job_id: int, *, conn: sqlite3.Connection | None = None,
 
 
 def due(now: str, *, conn: sqlite3.Connection | None = None) -> list[dict[str, Any]]:
-    """Pending assignments whose ``run_at`` is at or before ``now``."""
+    """Pending assignments whose run time (or retry time) has arrived."""
     with _session(conn) as active:
         rows = active.execute(
-            "SELECT * FROM assignments WHERE status=? AND run_at<=? ORDER BY run_at, id",
+            "SELECT * FROM assignments"
+            " WHERE status=? AND COALESCE(next_attempt_at, run_at)<=?"
+            " ORDER BY run_at, id",
             (PENDING, now),
         ).fetchall()
         return [dict(row) for row in rows]
@@ -146,12 +165,14 @@ def reclaim_stale(
     reason = "worker timed out or crashed while running"
     with conn:
         retried = conn.execute(
-            "UPDATE assignments SET status=?, last_error=COALESCE(last_error, ?), updated_at=?"
+            "UPDATE assignments SET status=?, last_error=COALESCE(last_error, ?),"
+            " next_attempt_at=?, updated_at=?"
             " WHERE status=? AND updated_at<=? AND attempts<?",
-            (PENDING, reason, now, RUNNING, cutoff, config.ASSIGN_MAX_ATTEMPTS),
+            (PENDING, reason, now, now, RUNNING, cutoff, config.ASSIGN_MAX_ATTEMPTS),
         ).rowcount
         failed = conn.execute(
-            "UPDATE assignments SET status=?, last_error=COALESCE(last_error, ?), updated_at=?"
+            "UPDATE assignments SET status=?, last_error=COALESCE(last_error, ?),"
+            " next_attempt_at=NULL, updated_at=?"
             " WHERE status=? AND updated_at<=? AND attempts>=?",
             (FAILED, reason, now, RUNNING, cutoff, config.ASSIGN_MAX_ATTEMPTS),
         ).rowcount
@@ -187,13 +208,15 @@ def finish(
     error: str | None = None,
     conn: sqlite3.Connection,
     now: str | None = None,
+    next_attempt_at: str | None = None,
 ) -> None:
-    """Move a job to a terminal (or retry) state."""
+    """Move a job to a terminal (or retry) state; ``next_attempt_at`` delays a retry."""
     stamp = now or now_utc()
     with conn:
         conn.execute(
-            "UPDATE assignments SET status=?, last_error=?, updated_at=? WHERE id=?",
-            (status, error, stamp, job_id),
+            "UPDATE assignments SET status=?, last_error=?, next_attempt_at=?,"
+            " updated_at=? WHERE id=?",
+            (status, error, next_attempt_at, stamp, job_id),
         )
 
 

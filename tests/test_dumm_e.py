@@ -376,8 +376,10 @@ def test_list_assignments_prints_the_queue(fake, capsys):
 
     out = capsys.readouterr().out
     assert code == 0
+    assert "RUN AT (UTC)" in out
     assert "12/01/2026 00:00 UTC" in out
-    assert "BTCL TNT 12/01/2026 -> BTCL TNT TRUNK" in out
+    assert "BTCL TNT 12/01/2026" in out
+    assert "BTCL TNT TRUNK" in out
 
 
 def test_list_assignments_empty(fake, capsys):

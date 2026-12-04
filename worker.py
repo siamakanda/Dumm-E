@@ -1,8 +1,6 @@
-"""Scheduling and running rate-deck assignments (AGENTS.md step 7).
+"""The assignment worker: assign due jobs and record the outcome.
 
-Two entry points:
-- ``schedule_after_upload`` asks the human for a date and writes a pending job.
-- ``run_due`` is the worker: it assigns every due job and records the result.
+The interactive scheduling step lives in ``scheduling.py``; this module only runs jobs.
 """
 from __future__ import annotations
 
@@ -10,65 +8,7 @@ from typing import Any
 
 import assignments
 import config
-from dates import display_date, display_utc, require_date, utc_midnight
-from domain import MissingInput
-from prompting import ask_confirm, ask_prefilled
 from ui import console
-
-
-def schedule_after_upload(
-    portal,
-    *,
-    deck_id: int,
-    deck_name: str,
-    trunk: dict,
-    effective_date: str | None,
-    ask,
-    assign_date: str | None = None,
-    assign_now: bool = False,
-    now: str | None = None,
-) -> dict[str, Any] | None:
-    """Ask whether/where to schedule the assignment and persist a pending job."""
-    now = now or assignments.now_utc()
-    trunk_name = str(trunk.get("name", ""))
-    console.section("Schedule deck assignment")
-    console.field("Deck", console.bold(f"{deck_name or deck_id}"), f"id {deck_id}")
-    console.field("Trunk", console.bold(trunk_name))
-
-    if not assign_now and assign_date is None:
-        try:
-            confirmed = ask_confirm(
-                ask, f"assign deck {deck_id} to '{trunk_name}' on a date? [Y/n]", default=True)
-        except MissingInput:
-            console.field("Assignment", console.dim("skipped - not interactive"))
-            return None
-        if not confirmed:
-            console.field("Assignment", console.dim("skipped"))
-            return None
-
-    default = display_date(effective_date) if effective_date else display_date(now[:10])
-    if assign_now and assign_date is None:
-        date_text = default
-    else:
-        date_text = assign_date or ask_prefilled(
-            ask, "assignment date (MM/DD/YYYY)", default, validate=require_date)
-    run_at = utc_midnight(date_text)
-
-    job_id = assignments.schedule(
-        deck_id=deck_id,
-        deck_name=deck_name,
-        trunk_id=int(trunk["id"]),
-        trunk_name=trunk_name,
-        run_at=run_at,
-    )
-    console.ok(f"scheduled deck {deck_id} -> {trunk_name} at {display_utc(run_at)}")
-
-    if run_at <= now:
-        console.field("When", console.dim("due now - assigning immediately"))
-        result = run_job(portal, job_id, now=now)
-        return result or {"job_id": job_id, "status": assignments.PENDING}
-    console.field("Runs", console.dim("hourly worker - install with install-scheduler.ps1"))
-    return {"job_id": job_id, "status": assignments.PENDING, "run_at": run_at}
 
 
 def run_job(portal, job_id: int, *, now: str | None = None) -> dict[str, Any] | None:
@@ -81,7 +21,9 @@ def run_job(portal, job_id: int, *, now: str | None = None) -> dict[str, Any] | 
             return None
         if not assignments.claim(job_id, now, conn=conn):
             return None
-        return _run_one(portal, job, conn)
+        result = _run_one(portal, job, conn, now)
+        report_job(result)
+        return result
     finally:
         conn.close()
 
@@ -92,33 +34,50 @@ def run_due(portal, *, now: str | None = None) -> list[dict[str, Any]]:
     conn = assignments.connect()
     results: list[dict[str, Any]] = []
     try:
-        assignments.reclaim_stale(now, conn=conn)
+        assignments.reclaim_stale(now, stale_after_minutes=config.ASSIGN_STALE_MINUTES, conn=conn)
         for job in assignments.due(now, conn=conn):
             if not assignments.claim(job["id"], now, conn=conn):
                 continue
-            results.append(_run_one(portal, job, conn))
+            results.append(_run_one(portal, job, conn, now))
     finally:
         conn.close()
     return results
 
 
-def report_results(results: list[dict[str, Any]]) -> None:
-    """Summarise what the worker did."""
+def report_job(result: dict[str, Any]) -> None:
+    """One human-readable line for a processed job."""
+    deck, trunk = result.get("deck_id"), result.get("trunk_name")
+    if result["status"] == assignments.DONE:
+        note = console.dim(" (already assigned)") if result.get("note") else ""
+        console.ok(f"deck {deck} assigned to '{trunk}'{note}")
+        return
+    retry = console.dim(" (will retry)") if result.get("will_retry") else ""
+    console.fail(f"deck {deck} -> '{trunk}': {result.get('error')}{retry}")
+
+
+def report_results(results: list[dict[str, Any]]) -> int:
+    """List every processed job and return the worker's exit code."""
     if not results:
         console.ok("no assignments are due")
-        return
+        return 0
+    for result in results:
+        report_job(result)
     done = sum(1 for result in results if result["status"] == assignments.DONE)
     retry = sum(1 for result in results if result.get("will_retry"))
     failed = len(results) - done - retry
     console.field("Assigned", f"{done} done", f"{retry} to retry" if retry else "")
     if failed:
         console.warn(f"{failed} assignment(s) failed and will not be retried")
+    return 1 if failed else 0
 
 
-def _run_one(portal, job: dict, conn) -> dict[str, Any]:
+def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
     job = {**job, "attempts": int(job["attempts"]) + 1}
-    result: dict[str, Any] = {"job_id": job["id"], "deck_id": job["deck_id"],
-                              "trunk_id": job["trunk_id"], "status": assignments.RUNNING}
+    result: dict[str, Any] = {
+        "job_id": job["id"], "deck_id": job["deck_id"], "deck_name": job["deck_name"],
+        "trunk_id": job["trunk_id"], "trunk_name": job["trunk_name"],
+        "status": assignments.RUNNING,
+    }
     try:
         trunk = portal.get_trunk(job["trunk_id"])
         previous = trunk.get("rate_deck_id")
@@ -132,14 +91,16 @@ def _run_one(portal, job: dict, conn) -> dict[str, Any]:
             response = portal.assign_rate_deck(job["trunk_id"], job["deck_id"])
             result.update(status=assignments.DONE, response=response)
             assignments.finish(job["id"], assignments.DONE, conn=conn)
-        console.ok(f"deck {job['deck_id']} assigned to '{job['trunk_name']}'")
     except Exception as exc:  # noqa: BLE001 - a bad job must not stop the others
         retry = job["attempts"] < config.ASSIGN_MAX_ATTEMPTS
+        next_attempt_at = None
+        if retry:
+            minutes = config.ASSIGN_RETRY_BASE_MINUTES * (2 ** (job["attempts"] - 1))
+            next_attempt_at = assignments.add_minutes(now, minutes)
         status = assignments.PENDING if retry else assignments.FAILED
-        assignments.finish(job["id"], status, error=str(exc), conn=conn)
+        assignments.finish(job["id"], status, error=str(exc), conn=conn,
+                           next_attempt_at=next_attempt_at)
         result.update(status=assignments.FAILED, error=str(exc), will_retry=retry)
-        console.fail(f"deck {job['deck_id']} -> '{job['trunk_name']}': {exc}"
-                     + (console.dim(" (will retry)") if retry else ""))
     _audit(job, result)
     return result
 

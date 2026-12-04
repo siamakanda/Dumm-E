@@ -49,6 +49,10 @@ ASSIGNMENTS_AUDIT = DATA_DIR / "assignments.jsonl"
 # Assignments fire at 00:00 UTC on the chosen date.
 ASSIGN_HOUR_UTC = 0
 ASSIGN_MAX_ATTEMPTS = 3
+# A crashed worker's "running" job is reclaimed after this long.
+ASSIGN_STALE_MINUTES = int(os.getenv("ASSIGN_STALE_MINUTES", "30"))
+# Failed jobs retry after 1x, 2x ... this many minutes.
+ASSIGN_RETRY_BASE_MINUTES = int(os.getenv("ASSIGN_RETRY_BASE_MINUTES", "60"))
 
 
 def append_jsonl(path: str | Path, record: dict) -> None:

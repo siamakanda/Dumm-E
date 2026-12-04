@@ -1,0 +1,66 @@
+"""The interactive assignment step: ask for a date and queue the job."""
+from __future__ import annotations
+
+from typing import Any
+
+import assignments
+from dates import display_date, display_utc, require_date, utc_midnight
+from domain import MissingInput
+from prompting import ask_confirm, ask_prefilled
+from ui import console
+from worker import run_job
+
+
+def schedule_after_upload(
+    portal,
+    *,
+    deck_id: int,
+    deck_name: str,
+    trunk: dict,
+    effective_date: str | None,
+    ask,
+    assign_date: str | None = None,
+    assign_now: bool = False,
+    now: str | None = None,
+) -> dict[str, Any] | None:
+    """Ask whether/where to schedule the assignment and persist a pending job."""
+    now = now or assignments.now_utc()
+    trunk_name = str(trunk.get("name", ""))
+    console.section("Schedule deck assignment")
+    console.field("Deck", console.bold(f"{deck_name or deck_id}"), f"id {deck_id}")
+    console.field("Trunk", console.bold(trunk_name))
+
+    if not assign_now and assign_date is None:
+        try:
+            confirmed = ask_confirm(
+                ask, f"assign deck {deck_id} to '{trunk_name}' on a date? [Y/n]", default=True)
+        except MissingInput:
+            console.field("Assignment", console.dim("skipped - not interactive"))
+            return None
+        if not confirmed:
+            console.field("Assignment", console.dim("skipped"))
+            return None
+
+    default = display_date(effective_date) if effective_date else display_date(now[:10])
+    if assign_now and assign_date is None:
+        date_text = default
+    else:
+        date_text = assign_date or ask_prefilled(
+            ask, "assignment date (MM/DD/YYYY)", default, validate=require_date)
+    run_at = utc_midnight(date_text)
+
+    job_id = assignments.schedule(
+        deck_id=deck_id,
+        deck_name=deck_name,
+        trunk_id=int(trunk["id"]),
+        trunk_name=trunk_name,
+        run_at=run_at,
+    )
+    console.ok(f"scheduled deck {deck_id} -> {trunk_name} at {display_utc(run_at)}")
+
+    if run_at <= now:
+        console.field("When", console.dim("due now - assigning immediately"))
+        result = run_job(portal, job_id, now=now)
+        return result or {"job_id": job_id, "status": assignments.PENDING}
+    console.field("Runs", console.dim("hourly worker - install with install-scheduler.ps1"))
+    return {"job_id": job_id, "status": assignments.PENDING, "run_at": run_at}

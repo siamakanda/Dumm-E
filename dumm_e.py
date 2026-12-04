@@ -17,7 +17,8 @@ import sqlite3
 
 import requests
 
-from assign import report_results, run_due, schedule_after_upload
+from scheduling import schedule_after_upload
+from worker import report_results, run_due
 from dates import display_utc, require_date, to_iso
 from domain import MissingInput, UnknownLayout, build_deck_name, parse_billing_cycle
 from inputs import resolve_inputs
@@ -58,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
                 effective_date=args.effective_date,
                 out_dir=args.out_dir,
             )
-            return _report_and_publish(portal, trunk, carrier, conversion, ask, args)
+            return _run_and_schedule(portal, trunk, carrier, conversion, ask, args)
     except (MissingInput, UnknownLayout, ValueError, FileNotFoundError,
             RuntimeError, sqlite3.Error, requests.RequestException) as exc:
         console.blank()
@@ -77,17 +78,26 @@ def _list_assignments() -> int:
         console.ok("no scheduled assignments")
         return 0
     console.section("Scheduled assignments")
+    console.line(console.dim(f"  {'ID':>4}  {'RUN AT (UTC)':<20}  {'STATUS':<9}  "
+                             f"{'DECK':<28}  TRUNK"))
     for row in rows:
         status = row["status"]
         colour = {"done": console.green, "pending": console.yellow,
                  "running": console.cyan, "failed": console.red}.get(status, console.dim)
         console.line(
-            f"  {row['id']:>3}  {display_utc(row['run_at']):<20}  "
-            f"{colour(f'{status:<9}')}  {row['deck_name']} -> {row['trunk_name']}"
+            f"  {row['id']:>4}  {display_utc(row['run_at']):<20}  "
+            f"{colour(f'{status:<9}')}  {_short(row['deck_name'], 28):<28}  "
+            f"{_short(row['trunk_name'], 24)}"
         )
         if row["last_error"]:
-            console.line(f"       {console.dim(row['last_error'])}")
+            console.line(f"        {console.dim(row['last_error'])}")
     return 0
+
+
+def _short(value, width: int) -> str:
+    """Clip a name so a row never wraps."""
+    text = str(value or "")
+    return text if len(text) <= width else text[: width - 3] + "..."
 
 
 def _cancel_assignment(job_id: int) -> int:
@@ -117,11 +127,10 @@ def _run_scheduled() -> int:
     """The worker entry point: assign every due deck, then report."""
     with Portal() as portal:
         results = run_due(portal)
-    report_results(results)
-    return 1 if any(r["status"] != "done" and not r.get("will_retry") for r in results) else 0
+    return report_results(results)
 
 
-def _report_and_publish(portal, trunk: dict, carrier: str, conversion, ask, args) -> int:
+def _run_and_schedule(portal, trunk: dict, carrier: str, conversion, ask, args) -> int:
     """Show the run log, create + upload, then offer the separate assignment step."""
     deck_name = build_deck_name(str(trunk["name"]), conversion.effective_date)
     print_report(trunk, carrier, deck_name, conversion)

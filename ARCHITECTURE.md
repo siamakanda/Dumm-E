@@ -44,10 +44,11 @@ sitting and has its own test file.
 | `report.py` | `print_report()` — the run log printed before anything is created — and `print_first_error()`. |
 | `publish.py` | `publish()` — reuse-or-create the deck (never a duplicate), upload each CSV, append the raw response to `deck_responses.jsonl`, and delete a deck created in this run if the upload failed. Returns a `PublishResult` carrying the deck id so assignment can follow. |
 | `assignments.py` | SQLite queue (`data/dumm_e.db`): `schedule` (re-schedules failed/cancelled), `due`, atomic `claim`, `finish`, `reclaim_stale`, `list_all`, `cancel`, `get`. WAL + short transactions so the CLI and the hourly worker can share it. |
-| `assign.py` | `schedule_after_upload()` (separate prompt + date pre-filled with the effective date, written as 00:00 UTC) and `run_due()` (the worker: verify deck, PATCH `rate_deck_id`, retry up to 3×, audit to `data/assignments.jsonl`). |
+| `scheduling.py` | `schedule_after_upload()` — the separate prompt: date pre-filled with the effective date (00:00 UTC), written to the queue; past dates assign immediately. |
+| `worker.py` | `run_due()` / `run_job()` — verify the deck, PATCH `rate_deck_id`, exponential retry (up to 3×), reclaim stale jobs, audit to `data/assignments.jsonl`, and report each job. |
 | `pipeline.py` | `convert_files()` — six named steps: read, billing cycle, convert, merge, validate, date, stamp, write. Returns a `Conversion`. No network. |
 | `portal.py` | The only module with portal URLs. Login, list carriers/trunks/decks, find a deck by name, get a deck/trunk, `assign_rate_deck` (PATCH `rate_deck_id`), create a deck (`lrn_billing=true`), upload a CSV via the async import job and poll it, delete a deck (orphan cleanup). |
-| `dumm_e.py` | CLI: argument parsing, wiring, and the exit code. `_report_and_publish` is the only branch logic left. |
+| `dumm_e.py` | CLI: argument parsing, wiring, and the exit code. `_run_and_schedule` is the only branch logic left. |
 
 ## Data flow
 
