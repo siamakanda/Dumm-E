@@ -27,3 +27,6 @@ logs/
 Thumbs.db
 .DS_Store
 Instacall Logo.png
+
+# Local scratch notes (may contain captured headers/cookies) - never commit
+next_changes.md
