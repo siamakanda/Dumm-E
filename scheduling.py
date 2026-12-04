@@ -1,6 +1,8 @@
 """The interactive assignment step: ask for a date and queue the job."""
 from __future__ import annotations
 
+import os
+import subprocess
 from typing import Any
 
 import assignments
@@ -10,6 +12,20 @@ from domain import MissingInput
 from prompting import ask_confirm, ask_prefilled
 from ui import console
 from worker import run_job
+
+
+def scheduler_installed() -> bool | None:
+    """True/False when we can ask Task Scheduler, ``None`` elsewhere (e.g. Linux)."""
+    if os.name != "nt":
+        return None
+    try:
+        result = subprocess.run(
+            ["schtasks", "/Query", "/TN", config.SCHEDULER_TASK_NAME],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.returncode == 0
 
 
 def schedule_after_upload(
@@ -63,7 +79,13 @@ def schedule_after_upload(
         console.field("When", console.dim("due now - assigning immediately"))
         result = run_job(portal, job_id, now=now)
         return result or {"job_id": job_id, "status": assignments.PENDING}
-    installer = config.ROOT / "install.bat"
-    console.field("Worker", console.dim("hourly - not installed yet"))
-    console.field("Install", console.dim(f'run "{installer}" once'))
+    installed = scheduler_installed()
+    if installed:
+        console.field("Worker", console.dim("hourly - installed"))
+    elif installed is False:
+        installer = config.ROOT / "install.bat"
+        console.field("Worker", console.dim("hourly - not installed yet"))
+        console.field("Install", console.dim(f'run "{installer}" once'))
+    else:
+        console.field("Worker", console.dim("hourly (run install.bat once)"))
     return {"job_id": job_id, "status": assignments.PENDING, "run_at": run_at}
