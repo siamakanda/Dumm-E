@@ -77,6 +77,8 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--assign-now` | assign the deck immediately after upload, no prompt |
 | `--no-assign` | stop after upload; never schedule an assignment |
 | `--run-scheduled` | worker mode: assign every due deck and exit (for Task Scheduler / cron) |
+| `--list-assignments` | show scheduled assignments and exit |
+| `--cancel-assignment ID` | cancel a pending assignment by id and exit |
 
 The deck is named `[Carrier Trunk] MM/DD/YYYY` — e.g. `BTCL TNT 11/14/2026` (a trailing
 `TRUNK` in the trunk name is dropped). The switch's deck-creation response
@@ -92,7 +94,15 @@ skips the prompt, `--assign-now` assigns immediately, `--no-assign` skips the st
 
 The job is stored in `data\dumm_e.db` and an hourly worker assigns it when due by PATCHing the
 trunk's `rate_deck_id`; the previous deck id and the raw response are kept in
-`data\assignments.jsonl` so the change can be rolled back. Run the worker manually with:
+`data\assignments.jsonl` so the change can be rolled back. Inspect and manage the queue with:
+
+```powershell
+python dumm_e.py --list-assignments
+python dumm_e.py --cancel-assignment 3
+```
+
+Re-scheduling a job that failed or was cancelled resets it (clears the error and retries); a job
+that already succeeded stays done. Run the worker manually with:
 
 ```powershell
 python dumm_e.py --run-scheduled

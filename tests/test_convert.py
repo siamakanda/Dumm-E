@@ -60,6 +60,17 @@ def test_zip_input(tmp_path):
     assert row[4] == "0.0009"
 
 
+def test_zip_skips_macos_metadata_entries(tmp_path):
+    text = "Prefix,Inter Rate,Intra Rate\n1201200,0.0005,0.0009\n"
+    archive = tmp_path / "deck.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("__MACOSX/._deck.csv", b"\x00\x05\x16\x07junk")
+        zf.writestr("._deck.csv", b"\x00\x05\x16\x07junk")
+        zf.writestr("deck.csv", text)
+    row = by_prefix(convert(archive))["1201200"]
+    assert row[4] == "0.0009"
+
+
 def test_xlsx_input(tmp_path):
     frame = pd.DataFrame([["1201200", "0.0005", "0.0009"]],
                          columns=["Prefix", "Inter Rate", "Intra Rate"])

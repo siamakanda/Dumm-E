@@ -12,17 +12,26 @@ Ask = Callable[[str], str]
 Validate = Callable[[str], object]
 
 
+def _require_tty(question: str) -> None:
+    if not sys.stdin or not sys.stdin.isatty():
+        raise MissingInput(f"{question} - not interactive; pass the matching flag")
+
+
+def _prompt_line(question: str, note: str = "") -> str:
+    _require_tty(question)
+    middle = f" {console.dim(note)}" if note else ""
+    try:
+        return input(f"\n  {console.cyan('?')} {console.bold(question)}{middle} "
+                     f"{console.dim('>')} ").strip()
+    except EOFError:
+        raise MissingInput(f"{question} - no input available; pass the matching flag")
+
+
 class InteractiveAsk:
     """Prompt helper supporting text input, arrow-key selection, and pre-filled defaults."""
 
     def __call__(self, question: str) -> str:
-        if not sys.stdin or not sys.stdin.isatty():
-            raise MissingInput(f"{question} - not interactive; pass the matching flag")
-        try:
-            return input(f"\n  {console.cyan('?')} {console.bold(question)} "
-                         f"{console.dim('>')} ").strip()
-        except EOFError:
-            raise MissingInput(f"{question} - no input available; pass the matching flag")
+        return _prompt_line(question)
 
     def select(
         self,
@@ -33,24 +42,20 @@ class InteractiveAsk:
         custom_default: str | None = None,
         validate: Validate | None = None,
     ) -> str:
-        if not sys.stdin or not sys.stdin.isatty():
-            raise MissingInput(f"{question} - not interactive; pass the matching flag")
+        _require_tty(question)
         if _can_read_keys():
             has_custom = custom_default is not None
             menu = list(options) + ([custom_label] if has_custom else [])
-            prefill = custom_default
             while True:
                 chosen = _select_with_keys(
                     question, menu, omit_summary_for=custom_label if has_custom else None,
                 )
                 if has_custom and chosen == custom_label:
-                    while True:
-                        value = _input_with_default(f"{question} (custom)", prefill)
-                        message = _validate(validate, value)
-                        if message is None:
-                            return value
-                        console.warn(message)
-                        prefill = value
+                    return _prompt_until_valid(
+                        lambda prefill: _input_with_default(f"{question} (custom)", prefill),
+                        str(custom_default),
+                        validate,
+                    )
                 message = _validate(validate, chosen)
                 if message is None:
                     return chosen
@@ -66,16 +71,10 @@ class InteractiveAsk:
 
     def edit(self, question: str, default: str) -> str:
         """Single-line value pre-filled with ``default`` (empty answer keeps the default)."""
-        if not sys.stdin or not sys.stdin.isatty():
-            raise MissingInput(f"{question} - not interactive; pass the matching flag")
+        _require_tty(question)
         if _can_read_keys():
             return _input_with_default(question, default)
-        try:
-            answer = input(f"\n  {console.cyan('?')} {console.bold(question)} "
-                           f"{console.dim(f'[{default}]')} {console.dim('>')} ").strip()
-        except EOFError:
-            raise MissingInput(f"{question} - no input available; pass the matching flag")
-        return answer or str(default)
+        return _prompt_line(question, f"[{default}]") or str(default)
 
 
 def make_ask() -> Ask:
@@ -88,6 +87,14 @@ def ask_required(ask, question: str) -> str:
     if ask is None:
         raise MissingInput(f"{question} - pass the matching flag when running non-interactively")
     return ask(question)
+
+
+def ask_confirm(ask, question: str, *, default: bool = False) -> bool:
+    """Ask a yes/no question; empty input returns ``default``."""
+    answer = str(ask_required(ask, question)).strip().lower()
+    if not answer:
+        return default
+    return answer in ("y", "yes")
 
 
 def ask_choice(
@@ -132,6 +139,22 @@ def _validate(validate: Validate | None, value: str) -> str | None:
     return None
 
 
+def _prompt_until_valid(
+    reader: Callable[[str], str],
+    initial: str,
+    validate: Validate | None = None,
+) -> str:
+    """Read a value starting from ``initial`` and re-prompt with warnings until valid."""
+    prefill = initial
+    while True:
+        value = reader(prefill)
+        message = _validate(validate, value)
+        if message is None:
+            return value
+        console.warn(message)
+        prefill = value
+
+
 def ask_prefilled(
     ask,
     question: str,
@@ -143,17 +166,13 @@ def ask_prefilled(
     if ask is None:
         raise MissingInput(f"{question} - pass the matching flag when running non-interactively")
     editor = getattr(ask, "edit", None)
-    prefill = str(default)
-    while True:
+
+    def _read(prefill: str) -> str:
         if callable(editor):
-            value = editor(question, prefill)
-        else:
-            value = str(ask(f"{question} [{prefill}]")).strip() or prefill
-        message = _validate(validate, value)
-        if message is None:
-            return value
-        console.warn(message)
-        prefill = value
+            return editor(question, prefill)
+        return str(ask(f"{question} [{prefill}]")).strip() or prefill
+
+    return _prompt_until_valid(_read, str(default), validate)
 
 
 def _ask_numbered_choice(

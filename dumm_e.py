@@ -13,12 +13,15 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import sqlite3
 
 import requests
 
 from assign import report_results, run_due, schedule_after_upload
-from domain import MissingInput, UnknownLayout, build_deck_name
+from dates import display_utc, require_date, to_iso
+from domain import MissingInput, UnknownLayout, build_deck_name, parse_billing_cycle
 from inputs import resolve_inputs
+import assignments
 from pipeline import convert_files
 from portal import Portal
 from prompting import make_ask as _make_ask
@@ -37,8 +40,13 @@ def main(argv: list[str] | None = None) -> int:
     ask = _make_ask()
 
     try:
+        if args.list_assignments:
+            return _list_assignments()
+        if args.cancel_assignment is not None:
+            return _cancel_assignment(args.cancel_assignment)
         if args.run_scheduled:
             return _run_scheduled()
+        _validate_cli_flags(args)
         inputs = resolve_inputs(args.files)
         with Portal() as portal:
             trunk, carrier = choose_trunk(portal, args.trunk, ask)
@@ -52,10 +60,53 @@ def main(argv: list[str] | None = None) -> int:
             )
             return _report_and_publish(portal, trunk, carrier, conversion, ask, args)
     except (MissingInput, UnknownLayout, ValueError, FileNotFoundError,
-            RuntimeError, requests.RequestException) as exc:
+            RuntimeError, sqlite3.Error, requests.RequestException) as exc:
         console.blank()
         console.error(str(exc))
         return 2
+    except KeyboardInterrupt:
+        console.blank()
+        console.error("cancelled")
+        return 130
+
+
+def _list_assignments() -> int:
+    """Show the queue so a wrong schedule is visible before it fires."""
+    rows = assignments.list_all()
+    if not rows:
+        console.ok("no scheduled assignments")
+        return 0
+    console.section("Scheduled assignments")
+    for row in rows:
+        status = row["status"]
+        colour = {"done": console.green, "pending": console.yellow,
+                 "running": console.cyan, "failed": console.red}.get(status, console.dim)
+        console.line(
+            f"  {row['id']:>3}  {display_utc(row['run_at']):<20}  "
+            f"{colour(f'{status:<9}')}  {row['deck_name']} -> {row['trunk_name']}"
+        )
+        if row["last_error"]:
+            console.line(f"       {console.dim(row['last_error'])}")
+    return 0
+
+
+def _cancel_assignment(job_id: int) -> int:
+    """Cancel a pending/running assignment by id."""
+    if assignments.cancel(job_id):
+        console.ok(f"cancelled assignment {job_id}")
+        return 0
+    console.error(f"assignment {job_id} not found or already finished")
+    return 1
+
+
+def _validate_cli_flags(args: argparse.Namespace) -> None:
+    """Validate CLI flag formats up front before touching the inbox or portal."""
+    if args.billing_cycle is not None:
+        parse_billing_cycle(args.billing_cycle)
+    if args.effective_date:
+        to_iso(args.effective_date)
+    if args.assign_date:
+        require_date(args.assign_date)
 
 
 def _run_scheduled() -> int:
@@ -116,6 +167,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="stop after upload and never schedule an assignment")
     parser.add_argument("--run-scheduled", action="store_true",
                         help="worker mode: assign every due deck and exit")
+    parser.add_argument("--list-assignments", action="store_true",
+                        help="show scheduled assignments and exit")
+    parser.add_argument("--cancel-assignment", type=int, metavar="ID",
+                        help="cancel a pending assignment by id and exit")
     merge = parser.add_mutually_exclusive_group()
     merge.add_argument("--merge", dest="merge", action="store_true",
                        help="merge multiple files into one CSV")

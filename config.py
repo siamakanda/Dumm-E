@@ -2,6 +2,7 @@
 
 Everything is overridable from ``.env``; secrets are never hardcoded.
 """
+import json
 import os
 from pathlib import Path
 
@@ -48,6 +49,14 @@ ASSIGNMENTS_AUDIT = DATA_DIR / "assignments.jsonl"
 # Assignments fire at 00:00 UTC on the chosen date.
 ASSIGN_HOUR_UTC = 0
 ASSIGN_MAX_ATTEMPTS = 3
+
+
+def append_jsonl(path: str | Path, record: dict) -> None:
+    """Append one JSON record as a single UTF-8 line, creating parent directories if needed."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def require_credentials() -> None:

@@ -20,7 +20,8 @@ Dumm-E automates exactly this, and nothing more:
 7. After a successful upload, offer a **separate, explicit assignment step**: ask whether to assign
    the deck to the trunk on a date (interactive date, pre-filled with the deck's effective date;
    00:00 UTC). The job is queued in SQLite and an hourly worker (local Task Scheduler or VPS cron)
-   assigns it when due by PATCHing the trunk's `rate_deck_id`.
+   assigns it when due by PATCHing the trunk's `rate_deck_id`. `--list-assignments` and
+   `--cancel-assignment ID` manage the queue; re-scheduling a failed/cancelled job retries it.
 
 There is **no email reader, no LLM, no web UI**. Dumm-E stops after upload plus the optional
 scheduled assignment described above.

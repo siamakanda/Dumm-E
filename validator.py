@@ -19,6 +19,15 @@ RATE_COLUMNS = ("inter_rate", "intra_rate", "indeterminate_rate")
 REQUIRED_COLUMNS = ("prefix", "inter_rate", "intra_rate")
 INT_COLUMNS = ("init_duration", "increment")
 
+def format_rows(rows: list[int], limit: int = 10) -> str:
+    """Format up to ``limit`` 0-based row indices as ``'(rows 0, 1, ...)'``, or ``''``."""
+    if not rows:
+        return ""
+    shown = ", ".join(str(r) for r in rows[:limit])
+    more = ", ..." if len(rows) > limit else ""
+    return f"(rows {shown}{more})"
+
+
 @dataclass
 class Issue:
     level: str  # "error" | "warn"
@@ -27,10 +36,8 @@ class Issue:
     rows: list[int] = field(default_factory=list)
 
     def __str__(self) -> str:
-        where = ""
-        if self.rows:
-            shown = ", ".join(str(r) for r in self.rows[:10])
-            where = f" (rows {shown}{', ...' if len(self.rows) > 10 else ''})"
+        formatted = format_rows(self.rows)
+        where = f" {formatted}" if formatted else ""
         return f"[{self.level}] {self.code}: {self.message}{where}"
 
 def _rows(mask) -> list[int]:

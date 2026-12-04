@@ -3,7 +3,7 @@
 No network here. The CLI (``dumm_e.py``) supplies an ``ask`` callback for the human decisions the
 workflow requires (billing cycle, effective date, merge), so this module stays unit-testable.
 
-``convert_files`` is the public entry point; it is six named steps, each testable on its own.
+``convert_files`` is the public entry point; each step is a small, independently testable helper.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from domain import (
 )
 from mapper import TEMPLATE_COLUMNS, missing_required_columns, to_template
 from inputs import INPUT_SUFFIXES
-from prompting import ask_choice, ask_required
+from prompting import ask_choice, ask_confirm, ask_required
 from validator import Issue, has_errors, validate
 
 __all__ = [
@@ -101,10 +101,8 @@ def _merge_if_needed(frames: list[pd.DataFrame], merge: bool | None, ask) -> tup
     """Ask (or use the flag) whether to merge multiple files into a single deck."""
     if len(frames) <= 1:
         return frames, False
-    choice = merge
-    if choice is None:
-        answer = ask_required(ask, f"merge {len(frames)} files into one CSV? [y/N]")
-        choice = str(answer).strip().lower() in ("y", "yes")
+    choice = merge if merge is not None else ask_confirm(
+        ask, f"merge {len(frames)} files into one CSV? [y/N]")
     if not choice:
         return frames, False
     return [pd.concat(frames, ignore_index=True)], True
@@ -146,9 +144,15 @@ def _write(frames, sources: list[Path], merged: bool, out_dir) -> list[Path]:
     target = Path(out_dir) if out_dir else config.CONVERTED_DIR
     target.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
+    used_names: set[str] = set()
     for i, frame in enumerate(frames):
-        name = (f"{sources[0].stem}_merged.converted.csv" if merged
-                else f"{sources[i].stem}.converted.csv")
+        stem = f"{sources[0].stem}_merged" if merged else sources[i].stem
+        name = f"{stem}.converted.csv"
+        suffix = 2
+        while name in used_names:
+            name = f"{stem}_{suffix}.converted.csv"
+            suffix += 1
+        used_names.add(name)
         dest = target / name
         frame.to_csv(dest, index=False, encoding="utf-8", columns=TEMPLATE_COLUMNS)
         written.append(dest)

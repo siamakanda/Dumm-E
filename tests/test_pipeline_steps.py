@@ -186,6 +186,16 @@ def test_write_names_one_file_per_source(tmp_path):
     assert all(p.exists() for p in written)
 
 
+def test_write_disambiguates_duplicate_stems_without_overwriting(tmp_path):
+    written = _write([frame("1201200"), frame("1201201")],
+                     [tmp_path / "d1" / "rates.csv", tmp_path / "d2" / "rates.csv"],
+                     False, tmp_path / "out")
+
+    assert [p.name for p in written] == ["rates.converted.csv", "rates_2.converted.csv"]
+    assert "1201200" in written[0].read_text(encoding="utf-8")
+    assert "1201201" in written[1].read_text(encoding="utf-8")
+
+
 def test_write_names_a_merged_file_after_the_first_source(tmp_path):
     written = _write([frame("1201200")], [tmp_path / "a.csv", tmp_path / "b.csv"],
                      True, tmp_path / "out")

@@ -206,3 +206,84 @@ def test_assign_failure_raises(monkeypatch):
     finally:
         portal.session.close()
 
+
+def test_assign_rate_deck_can_reuse_a_supplied_trunk(monkeypatch):
+    portal = Portal()
+    methods = []
+
+    def fake_request(method, path, **kwargs):
+        methods.append(method)
+        return _JsonResponse({})
+
+    monkeypatch.setattr(portal, "_request", fake_request)
+    try:
+        portal.assign_rate_deck(87, 412, trunk=dict(TRUNK))
+    finally:
+        portal.session.close()
+
+    assert methods == ["PATCH"]          # no second GET for the trunk
+
+
+# --------------------------------------------------------------------------- #
+# HTTP & upload hardening                                                     #
+# --------------------------------------------------------------------------- #
+
+def test_paginate_raises_on_http_error(monkeypatch):
+    portal = Portal()
+    monkeypatch.setattr(portal, "_request", lambda *a, **k: _JsonResponse({"detail": "nope"}, status=401))
+    try:
+        with pytest.raises(RuntimeError, match="401"):
+            portal.list_decks()
+    finally:
+        portal.session.close()
+
+
+def test_upload_network_error_returns_failure_dict(monkeypatch, tmp_path):
+    import requests
+
+    csv_file = tmp_path / "rates.csv"
+    csv_file.write_text("prefix\n1201200\n", encoding="utf-8")
+    portal = Portal()
+    monkeypatch.setattr(
+        portal.session,
+        "post",
+        lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError("reset")),
+    )
+    try:
+        result = portal.upload_rate_deck(199, csv_file)
+    finally:
+        portal.session.close()
+
+    assert result["ok"] is False
+    assert "reset" in result["error"]
+
+
+def test_upload_handles_null_errors_and_bad_poll_status(monkeypatch, tmp_path):
+    csv_file = tmp_path / "rates.csv"
+    csv_file.write_text("prefix\n1201200\n", encoding="utf-8")
+    portal = Portal()
+    monkeypatch.setattr(portal.session, "post", lambda *a, **k: _JsonResponse({"id": "job1"}, status=202))
+    monkeypatch.setattr(
+        portal,
+        "_request",
+        lambda *a, **k: _JsonResponse({"state": "done", "result": {"imported": 5, "errors": None}}),
+    )
+    try:
+        result = portal.upload_rate_deck(199, csv_file)
+    finally:
+        portal.session.close()
+
+    assert result["ok"] is True
+    assert result["imported"] == 5
+
+    portal2 = Portal()
+    monkeypatch.setattr(portal2.session, "post", lambda *a, **k: _JsonResponse({"id": "job2"}, status=202))
+    monkeypatch.setattr(portal2, "_request", lambda *a, **k: _JsonResponse({"detail": "err"}, status=500))
+    try:
+        failed = portal2.upload_rate_deck(199, csv_file)
+    finally:
+        portal2.session.close()
+
+    assert failed["ok"] is False
+    assert "500" in failed["error"]
+

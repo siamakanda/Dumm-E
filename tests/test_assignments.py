@@ -98,3 +98,70 @@ def test_now_utc_is_iso_utc():
 
     assert text.endswith("Z")
     assert len(text) == len("2026-12-01T00:00:00Z")
+
+
+def test_reclaim_stale_moves_abandoned_running_jobs_to_pending_or_failed(conn):
+    retryable = assignments.schedule(**_job(deck_id=1), conn=conn)
+    exhausted = assignments.schedule(**_job(deck_id=2), conn=conn)
+    fresh = assignments.schedule(**_job(deck_id=3), conn=conn)
+
+    assignments.claim(retryable, "2026-12-02T00:00:00Z", conn=conn)
+    for _ in range(3):
+        conn.execute("UPDATE assignments SET status='pending' WHERE id=?", (exhausted,))
+        assignments.claim(exhausted, "2026-12-02T00:00:00Z", conn=conn)
+    assignments.claim(fresh, "2026-12-02T00:50:00Z", conn=conn)
+
+    reclaimed = assignments.reclaim_stale("2026-12-02T01:00:00Z", stale_after_minutes=30, conn=conn)
+
+    assert reclaimed == 2
+    assert assignments.get(retryable, conn=conn)["status"] == assignments.PENDING
+    assert assignments.get(exhausted, conn=conn)["status"] == assignments.FAILED
+    assert assignments.get(fresh, conn=conn)["status"] == assignments.RUNNING
+
+
+# --- list / cancel / reschedule ----------------------------------------------
+
+def test_list_all_orders_by_run_time(conn):
+    late = assignments.schedule(**_job(deck_id=2, run_at="2026-12-03T00:00:00Z"), conn=conn)
+    early = assignments.schedule(**_job(deck_id=1, run_at="2026-12-01T00:00:00Z"), conn=conn)
+
+    assert [row["id"] for row in assignments.list_all(conn=conn)] == [early, late]
+
+
+def test_cancel_stops_a_pending_job(conn):
+    job_id = assignments.schedule(**_job(), conn=conn)
+
+    assert assignments.cancel(job_id, conn=conn) is True
+    assert assignments.get(job_id, conn=conn)["status"] == assignments.CANCELLED
+    assert assignments.cancel(job_id, conn=conn) is False       # already cancelled
+
+
+def test_cancel_refuses_a_finished_job(conn):
+    job_id = assignments.schedule(**_job(), conn=conn)
+    assignments.finish(job_id, assignments.DONE, conn=conn)
+
+    assert assignments.cancel(job_id, conn=conn) is False
+    assert assignments.get(job_id, conn=conn)["status"] == assignments.DONE
+
+
+def test_rescheduling_a_failed_job_resets_it(conn):
+    job_id = assignments.schedule(**_job(), conn=conn)
+    assignments.claim(job_id, "2026-12-02T00:00:00Z", conn=conn)
+    assignments.finish(job_id, assignments.FAILED, error="boom", conn=conn)
+
+    again = assignments.schedule(**_job(), conn=conn)
+
+    row = assignments.get(job_id, conn=conn)
+    assert again == job_id
+    assert row["status"] == assignments.PENDING
+    assert row["attempts"] == 0
+    assert row["last_error"] is None
+
+
+def test_rescheduling_a_done_job_keeps_it_done(conn):
+    job_id = assignments.schedule(**_job(), conn=conn)
+    assignments.finish(job_id, assignments.DONE, conn=conn)
+
+    assignments.schedule(**_job(), conn=conn)
+
+    assert assignments.get(job_id, conn=conn)["status"] == assignments.DONE

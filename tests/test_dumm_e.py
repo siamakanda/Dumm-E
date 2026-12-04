@@ -62,7 +62,7 @@ class FakePortal:
     def get_deck(self, deck_id):
         return {"id": deck_id, "enabled": True, "rate_count": 3}
 
-    def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False):
+    def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False, trunk=None):
         self.assigned.append((trunk_id, deck_id))
         self.deck_ids[trunk_id] = deck_id
         return {"id": trunk_id, "rate_deck_id": deck_id}
@@ -247,7 +247,7 @@ def test_noninteractive_missing_flag_errors(fake, tmp_path, monkeypatch, capsys)
     assert "effective date" in capsys.readouterr().err.lower()
 
 
-def test_prompt_eof_is_a_clean_error(monkeypatch, tmp_path, capsys):
+def test_prompt_eof_is_a_clean_error(fake, monkeypatch, tmp_path, capsys):
     """Redirected stdin (a pipe/file) must not raise an uncaught EOFError."""
     class _Tty:
         def isatty(self):
@@ -366,3 +366,54 @@ def test_run_scheduled_assigns_due_jobs(fake):
 
     assert code == 0
     assert fake.assigned == [(10, 199)]
+
+
+def test_list_assignments_prints_the_queue(fake, capsys):
+    assignments.schedule(deck_id=199, deck_name="BTCL TNT 12/01/2026", trunk_id=10,
+                         trunk_name="BTCL TNT TRUNK", run_at="2026-12-01T00:00:00Z")
+
+    code = run(["--list-assignments"])
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "12/01/2026 00:00 UTC" in out
+    assert "BTCL TNT 12/01/2026 -> BTCL TNT TRUNK" in out
+
+
+def test_list_assignments_empty(fake, capsys):
+    assert run(["--list-assignments"]) == 0
+    assert "no scheduled assignments" in capsys.readouterr().out
+
+
+def test_cancel_assignment_flag(fake, capsys):
+    job_id = assignments.schedule(deck_id=199, deck_name="D", trunk_id=10,
+                                  trunk_name="BTCL TNT TRUNK",
+                                  run_at="2026-12-01T00:00:00Z")
+
+    code = run(["--cancel-assignment", str(job_id)])
+
+    assert code == 0
+    assert _jobs()[0]["status"] == assignments.CANCELLED
+    assert "cancelled" in capsys.readouterr().out
+
+
+def test_cancel_unknown_assignment_returns_one(fake, capsys):
+    assert run(["--cancel-assignment", "999"]) == 1
+    assert "not found" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag,value", [
+    ("--billing-cycle", "bad"),
+    ("--effective-date", "whenever"),
+    ("--assign-date", "whenever"),
+])
+def test_invalid_cli_flags_fail_before_touching_portal(monkeypatch, tmp_path, capsys, flag, value):
+    def explode():
+        raise AssertionError("Portal should not be constructed for invalid CLI flags")
+
+    monkeypatch.setattr(dumm_e, "Portal", explode)
+
+    code = run([str(ANI), "--trunk", "BTCL TNT TRUNK", "--out-dir", str(tmp_path), flag, value])
+
+    assert code == 2
+    assert capsys.readouterr().err.strip()

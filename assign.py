@@ -6,15 +6,13 @@ Two entry points:
 """
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any
 
 import assignments
 import config
-from dates import display_date, require_date, utc_midnight
+from dates import display_date, display_utc, require_date, utc_midnight
 from domain import MissingInput
-from prompting import ask_prefilled, ask_required
+from prompting import ask_confirm, ask_prefilled
 from ui import console
 
 
@@ -39,11 +37,12 @@ def schedule_after_upload(
 
     if not assign_now and assign_date is None:
         try:
-            answer = ask_required(ask, f"assign deck {deck_id} to '{trunk_name}' on a date? [y/N]")
+            confirmed = ask_confirm(
+                ask, f"assign deck {deck_id} to '{trunk_name}' on a date? [Y/n]", default=True)
         except MissingInput:
             console.field("Assignment", console.dim("skipped - not interactive"))
             return None
-        if str(answer).strip().lower() not in ("y", "yes"):
+        if not confirmed:
             console.field("Assignment", console.dim("skipped"))
             return None
 
@@ -64,13 +63,29 @@ def schedule_after_upload(
         run_at=run_at,
         previous_deck_id=previous,
     )
-    console.ok(f"scheduled deck {deck_id} -> {trunk_name} at {run_at}")
+    console.ok(f"scheduled deck {deck_id} -> {trunk_name} at {display_utc(run_at)}")
 
     if run_at <= now:
         console.field("When", console.dim("due now - assigning immediately"))
-        results = run_due(portal, now=now)
-        return results[0] if results else {"job_id": job_id, "status": assignments.PENDING}
+        result = run_job(portal, job_id, now=now)
+        return result or {"job_id": job_id, "status": assignments.PENDING}
+    console.field("Runs", console.dim("hourly worker - install with install-scheduler.ps1"))
     return {"job_id": job_id, "status": assignments.PENDING, "run_at": run_at}
+
+
+def run_job(portal, job_id: int, *, now: str | None = None) -> dict[str, Any] | None:
+    """Assign one specific job (used for the immediate path, not the whole queue)."""
+    now = now or assignments.now_utc()
+    conn = assignments.connect()
+    try:
+        job = assignments.get(job_id, conn=conn)
+        if not job or job["status"] != assignments.PENDING:
+            return None
+        if not assignments.claim(job_id, now, conn=conn):
+            return None
+        return _run_one(portal, job, conn)
+    finally:
+        conn.close()
 
 
 def run_due(portal, *, now: str | None = None) -> list[dict[str, Any]]:
@@ -79,6 +94,7 @@ def run_due(portal, *, now: str | None = None) -> list[dict[str, Any]]:
     conn = assignments.connect()
     results: list[dict[str, Any]] = []
     try:
+        assignments.reclaim_stale(now, conn=conn)
         for job in assignments.due(now, conn=conn):
             if not assignments.claim(job["id"], now, conn=conn):
                 continue
@@ -106,13 +122,16 @@ def _run_one(portal, job: dict, conn) -> dict[str, Any]:
     result: dict[str, Any] = {"job_id": job["id"], "deck_id": job["deck_id"],
                               "trunk_id": job["trunk_id"], "status": assignments.RUNNING}
     try:
-        _require_deck(portal.get_deck(job["deck_id"]))
         trunk = portal.get_trunk(job["trunk_id"])
-        if trunk.get("rate_deck_id") == job["deck_id"]:
+        previous = trunk.get("rate_deck_id")
+        if previous == job["deck_id"]:
             result.update(status=assignments.DONE, note="already assigned")
             assignments.finish(job["id"], assignments.DONE, conn=conn)
         else:
-            response = portal.assign_rate_deck(job["trunk_id"], job["deck_id"])
+            _require_deck(portal.get_deck(job["deck_id"]))
+            assignments.set_previous_deck(job["id"], previous, conn=conn)
+            job = {**job, "previous_deck_id": previous}
+            response = portal.assign_rate_deck(job["trunk_id"], job["deck_id"], trunk=trunk)
             result.update(status=assignments.DONE, response=response)
             assignments.finish(job["id"], assignments.DONE, conn=conn)
         console.ok(f"deck {job['deck_id']} assigned to '{job['trunk_name']}'")
@@ -145,8 +164,6 @@ def _current_deck_id(portal, trunk: dict) -> int | None:
 
 
 def _audit(job: dict, result: dict) -> None:
-    path = Path(config.ASSIGNMENTS_AUDIT)
-    path.parent.mkdir(parents=True, exist_ok=True)
     record = {**{k: job.get(k) for k in
                  ("id", "deck_id", "deck_name", "trunk_id", "trunk_name", "run_at",
                   "previous_deck_id", "attempts")},
@@ -155,5 +172,4 @@ def _audit(job: dict, result: dict) -> None:
         record["error"] = result["error"]
     if result.get("response") is not None:
         record["response"] = result["response"]
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    config.append_jsonl(config.ASSIGNMENTS_AUDIT, record)

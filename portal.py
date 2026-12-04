@@ -72,13 +72,24 @@ class Portal:
         return response.json()
 
     # ---- read ------------------------------------------------------------
+    def _json_body(self, response, action: str) -> dict:
+        status = getattr(response, "status_code", 200)
+        if status not in (200, 201, 202):
+            text = getattr(response, "text", "")
+            raise RuntimeError(f"{action} failed ({status}): {text[:300]}")
+        try:
+            return response.json()
+        except ValueError as exc:
+            text = getattr(response, "text", "")
+            raise RuntimeError(f"{action} returned invalid JSON: {text[:300]}") from exc
+
     def _paginate(self, path: str, key: str, params: dict | None = None) -> list[dict]:
         """Walk limit/offset pages - the API returns 50 per page unless asked otherwise."""
         items: list[dict] = []
         offset = 0
         while True:
             query = {**(params or {}), "limit": self.PAGE_SIZE, "offset": offset}
-            body = self._request("GET", path, params=query).json()
+            body = self._json_body(self._request("GET", path, params=query), f"GET {path}")
             batch = body.get(key) or []
             items.extend(batch)
             if len(batch) < self.PAGE_SIZE:
@@ -130,9 +141,10 @@ class Portal:
         return body.get("trunk", body)
 
     # ---- write -----------------------------------------------------------
-    def assign_rate_deck(self, trunk_id: int, deck_id: int, *, inbound: bool = False) -> dict:
+    def assign_rate_deck(self, trunk_id: int, deck_id: int, *, inbound: bool = False,
+                         trunk: dict | None = None) -> dict:
         """Point a trunk's cost deck at ``deck_id`` by PATCHing the full trunk body."""
-        trunk = self.get_trunk(trunk_id)
+        trunk = trunk if trunk is not None else self.get_trunk(trunk_id)
         payload = {key: value for key, value in trunk.items() if key not in ("id", "carrier_id")}
         payload["inbound_rate_deck_id" if inbound else "rate_deck_id"] = deck_id
         response = self._request("PATCH", f"carrier-trunks/{trunk_id}", json=payload)
@@ -164,27 +176,41 @@ class Portal:
     def upload_rate_deck(self, deck_id: int, csv_path) -> dict:
         """Upload a converted CSV via the async import job; poll until done."""
         path = Path(csv_path)
-        with open(path, "rb") as handle:
-            response = self.session.post(
-                self._url(f"rate-decks/{deck_id}/rates/import"),
-                files={"file": (path.name, handle, "text/csv")},
-                timeout=300,
-            )
+        try:
+            with open(path, "rb") as handle:
+                response = self.session.post(
+                    self._url(f"rate-decks/{deck_id}/rates/import"),
+                    files={"file": (path.name, handle, "text/csv")},
+                    timeout=300,
+                )
+        except requests.RequestException as exc:
+            return {"ok": False, "deck_id": deck_id, "error": str(exc)}
+
+        url = getattr(response, "url", self._url(f"rate-decks/{deck_id}/rates/import"))
         if response.status_code != 202:
-            return {"ok": False, "url": response.url, "deck_id": deck_id, "error": response.text[:300]}
-        job = response.json()
-        job_id = job["id"]
+            return {"ok": False, "url": url, "deck_id": deck_id, "error": response.text[:300]}
+        try:
+            job = self._json_body(response, "upload rate deck")
+            job_id = job["id"]
+        except (RuntimeError, KeyError) as exc:
+            return {"ok": False, "url": url, "deck_id": deck_id, "error": str(exc)}
+
         deadline = time.time() + 900
         while time.time() < deadline:
-            current = self._request("GET", f"jobs/{job_id}").json()
+            try:
+                current = self._json_body(self._request("GET", f"jobs/{job_id}"), f"poll job {job_id}")
+            except (requests.RequestException, RuntimeError) as exc:
+                return {"ok": False, "url": url, "deck_id": deck_id, "job_id": job_id, "error": str(exc)}
             state = current.get("state")
             if state == "done":
                 result = current.get("result") or {}
-                return {"ok": int(result.get("errors", 0)) == 0, "url": response.url,
+                errors = int(result.get("errors") or 0)
+                return {"ok": errors == 0, "url": url,
                         "deck_id": deck_id, "job_id": job_id,
-                        "imported": result.get("imported", 0), "errors": result.get("errors", 0)}
+                        "imported": result.get("imported", 0), "errors": errors}
             if state in ("failed", "cancelled"):
-                return {"ok": False, "url": response.url, "deck_id": deck_id, "job_id": job_id,
+                return {"ok": False, "url": url, "deck_id": deck_id, "job_id": job_id,
                         "state": state, "error": current.get("message", "")}
             time.sleep(2)
-        return {"ok": False, "deck_id": deck_id, "job_id": job_id, "error": "import job timed out"}
+        return {"ok": False, "url": url, "deck_id": deck_id, "job_id": job_id,
+                "error": "import job timed out"}

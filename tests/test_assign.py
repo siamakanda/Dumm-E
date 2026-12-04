@@ -32,7 +32,7 @@ class FakePortal:
     def get_trunk(self, trunk_id):
         return self.trunk
 
-    def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False):
+    def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False, trunk=None):
         if self.assign_error:
             raise RuntimeError(self.assign_error)
         self.assigned.append((trunk_id, deck_id))
@@ -131,6 +131,32 @@ def test_assign_now_without_a_date_uses_the_effective_date():
     assert jobs()[0]["run_at"] == "2026-12-01T00:00:00Z"
 
 
+def test_empty_confirmation_defaults_to_yes():
+    portal = FakePortal()
+
+    result = assign.schedule_after_upload(
+        portal, deck_id=412, deck_name="D", trunk={"id": 87, "name": "T"},
+        effective_date="2026-12-10", ask=answers("", ""), now="2026-12-04T00:00:00Z",
+    )
+
+    assert result["status"] == assignments.PENDING
+    assert jobs()[0]["run_at"] == "2026-12-10T00:00:00Z"
+
+
+def test_immediate_path_assigns_only_its_own_job():
+    portal = FakePortal()
+    assignments.schedule(deck_id=300, deck_name="older", trunk_id=87, trunk_name="T",
+                         run_at="2026-01-01T00:00:00Z")
+
+    result = schedule(portal, date="12/01/2026", now="2026-12-02T00:00:00Z")
+
+    assert result["status"] == assignments.DONE
+    assert portal.assigned == [(87, 412)]
+    statuses = {row["deck_id"]: row["status"] for row in jobs()}
+    assert statuses[300] == assignments.PENDING          # untouched
+    assert statuses[412] == assignments.DONE
+
+
 # --- worker -----------------------------------------------------------------
 
 def test_worker_assigns_a_due_job_and_writes_the_audit():
@@ -166,6 +192,35 @@ def test_worker_is_idempotent_when_the_trunk_already_points_at_the_deck():
 
     assert results[0]["status"] == assignments.DONE
     assert portal.assigned == []
+
+
+def test_already_assigned_does_not_even_fetch_the_deck():
+    """A deck may be deleted while the trunk still points at it; that is already done."""
+    portal = FakePortal(trunk={"id": 87, "name": "T", "rate_deck_id": 412})
+
+    def explode(_deck_id):
+        raise AssertionError("get_deck must not be called when already assigned")
+
+    portal.get_deck = explode
+    assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+                         run_at="2026-12-01T00:00:00Z")
+
+    results = assign.run_due(portal, now="2026-12-02T00:00:00Z")
+
+    assert results[0]["status"] == assignments.DONE
+
+
+def test_previous_deck_is_captured_at_run_time():
+    portal = FakePortal()
+    assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+                         run_at="2026-12-01T00:00:00Z", previous_deck_id=203)
+    portal.trunk = {"id": 87, "name": "T", "rate_deck_id": 999}
+
+    assign.run_due(portal, now="2026-12-02T00:00:00Z")
+
+    assert jobs()[0]["previous_deck_id"] == 999
+    lines = config.ASSIGNMENTS_AUDIT.read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[-1])["previous_deck_id"] == 999
 
 
 def test_worker_refuses_a_disabled_deck_and_retries():
@@ -212,3 +267,20 @@ def test_worker_continues_after_one_job_fails():
     results = assign.run_due(portal, now="2026-12-02T00:00:00Z")
 
     assert results[0]["status"] == assignments.FAILED
+
+
+def test_worker_reclaims_stale_running_job():
+    portal = FakePortal()
+    job_id = assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+                                  run_at="2026-12-01T00:00:00Z")
+    conn = assignments.connect()
+    try:
+        assignments.claim(job_id, "2026-12-01T00:00:00Z", conn=conn)
+    finally:
+        conn.close()
+
+    results = assign.run_due(portal, now="2026-12-01T01:00:00Z")
+
+    assert len(results) == 1
+    assert results[0]["status"] == assignments.DONE
+    assert portal.assigned == [(87, 412)]

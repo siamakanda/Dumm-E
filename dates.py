@@ -61,3 +61,13 @@ def display_date(text: object) -> str:
     """A date for humans, in ``DECK_NAME_DATE_FORMAT`` (MM/DD/YYYY)."""
     day = to_date(text)
     return day.strftime(config.DECK_NAME_DATE_FORMAT) if day else str(text or "").strip()
+
+
+def display_utc(text: object) -> str:
+    """An ISO-8601 UTC instant as ``MM/DD/YYYY HH:MM UTC``; passes unknown text through."""
+    value = str(text or "").strip()
+    try:
+        moment = dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return value
+    return moment.strftime("%m/%d/%Y %H:%M UTC")

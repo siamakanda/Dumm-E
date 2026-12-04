@@ -100,13 +100,17 @@ def _rows_from_bytes(raw: bytes, name: str) -> list[list[str]]:
     return _rows_from_csv(raw)
 
 
+def _is_usable_zip_member(name: str) -> bool:
+    path = Path(name)
+    if name.endswith("/") or "__MACOSX" in path.parts or path.name.startswith("._"):
+        return False
+    return path.suffix.lower() in ARCHIVE_SUFFIXES
+
+
 def _rows_from_zip(path: Path) -> list[list[str]]:
     """Return the rows of the (first) CSV/XLSX member inside a zip."""
     with zipfile.ZipFile(path) as zf:
-        members = [
-            m for m in zf.namelist()
-            if not m.endswith("/") and Path(m).suffix.lower() in ARCHIVE_SUFFIXES
-        ]
+        members = [m for m in zf.namelist() if _is_usable_zip_member(m)]
         if not members:
             raise ValueError(f"{path.name}: no CSV/XLSX file found inside the zip")
         if len(members) > 1:

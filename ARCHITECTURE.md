@@ -38,12 +38,12 @@ sitting and has its own test file.
 | `mapper.py` | Alias table → template. `to_template` is a thin assembly of `_indeterminate_max`, `_default_when_blank`, `_format_dates` and `normalize_prefix` (bare 6-digit NPANXX get `1` prepended). Rates stay exact text; `Decimal` is only used to compare. |
 | `validator.py` | `validate` runs one `_check_*` function per rule and collects `Issue`s: `_check_shape` (header, required columns, empty deck — fatal, so it short-circuits), then prefixes, rates, int fields, connect fee, grace time and effective date. Errors block upload; warnings are reported. |
 | `domain.py` | The vocabulary the rest shares: `Conversion`, `UnknownLayout`, `MissingInput`, `build_deck_name`, `parse_billing_cycle`, `needs_billing_cycle`. No I/O. |
-| `prompting.py` | `make_ask()` (non-tty or EOF → `MissingInput`) and `ask_required()`. One place decides what "no human available" means. |
+| `prompting.py` | `make_ask()`, `ask_required()`, `ask_confirm()`, `ask_choice()`, and `ask_prefilled()` (arrow-key menu, pre-filled line editor, and non-tty/EOF -> `MissingInput`). |
 | `inputs.py` | `resolve_inputs(files)` — the named paths, or every deck in `inbox/` — and `scan_folder()`. |
 | `trunks.py` | `choose_trunk(portal, wanted, ask)` → `(trunk, carrier_name)`: exact name match, else a numbered menu. Ambiguous names always reach the menu. |
 | `report.py` | `print_report()` — the run log printed before anything is created — and `print_first_error()`. |
 | `publish.py` | `publish()` — reuse-or-create the deck (never a duplicate), upload each CSV, append the raw response to `deck_responses.jsonl`, and delete a deck created in this run if the upload failed. Returns a `PublishResult` carrying the deck id so assignment can follow. |
-| `assignments.py` | SQLite queue (`data/dumm_e.db`): `schedule`, `due`, atomic `claim`, `finish`, `get`. WAL + short transactions so the CLI and the hourly worker can share it. |
+| `assignments.py` | SQLite queue (`data/dumm_e.db`): `schedule` (re-schedules failed/cancelled), `due`, atomic `claim`, `finish`, `reclaim_stale`, `list_all`, `cancel`, `get`. WAL + short transactions so the CLI and the hourly worker can share it. |
 | `assign.py` | `schedule_after_upload()` (separate prompt + date pre-filled with the effective date, written as 00:00 UTC) and `run_due()` (the worker: verify deck, PATCH `rate_deck_id`, retry up to 3×, audit to `data/assignments.jsonl`). |
 | `pipeline.py` | `convert_files()` — six named steps: read, billing cycle, convert, merge, validate, date, stamp, write. Returns a `Conversion`. No network. |
 | `portal.py` | The only module with portal URLs. Login, list carriers/trunks/decks, find a deck by name, get a deck/trunk, `assign_rate_deck` (PATCH `rate_deck_id`), create a deck (`lrn_billing=true`), upload a CSV via the async import job and poll it, delete a deck (orphan cleanup). |

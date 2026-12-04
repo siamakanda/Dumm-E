@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ RUNNING = "running"
 DONE = "done"
 FAILED = "failed"
 CANCELLED = "cancelled"
+_UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS assignments (
@@ -40,7 +42,18 @@ CREATE INDEX IF NOT EXISTS idx_assignments_due ON assignments(status, run_at);
 
 def now_utc() -> str:
     """The current instant as the same ISO-8601 UTC text used for ``run_at``."""
-    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return dt.datetime.now(dt.timezone.utc).strftime(_UTC_FORMAT)
+
+
+@contextmanager
+def _session(conn: sqlite3.Connection | None = None):
+    owned = conn is None
+    active = conn or connect()
+    try:
+        yield active
+    finally:
+        if owned:
+            active.close()
 
 
 def connect(path: str | Path | None = None) -> sqlite3.Connection:
@@ -66,45 +79,95 @@ def schedule(
     created_at: str | None = None,
     conn: sqlite3.Connection | None = None,
 ) -> int:
-    """Insert a pending assignment; the same deck/trunk/run_at is a no-op that returns its id."""
-    owned = conn is None
-    conn = conn or connect()
+    """Insert a pending assignment; re-scheduling a failed/cancelled one resets it."""
     stamp = created_at or now_utc()
-    try:
-        with conn:
-            cur = conn.execute(
-                "INSERT OR IGNORE INTO assignments"
+    with _session(conn) as active, active:
+        row = active.execute(
+            "SELECT id, status FROM assignments WHERE deck_id=? AND trunk_id=? AND run_at=?",
+            (deck_id, trunk_id, run_at),
+        ).fetchone()
+        if row is None:
+            cur = active.execute(
+                "INSERT INTO assignments"
                 " (deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,"
                 "  status, attempts, created_at, updated_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
                 (deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,
                  PENDING, stamp, stamp),
             )
-            if cur.rowcount:
-                return int(cur.lastrowid)
-            row = conn.execute(
-                "SELECT id FROM assignments WHERE deck_id=? AND trunk_id=? AND run_at=?",
-                (deck_id, trunk_id, run_at),
-            ).fetchone()
-            return int(row["id"])
-    finally:
-        if owned:
-            conn.close()
+            return int(cur.lastrowid)
+        if row["status"] in (FAILED, CANCELLED):
+            active.execute(
+                "UPDATE assignments SET status=?, attempts=0, last_error=NULL,"
+                " previous_deck_id=COALESCE(?, previous_deck_id), updated_at=? WHERE id=?",
+                (PENDING, previous_deck_id, stamp, row["id"]),
+            )
+        return int(row["id"])
+
+
+def list_all(*, conn: sqlite3.Connection | None = None) -> list[dict[str, Any]]:
+    """Every assignment, soonest first, for the CLI list view."""
+    with _session(conn) as active:
+        rows = active.execute("SELECT * FROM assignments ORDER BY run_at, id").fetchall()
+        return [dict(row) for row in rows]
+
+
+def cancel(job_id: int, *, conn: sqlite3.Connection | None = None,
+           now: str | None = None) -> bool:
+    """Cancel a pending/running assignment; false when it is missing or already finished."""
+    stamp = now or now_utc()
+    with _session(conn) as active, active:
+        cur = active.execute(
+            "UPDATE assignments SET status=?, updated_at=? WHERE id=? AND status IN (?, ?)",
+            (CANCELLED, stamp, job_id, PENDING, RUNNING),
+        )
+        return cur.rowcount == 1
 
 
 def due(now: str, *, conn: sqlite3.Connection | None = None) -> list[dict[str, Any]]:
     """Pending assignments whose ``run_at`` is at or before ``now``."""
-    owned = conn is None
-    conn = conn or connect()
-    try:
-        rows = conn.execute(
+    with _session(conn) as active:
+        rows = active.execute(
             "SELECT * FROM assignments WHERE status=? AND run_at<=? ORDER BY run_at, id",
             (PENDING, now),
         ).fetchall()
         return [dict(row) for row in rows]
-    finally:
-        if owned:
-            conn.close()
+
+
+def reclaim_stale(
+    now: str,
+    *,
+    stale_after_minutes: int = 30,
+    conn: sqlite3.Connection,
+) -> int:
+    """Recover abandoned ``running`` jobs so a crashed worker does not wedge the queue."""
+    cutoff = (
+        dt.datetime.strptime(now, _UTC_FORMAT) - dt.timedelta(minutes=stale_after_minutes)
+    ).strftime(_UTC_FORMAT)
+    reason = "worker timed out or crashed while running"
+    with conn:
+        retried = conn.execute(
+            "UPDATE assignments SET status=?, last_error=COALESCE(last_error, ?), updated_at=?"
+            " WHERE status=? AND updated_at<=? AND attempts<?",
+            (PENDING, reason, now, RUNNING, cutoff, config.ASSIGN_MAX_ATTEMPTS),
+        ).rowcount
+        failed = conn.execute(
+            "UPDATE assignments SET status=?, last_error=COALESCE(last_error, ?), updated_at=?"
+            " WHERE status=? AND updated_at<=? AND attempts>=?",
+            (FAILED, reason, now, RUNNING, cutoff, config.ASSIGN_MAX_ATTEMPTS),
+        ).rowcount
+        return int(retried) + int(failed)
+
+
+def set_previous_deck(job_id: int, previous_deck_id: int | None, *,
+                      conn: sqlite3.Connection, now: str | None = None) -> None:
+    """Record the trunk's real prior deck at assignment time, for rollback."""
+    stamp = now or now_utc()
+    with conn:
+        conn.execute(
+            "UPDATE assignments SET previous_deck_id=?, updated_at=? WHERE id=?",
+            (previous_deck_id, stamp, job_id),
+        )
 
 
 def claim(job_id: int, now: str, *, conn: sqlite3.Connection) -> bool:
@@ -136,11 +199,6 @@ def finish(
 
 
 def get(job_id: int, *, conn: sqlite3.Connection | None = None) -> dict[str, Any] | None:
-    owned = conn is None
-    conn = conn or connect()
-    try:
-        row = conn.execute("SELECT * FROM assignments WHERE id=?", (job_id,)).fetchone()
+    with _session(conn) as active:
+        row = active.execute("SELECT * FROM assignments WHERE id=?", (job_id,)).fetchone()
         return dict(row) if row else None
-    finally:
-        if owned:
-            conn.close()

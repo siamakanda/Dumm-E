@@ -12,6 +12,7 @@ from prompting import (
     _input_with_default,
     _select_with_keys,
     ask_choice,
+    ask_confirm,
     ask_prefilled,
     ask_required,
     make_ask,
@@ -318,3 +319,19 @@ def test_edit_with_keys_accepts_prefilled_value(monkeypatch):
     value = make_ask().edit("assignment date", "11/14/2026")
 
     assert value == "11/14/2025"
+
+
+@pytest.mark.parametrize("reply,default,expected", [
+    ("y", False, True),
+    ("YES", False, True),
+    ("n", True, False),
+    ("", False, False),
+    ("", True, True),
+])
+def test_ask_confirm_handles_yes_no_and_default(reply, default, expected):
+    assert ask_confirm(lambda _q: reply, "proceed?", default=default) is expected
+
+
+def test_ask_confirm_none_raises_missing_input():
+    with pytest.raises(MissingInput, match="pass the matching flag"):
+        ask_confirm(None, "proceed?")

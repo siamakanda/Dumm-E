@@ -5,7 +5,6 @@ or an upload path of its own - the caller passes them in.
 """
 from __future__ import annotations
 
-import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -124,7 +123,4 @@ def _upload_all(portal, deck_id: int, paths: list[Path]) -> int:
 
 def store_response(response: dict) -> None:
     """Append the switch's deck-creation response to the audit log."""
-    path = Path(config.DECK_RESPONSES)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(response, ensure_ascii=False) + "\n")
+    config.append_jsonl(config.DECK_RESPONSES, response)

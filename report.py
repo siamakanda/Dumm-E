@@ -5,6 +5,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from ui import INDENT, console
+from validator import format_rows
 
 if TYPE_CHECKING:
     from domain import Conversion
@@ -59,11 +60,8 @@ def _counts(errors: list, warnings: list) -> str:
 
 
 def _rows(issue) -> str:
-    if not issue.rows:
-        return ""
-    shown = ", ".join(str(row) for row in issue.rows[:10])
-    more = ", ..." if len(issue.rows) > 10 else ""
-    return f"  (rows {shown}{more})"
+    formatted = format_rows(issue.rows)
+    return f"  {formatted}" if formatted else ""
 
 
 def print_first_error(issues) -> None:
