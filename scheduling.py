@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 import assignments
+import config
 from dates import display_date, display_utc, require_date, utc_midnight
 from domain import MissingInput
 from prompting import ask_confirm, ask_prefilled
@@ -62,5 +63,7 @@ def schedule_after_upload(
         console.field("When", console.dim("due now - assigning immediately"))
         result = run_job(portal, job_id, now=now)
         return result or {"job_id": job_id, "status": assignments.PENDING}
-    console.field("Runs", console.dim("hourly worker - install with install-scheduler.ps1"))
+    installer = config.ROOT / "install-scheduler.ps1"
+    console.field("Worker", console.dim("hourly - not installed yet"))
+    console.field("Install", console.dim(f'powershell -ExecutionPolicy Bypass -File "{installer}"'))
     return {"job_id": job_id, "status": assignments.PENDING, "run_at": run_at}
