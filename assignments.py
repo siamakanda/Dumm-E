@@ -82,20 +82,19 @@ def schedule(
     """Insert a pending assignment; re-scheduling a failed/cancelled one resets it."""
     stamp = created_at or now_utc()
     with _session(conn) as active, active:
+        active.execute(
+            "INSERT INTO assignments"
+            " (deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,"
+            "  status, attempts, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)"
+            " ON CONFLICT(deck_id, trunk_id, run_at) DO NOTHING",
+            (deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,
+             PENDING, stamp, stamp),
+        )
         row = active.execute(
             "SELECT id, status FROM assignments WHERE deck_id=? AND trunk_id=? AND run_at=?",
             (deck_id, trunk_id, run_at),
         ).fetchone()
-        if row is None:
-            cur = active.execute(
-                "INSERT INTO assignments"
-                " (deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,"
-                "  status, attempts, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
-                (deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,
-                 PENDING, stamp, stamp),
-            )
-            return int(cur.lastrowid)
         if row["status"] in (FAILED, CANCELLED):
             active.execute(
                 "UPDATE assignments SET status=?, attempts=0, last_error=NULL,"

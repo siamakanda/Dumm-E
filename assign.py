@@ -53,7 +53,6 @@ def schedule_after_upload(
         date_text = assign_date or ask_prefilled(
             ask, "assignment date (MM/DD/YYYY)", default, validate=require_date)
     run_at = utc_midnight(date_text)
-    previous = _current_deck_id(portal, trunk)
 
     job_id = assignments.schedule(
         deck_id=deck_id,
@@ -61,7 +60,6 @@ def schedule_after_upload(
         trunk_id=int(trunk["id"]),
         trunk_name=trunk_name,
         run_at=run_at,
-        previous_deck_id=previous,
     )
     console.ok(f"scheduled deck {deck_id} -> {trunk_name} at {display_utc(run_at)}")
 
@@ -131,7 +129,7 @@ def _run_one(portal, job: dict, conn) -> dict[str, Any]:
             _require_deck(portal.get_deck(job["deck_id"]))
             assignments.set_previous_deck(job["id"], previous, conn=conn)
             job = {**job, "previous_deck_id": previous}
-            response = portal.assign_rate_deck(job["trunk_id"], job["deck_id"], trunk=trunk)
+            response = portal.assign_rate_deck(job["trunk_id"], job["deck_id"])
             result.update(status=assignments.DONE, response=response)
             assignments.finish(job["id"], assignments.DONE, conn=conn)
         console.ok(f"deck {job['deck_id']} assigned to '{job['trunk_name']}'")
@@ -151,16 +149,6 @@ def _require_deck(deck: dict) -> None:
         raise ValueError(f"deck {deck.get('id')} is disabled")
     if int(deck.get("rate_count") or 0) <= 0:
         raise ValueError(f"deck {deck.get('id')} has no rates to assign")
-
-
-def _current_deck_id(portal, trunk: dict) -> int | None:
-    """Best-effort snapshot of the trunk's current deck, kept for rollback."""
-    if "rate_deck_id" in trunk:
-        return trunk.get("rate_deck_id")
-    try:
-        return portal.get_trunk(int(trunk["id"])).get("rate_deck_id")
-    except Exception:  # noqa: BLE001 - the snapshot is optional
-        return None
 
 
 def _audit(job: dict, result: dict) -> None:

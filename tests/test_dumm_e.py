@@ -417,3 +417,25 @@ def test_invalid_cli_flags_fail_before_touching_portal(monkeypatch, tmp_path, ca
 
     assert code == 2
     assert capsys.readouterr().err.strip()
+
+
+def test_assign_now_and_assign_date_conflict(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(dumm_e, "Portal",
+                        lambda: (_ for _ in ()).throw(AssertionError("no portal")))
+
+    code = run([str(ANI), "--trunk", "BTCL TNT TRUNK", "--out-dir", str(tmp_path),
+                "--assign-now", "--assign-date", "12/01/2027"])
+
+    assert code == 2
+    assert "not both" in capsys.readouterr().err
+
+
+def test_no_assign_cannot_be_combined_with_assign_flags(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(dumm_e, "Portal",
+                        lambda: (_ for _ in ()).throw(AssertionError("no portal")))
+
+    code = run([str(ANI), "--trunk", "BTCL TNT TRUNK", "--out-dir", str(tmp_path),
+                "--no-assign", "--assign-date", "12/01/2027"])
+
+    assert code == 2
+    assert "cannot be combined" in capsys.readouterr().err

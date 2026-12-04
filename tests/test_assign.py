@@ -73,7 +73,7 @@ def test_schedules_a_future_job_without_touching_the_switch():
     assert portal.assigned == []
     row = jobs()[0]
     assert row["run_at"] == "2026-12-01T00:00:00Z"
-    assert row["previous_deck_id"] == 203
+    assert row["previous_deck_id"] is None      # captured only when the worker runs
 
 
 def test_declining_the_prompt_schedules_nothing():

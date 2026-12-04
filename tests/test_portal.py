@@ -146,14 +146,12 @@ def test_get_trunk_unwraps_the_trunk_object(monkeypatch):
         portal.session.close()
 
 
-def test_assign_rate_deck_patches_the_full_trunk_body(monkeypatch):
+def test_assign_rate_deck_sends_only_the_changed_field(monkeypatch):
     portal = Portal()
     calls = []
 
     def fake_request(method, path, **kwargs):
         calls.append((method, path, kwargs))
-        if method == "GET":
-            return _JsonResponse({"owner": {}, "trunk": dict(TRUNK)})
         return _JsonResponse({"id": 87, "rate_deck_id": 412})
 
     monkeypatch.setattr(portal, "_request", fake_request)
@@ -162,12 +160,10 @@ def test_assign_rate_deck_patches_the_full_trunk_body(monkeypatch):
     finally:
         portal.session.close()
 
-    method, path, kwargs = calls[-1]
-    body = kwargs["json"]
+    method, path, kwargs = calls[0]
+    assert len(calls) == 1                       # no GET, no full-body PATCH
     assert (method, path) == ("PATCH", "carrier-trunks/87")
-    assert body["rate_deck_id"] == 412
-    assert body["name"] == "BTCL TNT TRUNK"
-    assert "id" not in body and "carrier_id" not in body
+    assert kwargs["json"] == {"rate_deck_id": 412}
     assert result["rate_deck_id"] == 412
 
 
@@ -176,10 +172,8 @@ def test_assign_inbound_uses_the_inbound_field(monkeypatch):
     sent = {}
 
     def fake_request(method, path, **kwargs):
-        if method == "PATCH":
-            sent.update(kwargs["json"])
-            return _JsonResponse({})
-        return _JsonResponse({"trunk": dict(TRUNK)})
+        sent.update(kwargs["json"])
+        return _JsonResponse({})
 
     monkeypatch.setattr(portal, "_request", fake_request)
     try:
@@ -187,17 +181,14 @@ def test_assign_inbound_uses_the_inbound_field(monkeypatch):
     finally:
         portal.session.close()
 
-    assert sent["inbound_rate_deck_id"] == 412
-    assert sent["rate_deck_id"] == 203
+    assert sent == {"inbound_rate_deck_id": 412}
 
 
 def test_assign_failure_raises(monkeypatch):
     portal = Portal()
 
     def fake_request(method, path, **kwargs):
-        if method == "PATCH":
-            return _JsonResponse({"detail": "nope"}, status=400)
-        return _JsonResponse({"trunk": dict(TRUNK)})
+        return _JsonResponse({"detail": "nope"}, status=400)
 
     monkeypatch.setattr(portal, "_request", fake_request)
     try:
@@ -205,23 +196,6 @@ def test_assign_failure_raises(monkeypatch):
             portal.assign_rate_deck(87, 412)
     finally:
         portal.session.close()
-
-
-def test_assign_rate_deck_can_reuse_a_supplied_trunk(monkeypatch):
-    portal = Portal()
-    methods = []
-
-    def fake_request(method, path, **kwargs):
-        methods.append(method)
-        return _JsonResponse({})
-
-    monkeypatch.setattr(portal, "_request", fake_request)
-    try:
-        portal.assign_rate_deck(87, 412, trunk=dict(TRUNK))
-    finally:
-        portal.session.close()
-
-    assert methods == ["PATCH"]          # no second GET for the trunk
 
 
 # --------------------------------------------------------------------------- #

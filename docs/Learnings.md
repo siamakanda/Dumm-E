@@ -335,16 +335,18 @@ A trunk's assigned deck is the `rate_deck_id` field on the trunk object. `GET
 }
 ```
 
-Assign by PATCHing the **full trunk body** back (omit `id` and `carrier_id`) with the new
-`rate_deck_id` (or `inbound_rate_deck_id` for inbound trunks):
+Assign with a **partial** PATCH — only the field that changes. Verified live: this returns `200`
+with `{"id": 87, "reload_pushed": true, "updated_fields": 1}` and leaves every other trunk field
+untouched (a full-body PATCH reports `updated_fields: 92` and risks clobbering concurrent edits):
 
 ```http
 PATCH /api/admin/v1/carrier-trunks/87
 Content-Type: application/json
 
-{ "trunk_type": "outbound", "name": "BTCL TNT TRUNK", "enabled": true, ...,
-  "rate_deck_id": 412, "inbound_rate_deck_id": null, ... }
+{ "rate_deck_id": 412 }
 ```
+
+For inbound trunks use `{"inbound_rate_deck_id": 412}` instead.
 
 There is **no date/time field**, so the portal assigns immediately; Dumm-E schedules the PATCH
 itself (SQLite queue + hourly worker) at 00:00 UTC on the chosen date.

@@ -141,13 +141,10 @@ class Portal:
         return body.get("trunk", body)
 
     # ---- write -----------------------------------------------------------
-    def assign_rate_deck(self, trunk_id: int, deck_id: int, *, inbound: bool = False,
-                         trunk: dict | None = None) -> dict:
-        """Point a trunk's cost deck at ``deck_id`` by PATCHing the full trunk body."""
-        trunk = trunk if trunk is not None else self.get_trunk(trunk_id)
-        payload = {key: value for key, value in trunk.items() if key not in ("id", "carrier_id")}
-        payload["inbound_rate_deck_id" if inbound else "rate_deck_id"] = deck_id
-        response = self._request("PATCH", f"carrier-trunks/{trunk_id}", json=payload)
+    def assign_rate_deck(self, trunk_id: int, deck_id: int, *, inbound: bool = False) -> dict:
+        """Point a trunk's cost deck at ``deck_id`` (partial PATCH of just that field)."""
+        field = "inbound_rate_deck_id" if inbound else "rate_deck_id"
+        response = self._request("PATCH", f"carrier-trunks/{trunk_id}", json={field: deck_id})
         if response.status_code not in (200, 201, 204):
             raise RuntimeError(f"assign deck {deck_id} to trunk {trunk_id} failed "
                                f"({response.status_code}): {response.text[:300]}")

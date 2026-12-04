@@ -107,6 +107,10 @@ def _validate_cli_flags(args: argparse.Namespace) -> None:
         to_iso(args.effective_date)
     if args.assign_date:
         require_date(args.assign_date)
+    if args.assign_now and args.assign_date:
+        raise ValueError("use either --assign-now or --assign-date, not both")
+    if args.no_assign and (args.assign_now or args.assign_date):
+        raise ValueError("--no-assign cannot be combined with --assign-now or --assign-date")
 
 
 def _run_scheduled() -> int:
