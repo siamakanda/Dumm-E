@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import argparse
 import sqlite3
+import sys
 
 import requests
 
+import scheduler
 from scheduling import schedule_after_upload
 from worker import report_results, run_due
 from dates import display_utc, require_date, to_iso
@@ -25,7 +27,7 @@ from inputs import resolve_inputs
 import assignments
 from pipeline import convert_files
 from portal import Portal
-from prompting import make_ask as _make_ask
+from prompting import ask_choice, make_ask as _make_ask
 from publish import publish
 from report import print_first_error, print_report
 from trunks import choose_trunk
@@ -34,32 +36,28 @@ from ui import console
 __all__ = ["main", "Portal", "_make_ask"]
 
 
+MENU = (
+    "Convert & upload a rate deck",
+    "Scheduled assignments (view / cancel)",
+    "Install hourly worker",
+    "Remove hourly worker",
+    "Run due assignments now",
+    "Exit",
+)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    console.banner("scheduled assignments" if args.run_scheduled
-                   else "carrier rate deck converter")
     ask = _make_ask()
 
+    if args.menu or _wants_menu(argv):
+        console.banner("control panel")
+        return _menu(ask)
+
+    console.banner("scheduled assignments" if args.run_scheduled
+                   else "carrier rate deck converter")
     try:
-        if args.list_assignments:
-            return _list_assignments()
-        if args.cancel_assignment is not None:
-            return _cancel_assignment(args.cancel_assignment)
-        if args.run_scheduled:
-            return _run_scheduled()
-        _validate_cli_flags(args)
-        inputs = resolve_inputs(args.files)
-        with Portal() as portal:
-            trunk, carrier = choose_trunk(portal, args.trunk, ask)
-            conversion = convert_files(
-                inputs,
-                billing_cycle=args.billing_cycle,
-                ask=ask,
-                merge=args.merge,
-                effective_date=args.effective_date,
-                out_dir=args.out_dir,
-            )
-            return _run_and_schedule(portal, trunk, carrier, conversion, ask, args)
+        return _dispatch(args, ask)
     except (MissingInput, UnknownLayout, ValueError, FileNotFoundError,
             RuntimeError, sqlite3.Error, requests.RequestException) as exc:
         console.blank()
@@ -69,6 +67,102 @@ def main(argv: list[str] | None = None) -> int:
         console.blank()
         console.error("cancelled")
         return 130
+
+
+def _wants_menu(argv: list[str] | None) -> bool:
+    """No arguments on an interactive launch means "show the control panel"."""
+    given = sys.argv[1:] if argv is None else list(argv)
+    return not given and sys.stdin.isatty()
+
+
+def _dispatch(args: argparse.Namespace, ask) -> int:
+    if args.install_scheduler:
+        return _install_scheduler()
+    if args.remove_scheduler:
+        return _remove_scheduler()
+    if args.list_assignments:
+        return _list_assignments()
+    if args.cancel_assignment is not None:
+        return _cancel_assignment(args.cancel_assignment)
+    if args.run_scheduled:
+        return _run_scheduled()
+    _validate_cli_flags(args)
+    return _convert_and_upload(args, ask)
+
+
+def _convert_and_upload(args: argparse.Namespace, ask) -> int:
+    inputs = resolve_inputs(args.files)
+    with Portal() as portal:
+        trunk, carrier = choose_trunk(portal, args.trunk, ask)
+        conversion = convert_files(
+            inputs,
+            billing_cycle=args.billing_cycle,
+            ask=ask,
+            merge=args.merge,
+            effective_date=args.effective_date,
+            out_dir=args.out_dir,
+        )
+        return _run_and_schedule(portal, trunk, carrier, conversion, ask, args)
+
+
+def _menu(ask) -> int:
+    """Interactive control panel: run an action, then come back to the menu."""
+    while True:
+        try:
+            choice = ask_choice(ask, "what would you like to do?", MENU)
+            if choice == MENU[0]:
+                _dispatch(_parse_args([]), ask)
+            elif choice == MENU[1]:
+                _manage_assignments(ask)
+            elif choice == MENU[2]:
+                _install_scheduler()
+            elif choice == MENU[3]:
+                _remove_scheduler()
+            elif choice == MENU[4]:
+                _run_due_now()
+            else:
+                return 0
+        except MissingInput as exc:
+            console.blank()
+            console.error(str(exc))
+            return 2
+        except KeyboardInterrupt:
+            console.blank()
+            return 130
+        except (UnknownLayout, ValueError, FileNotFoundError,
+                RuntimeError, sqlite3.Error, requests.RequestException) as exc:
+            console.blank()
+            console.error(str(exc))
+
+
+def _manage_assignments(ask) -> int:
+    _list_assignments()
+    if not assignments.list_all():
+        return 0
+    answer = str(ask("assignment id to cancel (blank to go back)")).strip()
+    if not answer:
+        return 0
+    if not answer.isdigit():
+        raise ValueError(f"enter a number or leave blank (got {answer!r})")
+    return _cancel_assignment(int(answer))
+
+
+def _install_scheduler() -> int:
+    scheduler.install()
+    console.ok("installed the hourly worker")
+    return 0
+
+
+def _remove_scheduler() -> int:
+    scheduler.remove()
+    console.ok("removed the hourly worker")
+    return 0
+
+
+def _run_due_now() -> int:
+    with Portal() as portal:
+        results = run_due(portal)
+    return report_results(results)
 
 
 def _list_assignments() -> int:
@@ -181,6 +275,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="stop after upload and never schedule an assignment")
     parser.add_argument("--run-scheduled", action="store_true",
                         help="worker mode: assign every due deck and exit")
+    parser.add_argument("--menu", action="store_true",
+                        help="show the interactive control panel")
+    parser.add_argument("--install-scheduler", action="store_true",
+                        help="install the hourly worker and exit")
+    parser.add_argument("--remove-scheduler", action="store_true",
+                        help="remove the hourly worker and exit")
     parser.add_argument("--list-assignments", action="store_true",
                         help="show scheduled assignments and exit")
     parser.add_argument("--cancel-assignment", type=int, metavar="ID",

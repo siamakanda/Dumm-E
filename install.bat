@@ -1,37 +1,20 @@
 @echo off
 rem Install (or remove) the hourly Dumm-E assignment worker.
-rem   Double-click               -> install the hourly scheduled task
-rem   install.bat remove        -> remove it
+rem   Double-click          -> install
+rem   install.bat remove   -> remove
 setlocal
 cd /d "%~dp0"
-set "TASK=Dumm-E Assignments"
-set "WORKER=%~dp0run.bat"
 
-if /I "%~1"=="remove" goto :remove
+set "PY=python"
+if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
 
-schtasks /Create /F /TN "%TASK%" /SC HOURLY /MO 1 /ST 00:00 ^
-  /TR "\"%WORKER%\" --run-scheduled"
-if errorlevel 1 goto :failed
+if /I "%~1"=="remove" (
+  "%PY%" scheduler.py remove
+) else (
+  "%PY%" scheduler.py install
+)
+set "CODE=%ERRORLEVEL%"
 
-echo.
-echo   Installed "%TASK%" - it runs hourly and assigns every deck that is due.
-echo   Run it once now with:  "%WORKER%" --run-scheduled
 echo.
 pause
-endlocal & exit /b 0
-
-:remove
-schtasks /Delete /F /TN "%TASK%"
-if errorlevel 1 goto :failed
-echo.
-echo   Removed "%TASK%".
-echo.
-pause
-endlocal & exit /b 0
-
-:failed
-echo.
-echo   Failed to update the scheduled task "%TASK%".
-echo.
-pause
-endlocal & exit /b 1
+endlocal & exit /b %CODE%

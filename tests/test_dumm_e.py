@@ -441,3 +441,93 @@ def test_no_assign_cannot_be_combined_with_assign_flags(monkeypatch, tmp_path, c
 
     assert code == 2
     assert "cannot be combined" in capsys.readouterr().err
+
+
+# --- control-panel menu -----------------------------------------------------
+
+class MenuAsk:
+    def __init__(self, choices, reply=""):
+        self.choices = iter(choices)
+        self.reply = reply
+
+    def select(self, _question, _options, **_kwargs):
+        return next(self.choices)
+
+    def __call__(self, _question):
+        return self.reply
+
+
+def test_menu_exit_returns_zero():
+    assert dumm_e._menu(MenuAsk(["Exit"])) == 0
+
+
+def test_menu_installs_the_worker(monkeypatch):
+    called = []
+    monkeypatch.setattr(dumm_e.scheduler, "install", lambda: called.append(True))
+
+    assert dumm_e._menu(MenuAsk(["Install hourly worker", "Exit"])) == 0
+    assert called == [True]
+
+
+def test_menu_removes_the_worker(monkeypatch):
+    called = []
+    monkeypatch.setattr(dumm_e.scheduler, "remove", lambda: called.append(True))
+
+    assert dumm_e._menu(MenuAsk(["Remove hourly worker", "Exit"])) == 0
+    assert called == [True]
+
+
+def test_menu_lists_and_cancels_a_job(capsys):
+    job_id = assignments.schedule(deck_id=199, deck_name="D", trunk_id=10,
+                                  trunk_name="BTCL TNT TRUNK",
+                                  run_at="2026-12-01T00:00:00Z")
+    ask = MenuAsk(["Scheduled assignments (view / cancel)", "Exit"], reply=str(job_id))
+
+    assert dumm_e._menu(ask) == 0
+    assert assignments.get(job_id)["status"] == assignments.CANCELLED
+    assert "Scheduled assignments" in capsys.readouterr().out
+
+
+def test_menu_flag_forces_the_panel(monkeypatch):
+    ask = MenuAsk(["Exit"])
+    monkeypatch.setattr(dumm_e, "_make_ask", lambda: ask)
+
+    assert dumm_e.main(["--menu"]) == 0
+
+
+def test_menu_without_a_terminal_exits_cleanly(capsys):
+    assert dumm_e.main(["--menu"]) == 2
+    assert "not interactive" in capsys.readouterr().err.lower()
+
+
+def test_install_scheduler_flag(monkeypatch):
+    called = []
+    monkeypatch.setattr(dumm_e.scheduler, "install", lambda: called.append(True))
+
+    assert dumm_e.main(["--install-scheduler"]) == 0
+    assert called == [True]
+
+
+def test_remove_scheduler_flag(monkeypatch):
+    called = []
+    monkeypatch.setattr(dumm_e.scheduler, "remove", lambda: called.append(True))
+
+    assert dumm_e.main(["--remove-scheduler"]) == 0
+    assert called == [True]
+
+
+def test_wants_menu_only_with_no_args_on_a_tty(monkeypatch):
+    class _Tty:
+        def isatty(self):
+            return True
+
+    class _NotTty:
+        def isatty(self):
+            return False
+
+    monkeypatch.setattr(dumm_e.sys, "stdin", _Tty())
+    assert dumm_e._wants_menu([]) is True
+    assert dumm_e._wants_menu(["--list-assignments"]) is False
+
+    monkeypatch.setattr(dumm_e.sys, "stdin", _NotTty())
+    assert dumm_e._wants_menu([]) is False

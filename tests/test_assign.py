@@ -7,7 +7,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import assignments
 from scheduling import schedule_after_upload
-import scheduling
 from worker import run_due
 import config
 from ui import console
@@ -299,41 +298,3 @@ def test_worker_reclaims_stale_running_job():
     assert len(results) == 1
     assert results[0]["status"] == assignments.DONE
     assert portal.assigned == [(87, 412)]
-
-
-# --- scheduler detection ----------------------------------------------------
-
-class _Result:
-    def __init__(self, code):
-        self.returncode = code
-
-
-def test_scheduler_installed_true(monkeypatch):
-    monkeypatch.setattr(scheduling.os, "name", "nt")
-    monkeypatch.setattr(scheduling.subprocess, "run", lambda *a, **k: _Result(0))
-
-    assert scheduling.scheduler_installed() is True
-
-
-def test_scheduler_installed_false(monkeypatch):
-    monkeypatch.setattr(scheduling.os, "name", "nt")
-    monkeypatch.setattr(scheduling.subprocess, "run", lambda *a, **k: _Result(1))
-
-    assert scheduling.scheduler_installed() is False
-
-
-def test_scheduler_installed_off_windows(monkeypatch):
-    monkeypatch.setattr(scheduling.os, "name", "posix")
-
-    assert scheduling.scheduler_installed() is None
-
-
-def test_scheduler_installed_tolerates_errors(monkeypatch):
-    monkeypatch.setattr(scheduling.os, "name", "nt")
-
-    def boom(*_args, **_kwargs):
-        raise OSError("no schtasks")
-
-    monkeypatch.setattr(scheduling.subprocess, "run", boom)
-
-    assert scheduling.scheduler_installed() is None

@@ -41,15 +41,25 @@ copy .env.example .env        # then fill in PORTAL_USERNAME / PORTAL_PASSWORD
 
 ## Usage
 
-**Put the carrier's file(s) in the `inbox\` folder, then double-click `run.bat`.** That's the whole
-routine — no paths to type. Dumm-E scans `inbox\`, lists what it found, prompts for the trunk
-(numbered menu), the billing cycle, the effective date, and whether to merge, then converts, creates
-the rate deck and uploads it. Converted files are written to `inbox\converted\`. It uses `.venv` when
-present, tells you if Python or dependencies are missing, and keeps the window open so you can read
-the report.
+**Double-click `run.bat`.** It opens a control panel:
 
-From a terminal you can also pass everything up front. Files given on the command line override the
-inbox:
+```
+  1. Convert & upload a rate deck          (default)
+  2. Scheduled assignments (view / cancel)
+  3. Install hourly worker
+  4. Remove hourly worker
+  5. Run due assignments now
+  6. Exit
+```
+
+Choose **Convert & upload** (or just press Enter) and Dumm-E scans `inbox\`, lists what it found,
+prompts for the trunk, billing cycle, effective date and merge, then converts, creates the rate deck
+and uploads it. Converted files are written to `inbox\converted\`. Every action returns to the menu,
+so you can schedule an assignment and then install the worker (option 3) from the same window. It
+uses `.venv` when present, tells you if Python or dependencies are missing, and keeps the window open.
+
+From a terminal you can bypass the menu and pass everything up front. Files given on the command
+line override the inbox:
 
 ```powershell
 python dumm_e.py "tests\fixtures\BLC_Platinum_Plus_Q3_2026_11_02.csv" --trunk "BTCL TNT TRUNK" --billing-cycle 12/6 --effective-date 11/14/2026
@@ -79,6 +89,8 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--run-scheduled` | worker mode: assign every due deck and exit (for Task Scheduler / cron) |
 | `--list-assignments` | show scheduled assignments and exit |
 | `--cancel-assignment ID` | cancel a pending assignment by id and exit |
+| `--menu` | show the interactive control panel |
+| `--install-scheduler` / `--remove-scheduler` | install/remove the hourly worker |
 
 The deck is named `[Carrier Trunk] MM/DD/YYYY` — e.g. `BTCL TNT 11/14/2026` (a trailing
 `TRUNK` in the trunk name is dropped). The switch's deck-creation response
@@ -194,6 +206,7 @@ publish.py    create/reuse the deck and upload the CSV(s)
 assignments.py  SQLite queue of scheduled deck assignments
 scheduling.py   the assignment prompt (writes the queue)
 worker.py       the due worker (assigns decks, retries, audits)
+scheduler.py    install/remove the hourly Task Scheduler job
 portal.py     switch portal JSON API client (the only place with endpoints)
 dumm_e.py     the terminal CLI
 run.bat       launcher: double-click (interactive) or --run-scheduled (worker)

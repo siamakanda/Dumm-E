@@ -1,8 +1,6 @@
 """The interactive assignment step: ask for a date and queue the job."""
 from __future__ import annotations
 
-import os
-import subprocess
 from typing import Any
 
 import assignments
@@ -10,22 +8,9 @@ import config
 from dates import display_date, display_utc, require_date, utc_midnight
 from domain import MissingInput
 from prompting import ask_confirm, ask_prefilled
+from scheduler import installed as scheduler_installed
 from ui import console
 from worker import run_job
-
-
-def scheduler_installed() -> bool | None:
-    """True/False when we can ask Task Scheduler, ``None`` elsewhere (e.g. Linux)."""
-    if os.name != "nt":
-        return None
-    try:
-        result = subprocess.run(
-            ["schtasks", "/Query", "/TN", config.SCHEDULER_TASK_NAME],
-            capture_output=True, text=True, timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return result.returncode == 0
 
 
 def schedule_after_upload(

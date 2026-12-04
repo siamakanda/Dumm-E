@@ -53,8 +53,6 @@ ASSIGN_MAX_ATTEMPTS = 3
 ASSIGN_STALE_MINUTES = int(os.getenv("ASSIGN_STALE_MINUTES", "30"))
 # Failed jobs retry after 1x, 2x ... this many minutes.
 ASSIGN_RETRY_BASE_MINUTES = int(os.getenv("ASSIGN_RETRY_BASE_MINUTES", "60"))
-# Windows Task Scheduler task registered by install.bat.
-SCHEDULER_TASK_NAME = "Dumm-E Assignments"
 
 
 def append_jsonl(path: str | Path, record: dict) -> None:
