@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from ui import console
+
 log = logging.getLogger(__name__)
 
 ARCHIVE_SUFFIXES = (".csv", ".xlsx", ".xls")
@@ -86,8 +88,10 @@ def _rows_from_excel(raw: bytes) -> list[list[str]]:
         if not sheets:
             return []
         if len(sheets) > 1:
+            picked = max(sheets, key=lambda item: (len(item[1].index), len(item[1].columns)))[0]
             log.warning("workbook has %d non-empty sheets; reading the largest (%s)",
-                        len(sheets), max(sheets, key=lambda item: len(item[1].index))[0])
+                        len(sheets), picked)
+            console.warn(f"workbook has {len(sheets)} non-empty sheets; reading the largest ({picked})")
         frame = max(sheets, key=lambda item: (len(item[1].index), len(item[1].columns)))[1]
     else:
         frame = book
@@ -115,6 +119,7 @@ def _rows_from_zip(path: Path) -> list[list[str]]:
             raise ValueError(f"{path.name}: no CSV/XLSX file found inside the zip")
         if len(members) > 1:
             log.warning("%s: %d files in zip, using %s", path.name, len(members), members[0])
+            console.warn(f"{path.name}: {len(members)} files in zip, using {members[0]}")
         return _rows_from_bytes(zf.read(members[0]), members[0])
 
 

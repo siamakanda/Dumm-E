@@ -21,6 +21,10 @@ def _isolated(monkeypatch, tmp_path):
     converted = inbox / "converted"
     converted.mkdir()
     monkeypatch.setattr(config, "CONVERTED_DIR", converted)
+    # Uploaded originals are archived into inbox/processed/.
+    processed = inbox / "processed"
+    processed.mkdir()
+    monkeypatch.setattr(config, "PROCESSED_DIR", processed)
     # The assignment queue and its audit log must never touch the real data/ dir.
     monkeypatch.setattr(config, "ASSIGNMENTS_DB", tmp_path / "dumm_e.db")
     monkeypatch.setattr(config, "ASSIGNMENTS_AUDIT", tmp_path / "assignments.jsonl")

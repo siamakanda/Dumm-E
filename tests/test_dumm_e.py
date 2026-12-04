@@ -9,6 +9,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import config
 import dumm_e
 import assignments
+from domain import Conversion
+from validator import Issue
 from ui import console
 
 
@@ -421,6 +423,40 @@ def test_invalid_cli_flags_fail_before_touching_portal(monkeypatch, tmp_path, ca
     assert capsys.readouterr().err.strip()
 
 
+def test_list_assignments_prints_queue_without_portal(monkeypatch, capsys):
+    monkeypatch.setattr(dumm_e, "Portal", lambda: (_ for _ in ()).throw(AssertionError("no network")))
+    assignments.schedule(deck_id=199, deck_name="BTCL TNT 12/01/2026", trunk_id=10,
+                         trunk_name="BTCL TNT TRUNK", run_at="2026-12-01T00:00:00Z")
+
+    code = run(["--list-assignments"])
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "BTCL TNT 12/01/2026" in out
+    assert "pending" in out
+
+
+def test_keyboard_interrupt_prints_clean_message(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(dumm_e, "Portal", lambda: (_ for _ in ()).throw(KeyboardInterrupt()))
+
+    code = run(base_args(tmp_path))
+
+    assert code == 130
+    assert "cancelled" in capsys.readouterr().err.lower()
+
+
+def test_missing_credentials_returns_clean_error_code(monkeypatch, tmp_path, capsys):
+    import config as cfg
+
+    monkeypatch.setattr(cfg, "USERNAME", "")
+    monkeypatch.setattr(cfg, "PASSWORD", "")
+
+    code = run(base_args(tmp_path))
+
+    assert code == 2
+    assert "PORTAL_USERNAME" in capsys.readouterr().err
+
+
 def test_assign_now_and_assign_date_conflict(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(dumm_e, "Portal",
                         lambda: (_ for _ in ()).throw(AssertionError("no portal")))
@@ -531,3 +567,72 @@ def test_wants_menu_only_with_no_args_on_a_tty(monkeypatch):
 
     monkeypatch.setattr(dumm_e.sys, "stdin", _NotTty())
     assert dumm_e._wants_menu([]) is False
+
+
+# --- warning confirmation & inbox archiving ---------------------------------
+
+def _warning_conversion():
+    return Conversion(issues=[Issue("warn", "prefix_shape", "odd prefix")])
+
+
+def test_warning_confirmation_aborts_when_declined():
+    assert dumm_e._confirm_warnings(_warning_conversion(), lambda _q: "n") is False
+
+
+def test_warning_confirmation_proceeds_when_accepted():
+    assert dumm_e._confirm_warnings(_warning_conversion(), lambda _q: "y") is True
+
+
+def test_no_warnings_does_not_prompt():
+    def explode(_question):
+        raise AssertionError("should not ask without warnings")
+
+    assert dumm_e._confirm_warnings(Conversion(), explode) is True
+
+
+def test_warning_confirmation_proceeds_when_non_interactive():
+    assert dumm_e._confirm_warnings(_warning_conversion(), None) is True
+
+
+def test_uploaded_inbox_file_is_archived():
+    source = config.INBOX_DIR / "rates.csv"
+    source.write_text("x", encoding="utf-8")
+
+    dumm_e._archive_sources([source])
+
+    assert not source.exists()
+    assert (config.PROCESSED_DIR / "rates.csv").exists()
+
+
+def test_explicit_file_outside_the_inbox_is_not_moved(tmp_path):
+    outside = tmp_path / "elsewhere.csv"
+    outside.write_text("x", encoding="utf-8")
+
+    dumm_e._archive_sources([outside])
+
+    assert outside.exists()
+
+
+def test_archiving_does_not_overwrite_an_existing_copy():
+    source = config.INBOX_DIR / "rates.csv"
+    source.write_text("new", encoding="utf-8")
+    existing = config.PROCESSED_DIR / "rates.csv"
+    existing.write_text("old", encoding="utf-8")
+
+    dumm_e._archive_sources([source])
+
+    assert existing.read_text(encoding="utf-8") == "old"
+    assert len(list(config.PROCESSED_DIR.glob("rates_*.csv"))) == 1
+
+
+def test_successful_upload_archives_the_inbox_original(fake, tmp_path):
+    deck = config.INBOX_DIR / "dropped.csv"
+    deck.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+                    "1201200,0.001,0.001,12,6\n", encoding="utf-8")
+
+    code = run(["--trunk", "BTCL TNT TRUNK", "--effective-date", "11/14/2026",
+                "--out-dir", str(tmp_path)])
+
+    assert code == 0
+    assert not deck.exists()
+    assert (config.PROCESSED_DIR / "dropped.csv").exists()

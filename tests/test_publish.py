@@ -228,3 +228,31 @@ def test_publish_returns_the_deck_id_for_assignment(tmp_path):
                      conversion=conversion(tmp_path), ask=answer("r"))
 
     assert (result.exit_code, result.deck_id, result.created) == (0, 199, True)
+
+
+def test_existing_deck_uses_selector_when_available(tmp_path):
+    class _SelectAsk:
+        def __init__(self, reply):
+            self.reply = reply
+            self.options = None
+
+        def __call__(self, _q):
+            raise AssertionError("expected select() to be called")
+
+        def select(self, _question, options, **_):
+            self.options = list(options)
+            return self.reply
+
+    portal = FakePortal(existing=42)
+    ask_reuse = _SelectAsk("Reuse existing deck")
+    res_reuse = publish(portal, deck_name="D", carrier_name="C", trunk_name="T",
+                        conversion=conversion(tmp_path), ask=ask_reuse)
+    assert res_reuse.exit_code == 0
+    assert portal.uploaded == [(42, "a.converted.csv")]
+    assert ask_reuse.options == ["Reuse existing deck", "Abort"]
+
+    portal_abort = FakePortal(existing=42)
+    res_abort = publish(portal_abort, deck_name="D", carrier_name="C", trunk_name="T",
+                        conversion=conversion(tmp_path), ask=_SelectAsk("Abort"))
+    assert res_abort.exit_code == 0
+    assert portal_abort.uploaded == []

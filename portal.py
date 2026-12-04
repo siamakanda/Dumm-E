@@ -10,6 +10,7 @@ from pathlib import Path
 import requests
 
 import config
+from ui import console
 
 
 class Portal:
@@ -32,7 +33,8 @@ class Portal:
 
     def __enter__(self) -> "Portal":
         config.require_credentials()
-        self.login()
+        with console.spinner("logging in"):
+            self.login()
         return self
 
     def __exit__(self, *exc) -> None:

@@ -36,7 +36,9 @@ DATA_DIR = ROOT / "data"
 INBOX_DIR = Path(os.getenv("INBOX_DIR", str(ROOT / "inbox")))
 # Converted / merged decks land next to the originals, in inbox/converted/.
 CONVERTED_DIR = INBOX_DIR / "converted"
-for _directory in (DATA_DIR, INBOX_DIR, CONVERTED_DIR):
+# Successfully uploaded originals move here so a re-run does not re-ingest them.
+PROCESSED_DIR = INBOX_DIR / "processed"
+for _directory in (DATA_DIR, INBOX_DIR, CONVERTED_DIR, PROCESSED_DIR):
     _directory.mkdir(parents=True, exist_ok=True)
 
 # Raw responses from deck creation, kept for further processing.
@@ -65,4 +67,4 @@ def append_jsonl(path: str | Path, record: dict) -> None:
 
 def require_credentials() -> None:
     if not USERNAME or not PASSWORD:
-        raise SystemExit("Set PORTAL_USERNAME and PORTAL_PASSWORD in .env")
+        raise RuntimeError("Set PORTAL_USERNAME and PORTAL_PASSWORD in .env")

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import requests
 
 import config
+from prompting import ask_choice
 from ui import console
 
 if TYPE_CHECKING:
@@ -67,8 +68,17 @@ def _reuse_or_create(portal, deck_name: str, carrier_name: str, trunk_name: str,
     existing = portal.find_deck_id(deck_name)
     if existing is not None:
         console.warn(f"a deck named '{deck_name}' already exists (id {existing})")
-        answer = ask(f"upload {file_count} file(s) into it (r) or abort (a)?")
-        if str(answer).strip().lower() not in ("r", "reuse"):
+        if callable(getattr(ask, "select", None)):
+            choice = ask_choice(
+                ask,
+                f"upload {file_count} file(s) into existing deck {existing} or abort?",
+                ["Reuse existing deck", "Abort"],
+            )
+            reuse = choice in ("Reuse existing deck", "1")
+        else:
+            answer = ask(f"upload {file_count} file(s) into it (r) or abort (a)?")
+            reuse = str(answer).strip().lower() in ("r", "reuse")
+        if not reuse:
             return None
         console.field("Deck", console.bold(f"reusing {existing}"))
         return existing, False

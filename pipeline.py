@@ -7,13 +7,14 @@ workflow requires (billing cycle, effective date, merge), so this module stays u
 """
 from __future__ import annotations
 
+import datetime as dt
 from pathlib import Path
 
 import pandas as pd
 
 import config
 from cleaner import read_clean
-from dates import to_iso
+from dates import display_date, require_date, to_iso
 from domain import (
     Conversion,
     MissingInput,
@@ -24,7 +25,8 @@ from domain import (
 )
 from mapper import TEMPLATE_COLUMNS, missing_required_columns, to_template
 from inputs import INPUT_SUFFIXES
-from prompting import ask_choice, ask_confirm, ask_required
+from prompting import ask_choice, ask_confirm, ask_prefilled
+from ui import console
 from validator import Issue, has_errors, validate
 
 __all__ = [
@@ -47,10 +49,12 @@ def convert_files(
     if not paths:
         raise ValueError("no input files given")
 
-    raw_frames = [_read_one(path) for path in paths]
+    with console.spinner("reading rate deck(s)"):
+        raw_frames = [_read_one(path) for path in paths]
     trunk_config = _billing_config(raw_frames, billing_cycle, ask)
 
-    frames = [to_template(frame, trunk_config) for frame in raw_frames]
+    with console.spinner("converting rates"):
+        frames = [to_template(frame, trunk_config) for frame in raw_frames]
     frames, merged = _merge_if_needed(frames, merge, ask)
 
     issues = _validate_all(frames)
@@ -73,11 +77,14 @@ def _read_one(path: Path) -> pd.DataFrame:
     """Read one carrier file and refuse it when the columns are not a layout we know."""
     if path.suffix.lower() not in INPUT_SUFFIXES:
         raise ValueError(f"{path.name}: unsupported file type (use CSV, XLSX or ZIP)")
-    frame = read_clean(path)
-    missing = missing_required_columns(list(frame.columns))
+    with console.spinner(f"reading {path.name}"):
+        frame = read_clean(path)
+    headers = list(frame.columns)
+    missing = missing_required_columns(headers)
     if missing:
+        found = ", ".join(str(h) for h in headers) or "(no headers)"
         raise UnknownLayout(
-            f"{path.name}: cannot map columns {missing} - the layout is unknown")
+            f"{path.name}: cannot map columns {missing} (found: {found}) - the layout is unknown")
     return frame
 
 
@@ -119,7 +126,9 @@ def _resolve_effective_date(frames: list[pd.DataFrame], effective_date, ask) -> 
             text = str(value).strip()
             if text:
                 return text
-    return to_iso(ask_required(ask, "effective date (MM/DD/YYYY)"))
+    default = dt.date.today().strftime(config.DECK_NAME_DATE_FORMAT)
+    return to_iso(ask_prefilled(
+        ask, "effective date (MM/DD/YYYY)", default, validate=require_date))
 
 
 def _stamp(frames: list[pd.DataFrame], effective_date: str) -> list[pd.DataFrame]:

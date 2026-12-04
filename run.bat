@@ -1,6 +1,6 @@
 @echo off
 rem Dumm-E launcher.
-rem   Double-click (no arguments)  -> interactive converter
+rem   Double-click (no arguments)  -> interactive control panel
 rem   run.bat --run-scheduled      -> headless hourly worker (Task Scheduler)
 setlocal
 cd /d "%~dp0"
@@ -13,7 +13,7 @@ if /I "%~1"=="--run-scheduled" goto :worker
 "%PY%" --version >nul 2>&1
 if errorlevel 1 goto :nopython
 
-"%PY%" -c "import pandas, requests, dotenv" >nul 2>&1
+"%PY%" -c "import pandas, openpyxl, requests, dotenv" >nul 2>&1
 if errorlevel 1 goto :nodeps
 
 cls

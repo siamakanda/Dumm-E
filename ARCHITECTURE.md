@@ -68,9 +68,10 @@ sitting and has its own test file.
 8. **Report** — always printed: trunk, carrier, deck name `[Trunk] MM/DD/YYYY`, LRN, files, rows, issues.
 9. **Publish** — `find_deck_id` (reuse or abort; never a duplicate) → else `create_rate_deck` → append
    the raw response to `deck_responses.jsonl` → `upload_rate_deck` per file → print imported/errors.
-   A validation error stops the run before this step; there is no separate dry-run stage. If an upload
-   fails, a deck created **in this run** is deleted so it is never left empty on the switch (a reused
-   pre-existing deck is left alone).
+   A warning-only deck asks for confirmation first; a validation error stops the run before this step.
+   There is no separate dry-run stage. If an upload fails, a deck created **in this run** is deleted so
+   it is never left empty on the switch (a reused pre-existing deck is left alone). After a successful
+   upload, the run's `inbox/` originals move to `inbox/processed/`.
 10. **Schedule assignment (separate)** — after a successful upload, ask *"assign this deck on a date?"*;
     a yes prompts for a date pre-filled with the deck's effective date (00:00 UTC). The job goes into
     `data/dumm_e.db`; `--no-assign` skips it and `--assign-date`/`--assign-now` bypass the prompts.

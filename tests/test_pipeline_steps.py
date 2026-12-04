@@ -55,8 +55,10 @@ def test_read_one_refuses_a_layout_it_cannot_map(tmp_path):
     odd = tmp_path / "odd.csv"
     odd.write_text("Foo,Bar,Baz\n1,2,3\n", encoding="utf-8")
 
-    with pytest.raises(UnknownLayout):
+    with pytest.raises(UnknownLayout) as caught:
         _read_one(odd)
+
+    assert "Foo, Bar, Baz" in str(caught.value)
 
 
 # --- billing cycle ---------------------------------------------------------
@@ -162,6 +164,18 @@ def test_prompt_is_the_last_resort(tmp_path):
     resolved = _resolve_effective_date([_read_one(source)], None, lambda _q: "11/14/2026")
 
     assert resolved == "2026-11-14"
+
+
+def test_effective_date_prompt_reprompts_on_invalid_input(tmp_path, capsys):
+    source = tmp_path / "nodate.csv"
+    source.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+                      "1201200,0.0005,0.0009,12,6\n", encoding="utf-8")
+    replies = iter(["bad-date", "11/14/2026"])
+
+    resolved = _resolve_effective_date([_read_one(source)], None, lambda _q: next(replies))
+
+    assert resolved == "2026-11-14"
+    assert "date must look like" in capsys.readouterr().out
 
 
 def test_unparseable_flag_is_a_value_error(tmp_path):

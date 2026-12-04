@@ -55,8 +55,10 @@ def test_match_ignores_case_and_padding():
 
 
 def test_unknown_name_is_an_error():
-    with pytest.raises(ValueError, match="not found"):
+    with pytest.raises(ValueError, match="not found") as caught:
         choose_trunk(FakePortal(), "NOPE", menu_answer("1"))
+
+    assert "BTCL TNT TRUNK" in str(caught.value)
 
 
 def test_no_trunks_at_all_is_an_error():
@@ -107,3 +109,23 @@ def test_trunk_without_a_name_is_ignored():
     trunk, _ = choose_trunk(FakePortal(trunks=unnamed), "BTCL TNT TRUNK", menu_answer("1"))
 
     assert trunk["id"] == 10
+
+
+def test_menu_uses_interactive_selector_when_available():
+    class _SelectAsk:
+        def __init__(self):
+            self.options = []
+
+        def __call__(self, _q):
+            raise AssertionError("expected select() to be used")
+
+        def select(self, _question, options, **_):
+            self.options = list(options)
+            return self.options[1]
+
+    selector = _SelectAsk()
+    trunk, carrier = choose_trunk(FakePortal(), None, selector)
+
+    assert trunk["id"] == 11
+    assert carrier == "Instacall"
+    assert len(selector.options) == 2

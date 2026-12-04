@@ -143,6 +143,10 @@ Remove it with `.\install.bat remove`. On a VPS, use cron instead:
   same date finds the existing deck instead of creating a second one.
 - **No empty decks left behind** — if the upload fails, a deck created in that run is deleted again;
   a deck you chose to reuse is never touched.
+- **Warnings must be confirmed** — if the converted deck has warnings, an interactive run asks
+  before uploading; non-interactive runs continue and log the warning.
+- **Originals are archived** — after a successful upload, files from `inbox\` move to
+  `inbox\processed\`, so the next run does not re-process them.
 - **Assignment is a separate, explicit step** — it never runs automatically on upload. The worker
   verifies the deck is enabled and has rates, skips a trunk that already points at it, retries failed
   PATCHes up to three times, and keeps the previous deck id for rollback.
@@ -213,6 +217,7 @@ run.bat       launcher: double-click (interactive) or --run-scheduled (worker)
 install.bat   install/remove the hourly Task Scheduler job
 inbox\              drop folder for carrier files (git-ignored)
 inbox\converted\    converted / merged decks, ready to upload (git-ignored)
+inbox\processed\    successfully uploaded originals (git-ignored)
 data\               deck_responses.jsonl (git-ignored)
 ```
 

@@ -121,10 +121,20 @@ def schedule(
         return int(row["id"])
 
 
-def list_all(*, conn: sqlite3.Connection | None = None) -> list[dict[str, Any]]:
-    """Every assignment, soonest first, for the CLI list view."""
+def list_all(
+    *,
+    status: str | None = None,
+    conn: sqlite3.Connection | None = None,
+) -> list[dict[str, Any]]:
+    """Every assignment, soonest first, optionally filtered by status."""
     with _session(conn) as active:
-        rows = active.execute("SELECT * FROM assignments ORDER BY run_at, id").fetchall()
+        if status is not None:
+            rows = active.execute(
+                "SELECT * FROM assignments WHERE status=? ORDER BY run_at, id",
+                (status,),
+            ).fetchall()
+        else:
+            rows = active.execute("SELECT * FROM assignments ORDER BY run_at, id").fetchall()
         return [dict(row) for row in rows]
 
 

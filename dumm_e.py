@@ -13,11 +13,15 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+import shutil
 import sqlite3
 import sys
+from pathlib import Path
 
 import requests
 
+import config
 import scheduler
 from scheduling import schedule_after_upload
 from worker import report_results, run_due
@@ -27,8 +31,8 @@ from inputs import resolve_inputs
 import assignments
 from pipeline import convert_files
 from portal import Portal
-from prompting import ask_choice, make_ask as _make_ask
-from publish import publish
+from prompting import ask_choice, ask_confirm, make_ask as _make_ask
+from publish import PublishResult, publish
 from report import print_first_error, print_report
 from trunks import choose_trunk
 from ui import console
@@ -102,7 +106,10 @@ def _convert_and_upload(args: argparse.Namespace, ask) -> int:
             effective_date=args.effective_date,
             out_dir=args.out_dir,
         )
-        return _run_and_schedule(portal, trunk, carrier, conversion, ask, args)
+        result = _run_and_schedule(portal, trunk, carrier, conversion, ask, args)
+    if result.exit_code == 0 and result.deck_id is not None:
+        _archive_sources(inputs)
+    return result.exit_code
 
 
 def _menu(ask) -> int:
@@ -225,14 +232,20 @@ def _run_scheduled() -> int:
     return report_results(results)
 
 
-def _run_and_schedule(portal, trunk: dict, carrier: str, conversion, ask, args) -> int:
+def _run_and_schedule(portal, trunk: dict, carrier: str, conversion, ask,
+                      args) -> PublishResult:
     """Show the run log, create + upload, then offer the separate assignment step."""
     deck_name = build_deck_name(str(trunk["name"]), conversion.effective_date)
     print_report(trunk, carrier, deck_name, conversion)
 
     if not conversion.written_paths:
         print_first_error(conversion.issues)
-        return 1
+        return PublishResult(1)
+
+    if not _confirm_warnings(conversion, ask):
+        console.blank()
+        console.field("Result", console.yellow("aborted - warnings not accepted"))
+        return PublishResult(0)
 
     result = publish(
         portal,
@@ -243,7 +256,7 @@ def _run_and_schedule(portal, trunk: dict, carrier: str, conversion, ask, args) 
         ask=ask,
     )
     if result.exit_code != 0 or result.deck_id is None or args.no_assign:
-        return result.exit_code
+        return result
 
     schedule_after_upload(
         portal,
@@ -255,7 +268,44 @@ def _run_and_schedule(portal, trunk: dict, carrier: str, conversion, ask, args) 
         assign_date=args.assign_date,
         assign_now=args.assign_now,
     )
-    return 0
+    return result
+
+
+def _confirm_warnings(conversion, ask) -> bool:
+    """Warnings never block silently: ask before a live upload (proceed if non-interactive)."""
+    warnings = [issue for issue in conversion.issues if issue.level == "warn"]
+    if not warnings:
+        return True
+    try:
+        return ask_confirm(
+            ask, f"{len(warnings)} warning(s) - proceed with the upload? [y/N]", default=False)
+    except MissingInput:
+        console.warn("warnings present; continuing because nobody can confirm")
+        return True
+
+
+def _archive_sources(paths: list[Path]) -> None:
+    """Move successfully uploaded inbox originals into inbox/processed/."""
+    inbox = Path(config.INBOX_DIR).resolve()
+    target = Path(config.PROCESSED_DIR)
+    moved = []
+    for path in paths:
+        source = Path(path)
+        try:
+            resolved = source.resolve()
+        except OSError:
+            continue
+        if resolved.parent != inbox:
+            continue
+        target.mkdir(parents=True, exist_ok=True)
+        dest = target / source.name
+        if dest.exists():
+            stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+            dest = target / f"{source.stem}_{stamp}{source.suffix}"
+        shutil.move(str(source), str(dest))
+        moved.append(dest.name)
+    if moved:
+        console.field("Archived", f"{len(moved)} file(s) -> {target.name}\\")
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:

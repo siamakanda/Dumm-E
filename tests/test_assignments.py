@@ -119,6 +119,42 @@ def test_reclaim_stale_moves_abandoned_running_jobs_to_pending_or_failed(conn):
     assert assignments.get(fresh, conn=conn)["status"] == assignments.RUNNING
 
 
+def test_list_all_orders_by_run_at_and_filters_by_status(conn):
+    later = assignments.schedule(**_job(deck_id=2, run_at="2026-12-03T00:00:00Z"), conn=conn)
+    earlier = assignments.schedule(**_job(deck_id=1, run_at="2026-12-01T00:00:00Z"), conn=conn)
+    assignments.finish(later, assignments.FAILED, error="boom", conn=conn)
+
+    assert [r["id"] for r in assignments.list_all(conn=conn)] == [earlier, later]
+    assert [r["id"] for r in assignments.list_all(status=assignments.FAILED, conn=conn)] == [later]
+
+
+def test_cancel_marks_pending_or_failed_job_cancelled_and_skips_done(conn):
+    pending_id = assignments.schedule(**_job(deck_id=1), conn=conn)
+    done_id = assignments.schedule(**_job(deck_id=2), conn=conn)
+    assignments.finish(done_id, assignments.DONE, conn=conn)
+
+    assert assignments.cancel(pending_id, conn=conn) is True
+    assert assignments.get(pending_id, conn=conn)["status"] == assignments.CANCELLED
+    assert assignments.cancel(pending_id, conn=conn) is False
+    assert assignments.cancel(done_id, conn=conn) is False
+    assert assignments.cancel(99999, conn=conn) is False
+
+
+def test_rescheduling_failed_or_cancelled_job_resets_it_to_pending(conn):
+    job_id = assignments.schedule(**_job(previous_deck_id=100), conn=conn)
+    assignments.claim(job_id, "2026-12-01T00:00:00Z", conn=conn)
+    assignments.finish(job_id, assignments.FAILED, error="boom", conn=conn)
+
+    retried_id = assignments.schedule(**_job(previous_deck_id=200), conn=conn)
+    row = assignments.get(retried_id, conn=conn)
+
+    assert retried_id == job_id
+    assert row["status"] == assignments.PENDING
+    assert row["attempts"] == 0
+    assert row["last_error"] is None
+    assert row["previous_deck_id"] == 200
+
+
 # --- list / cancel / reschedule ----------------------------------------------
 
 def test_list_all_orders_by_run_time(conn):

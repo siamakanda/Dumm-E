@@ -303,7 +303,7 @@ def test_cleaner_reads_utf16_csv(tmp_path):
     assert frame.iloc[0]["Prefix"] == "1201200"
 
 
-def test_cleaner_reads_the_largest_sheet(tmp_path):
+def test_cleaner_reads_the_largest_sheet(tmp_path, capsys):
     path = tmp_path / "deck.xlsx"
     with pd.ExcelWriter(path) as writer:
         pd.DataFrame([["Notes"], ["see rates tab"]]).to_excel(
@@ -315,6 +315,7 @@ def test_cleaner_reads_the_largest_sheet(tmp_path):
 
     assert list(frame.columns) == ["Prefix", "Inter Rate", "Intra Rate"]
     assert len(frame) == 1
+    assert "largest" in capsys.readouterr().out
 
 
 # --- hardening: validator --------------------------------------------------

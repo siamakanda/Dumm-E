@@ -38,6 +38,9 @@ Test trunk on the switch: **BTCL TNT TRUNK**. Never test uploads on any other tr
 - All portal-specific URLs and endpoints live **only** in `portal.py`.
 - Keep the switch's deck-creation response — append it to `data/deck_responses.jsonl`.
 - Converted and merged decks are written to `inbox/converted/`.
+- After a fully successful upload, move the run's inbox originals to `inbox/processed/` (never
+  explicit paths outside the inbox), so a re-run does not re-upload them.
+- Warnings must be confirmed interactively before upload (non-interactive runs proceed and log).
 - Assignment never runs automatically on upload: it is a separate step, and `--no-assign` disables it.
   Record the trunk's previous `rate_deck_id` before PATCHing so the change can be rolled back.
   Keep the assignment response in `data/assignments.jsonl`; the queue lives in `data/dumm_e.db`.
