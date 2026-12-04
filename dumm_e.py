@@ -79,14 +79,15 @@ def _list_assignments() -> int:
         return 0
     console.section("Scheduled assignments")
     console.line(console.dim(f"  {'ID':>4}  {'RUN AT (UTC)':<20}  {'STATUS':<9}  "
-                             f"{'DECK':<28}  TRUNK"))
+                             f"{'DECK':<36}  TRUNK"))
     for row in rows:
         status = row["status"]
         colour = {"done": console.green, "pending": console.yellow,
                  "running": console.cyan, "failed": console.red}.get(status, console.dim)
+        deck = f"{row['deck_name']} #{row['deck_id']}"
         console.line(
             f"  {row['id']:>4}  {display_utc(row['run_at']):<20}  "
-            f"{colour(f'{status:<9}')}  {_short(row['deck_name'], 28):<28}  "
+            f"{colour(f'{status:<9}')}  {_short(deck, 36):<36}  "
             f"{_short(row['trunk_name'], 24)}"
         )
         if row["last_error"]:
