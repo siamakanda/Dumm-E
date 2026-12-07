@@ -1,4 +1,4 @@
-"""Configuration for Dumm-E: portal credentials, paths and conversion defaults.
+"""Configuration for Dumm-E CLI: portal credentials, paths and conversion defaults.
 
 Everything is overridable from ``.env``; secrets are never hardcoded.
 """
@@ -33,7 +33,7 @@ NPXX_LENGTH = 6
 
 # ---- paths ---------------------------------------------------------------
 DATA_DIR = ROOT / "data"
-# Drop folder: put rate decks here, then just run Dumm-E; it scans this automatically.
+# Drop folder: put rate decks here, then just run Dumm-E CLI; it scans this automatically.
 INBOX_DIR = Path(os.getenv("INBOX_DIR", str(ROOT / "inbox")))
 # Converted / merged decks land next to the originals, in inbox/converted/.
 CONVERTED_DIR = INBOX_DIR / "converted"

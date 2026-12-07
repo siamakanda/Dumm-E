@@ -56,9 +56,13 @@ def _remember(trunk: dict) -> None:
 
 
 def _describe(trunk: dict, carriers: dict, decks: dict) -> tuple[str, str]:
-    """``(label, note)``: carrier · name, and prefix / current deck."""
+    """``(label, note)``: carrier · name, and prefix / current deck.
+
+    Both sides are clipped: these strings go into a selector row, and a row that wraps past the
+    terminal width corrupts the cursor maths and reprints the whole list on every keypress.
+    """
     carrier = carriers.get(trunk.get("carrier_id"), "")
-    label = f"{carrier} {console.glyphs.dot} {trunk['name']}"
+    label = f"{carrier} {console.glyphs.dot} {trunk['name']}" if carrier else str(trunk["name"])
     current = trunk.get("rate_deck_id")
     if current and decks.get(current):
         deck = f"{decks[current]} #{current}"
@@ -68,7 +72,17 @@ def _describe(trunk: dict, carriers: dict, decks: dict) -> tuple[str, str]:
         deck = "no deck"
     prefix = f"prefix {trunk['tech_prefix']}" if trunk.get("tech_prefix") else ""
     note = f"{prefix} {console.glyphs.dot} {deck}" if prefix else deck
-    return label, note
+    return _clip(label, 34), _clip(note, 34)
+
+
+def _clip(text: str, width: int) -> str:
+    """Middle-clip so both the carrier and the distinguishing tail survive."""
+    text = str(text)
+    if len(text) <= width:
+        return text
+    head = (width - 3) // 2
+    tail = width - 3 - head
+    return f"{text[:head]}...{text[-tail:]}"
 
 
 def _pick_from_menu(trunks: list[dict], carriers: dict, decks: dict, ask: "Ask") -> dict:
@@ -79,17 +93,21 @@ def _pick_from_menu(trunks: list[dict], carriers: dict, decks: dict, ask: "Ask")
 
     if callable(getattr(ask, "select", None)):
         if len(trunks) > 15:
-            query = str(ask("filter trunks by name (blank = all)")).strip().lower()
+            # Show what we found *before* asking to filter, or the prompt looks like a dead end.
+            _show_count(len(trunks), last)
+            query = str(ask("filter trunks")).strip().lower()
             if query:
                 kept = [(t, label, note) for t, label, note in zip(trunks, labels, notes)
                         if query in str(t["name"]).lower()
                         or query in str(carriers.get(t.get("carrier_id"), "")).lower()]
                 if kept:
                     trunks, labels, notes = (list(col) for col in zip(*kept))
+                    if len(trunks) == 1:
+                        return trunks[0]
                 else:
                     console.warn(f"no trunk matches '{query}' - showing all")
         options = [f"{label}  ({note})" for label, note in zip(labels, notes)]
-        chosen = ask_choice(ask, "trunk", options)
+        chosen = ask_choice(ask, "pick a trunk", options)
         if chosen in options:
             return trunks[options.index(chosen)]
         if chosen.isdigit() and 1 <= int(chosen) <= len(trunks):
@@ -98,11 +116,19 @@ def _pick_from_menu(trunks: list[dict], carriers: dict, decks: dict, ask: "Ask")
 
     width = max(len(label) for label in labels)
 
-    console.section("Select the trunk to apply the deck to")
+    console.section("Select the trunk")
     for number, (label, note) in enumerate(zip(labels, notes), start=1):
         console.item(number, label, note, width=width)
 
-    choice = str(ask("trunk number")).strip()
+    choice = str(ask("pick a number")).strip()
     if not choice.isdigit() or not 1 <= int(choice) <= len(trunks):
         raise ValueError(f"invalid trunk selection: {choice!r}")
     return trunks[int(choice) - 1]
+
+
+def _show_count(total: int, last: str | None) -> None:
+    """Say how many trunks the portal returned, so a filter prompt has context."""
+    console.section("Trunks")
+    console.field("Found", f"{total} trunk(s)")
+    if last:
+        console.field("Last used", console.bold(str(last)), "marked * below")

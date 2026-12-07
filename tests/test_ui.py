@@ -201,6 +201,37 @@ def test_error_writes_to_stderr_not_the_console_stream(capsys):
     assert stream.getvalue() == ""
 
 
+# --- error reasons ---------------------------------------------------------
+
+def test_reason_lifts_the_detail_out_of_a_problem_details_body():
+    console, _ = make()
+
+    reason = console.reason(
+        'get deck 237 failed (404): {"type":"about:blank","title":"not found","status":404,'
+        '"detail":"Rate deck not found.","instance":"/admin/v1/rate-decks/237",'
+        '"request_id":"2f65211df93cef8e"}')
+
+    assert reason == "get deck 237 failed (404) - Rate deck not found."
+
+
+def test_reason_drops_the_json_when_it_has_nothing_to_say():
+    console, _ = make()
+
+    reason = console.reason('get deck 1 failed (500): {"status":500}')
+
+    assert reason == "get deck 1 failed (500)"
+    assert reason == console.reason('get deck 1 failed (500): {"status":500}\n')
+
+
+def test_reason_passes_plain_text_through_and_clips_the_rest():
+    console, _ = make()
+
+    assert console.reason("portal down") == "portal down"
+    assert console.reason("") == "unknown error"
+    assert console.reason(None) == "unknown error"
+    assert len(console.reason("x" * 500)) <= 120
+
+
 # --- spinner ---------------------------------------------------------------
 
 def test_spinner_is_silent_when_not_a_tty():
@@ -276,7 +307,7 @@ def test_banner_boxes_the_app_name():
     console.banner("carrier rate deck converter")
 
     lines = [line for line in stream.getvalue().splitlines() if line.strip()]
-    assert "Dumm-E" in lines[0]
+    assert "Dumm-E CLI" in lines[0]
     assert "carrier rate deck converter" in lines[1]
     assert len({visible_len(line) for line in lines}) == 1
 
@@ -309,6 +340,42 @@ def test_bullet_indents_deeper_than_a_label():
 
     lines = stream.getvalue().splitlines()
     assert lines[0].index("Files") < lines[1].index(UNICODE_GLYPHS.bullet)
+
+
+# --- tables ----------------------------------------------------------------
+
+def test_table_aligns_every_column():
+    console, stream = make()
+
+    console.table(("ID", "STATUS"), [("1", "pending"), ("22", "done")])
+
+    lines = [line for line in stream.getvalue().splitlines() if line.strip()]
+    header, rule, first, second = lines
+    assert "ID" in header and "STATUS" in header
+    assert first.index("pending") == second.index("done")
+    assert first.index("pending") == header.index("STATUS")
+    assert set(rule.strip()) == {UNICODE_GLYPHS.h}
+
+
+def test_table_keeps_colour_out_of_the_width_maths():
+    console, stream = make(unicode=True, color=True)
+
+    console.table(("ID", "STATUS"),
+                  [("1", "pending"), ("22", console.green("done!"))])
+
+    lines = [line for line in stream.getvalue().splitlines() if line.strip()]
+    starts = {visible_len(line.split("pending")[0].split("done!")[0]) for line in lines[2:]}
+    assert len(starts) == 1
+
+
+def test_section_uses_the_accent_bar():
+    console, stream = make(unicode=True)
+
+    console.section("Status")
+
+    first = [line for line in stream.getvalue().splitlines() if line.strip()][0]
+    assert UNICODE_GLYPHS.bar in first
+    assert "Status" in first
 
 
 def test_cursor_ok_requires_tty_and_vt_support(monkeypatch):

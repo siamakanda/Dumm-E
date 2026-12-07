@@ -52,7 +52,7 @@ def report_job(result: dict[str, Any]) -> None:
         console.ok(f"deck {deck} assigned to '{trunk}'{note}")
         return
     retry = console.dim(" (will retry)") if result.get("will_retry") else ""
-    console.fail(f"deck {deck} -> '{trunk}': {result.get('error')}{retry}")
+    console.fail(f"deck {deck} -> '{trunk}': {console.reason(result.get('error'))}{retry}")
 
 
 def report_results(results: list[dict[str, Any]]) -> int:

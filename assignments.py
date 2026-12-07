@@ -144,7 +144,8 @@ def cancel(job_id: int, *, conn: sqlite3.Connection | None = None,
     stamp = now or now_utc()
     with _session(conn) as active, active:
         cur = active.execute(
-            "UPDATE assignments SET status=?, updated_at=? WHERE id=? AND status IN (?, ?)",
+            "UPDATE assignments SET status=?, next_attempt_at=NULL, updated_at=?"
+            " WHERE id=? AND status IN (?, ?)",
             (CANCELLED, stamp, job_id, PENDING, RUNNING),
         )
         return cur.rowcount == 1

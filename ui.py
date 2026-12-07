@@ -1,10 +1,14 @@
 """Terminal presentation: aligned fields, boxed panels, status glyphs and a spinner.
 
+Two voices, deliberately: **section headers are capitalised** (``▍ Options``) and **prompts are
+lowercase** (``▸ which trunk?``). Prompts lead with an accent glyph, never a question mark.
+
 Dependency-free on purpose (AGENTS.md asks for minimal dependencies). Everything degrades to
 plain ASCII when the output is not a terminal, so piped logs and the test suite stay stable.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -14,8 +18,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Iterable
 
+APP_NAME = "Dumm-E CLI"
 INDENT = "  "
 LABEL_WIDTH = 13
+RULE_WIDTH = 72
 
 _ANSI = re.compile(r"\033\[[0-9;]*m")
 
@@ -34,17 +40,23 @@ class Glyphs:
     warn: str
     fail: str
     frames: str
+    brand: str
+    bar: str
+    pointer: str
+    prompt: str
 
 
 UNICODE_GLYPHS = Glyphs(
     tl="╭", tr="╮", bl="╰", br="╯", h="─", v="│",
     bullet="•", dot="·", ok="✓", warn="⚠", fail="✗",
     frames="⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏",
+    brand="◆", bar="▍", pointer="❯", prompt="▸",
 )
 ASCII_GLYPHS = Glyphs(
     tl="+", tr="+", bl="+", br="+", h="-", v="|",
     bullet="*", dot="-", ok="+", warn="!", fail="x",
     frames="|/-\\",
+    brand="*", bar="|", pointer=">", prompt=">",
 )
 
 _PLAIN_ENV = ("DUMME_PLAIN", "NO_COLOR")
@@ -99,6 +111,26 @@ def _enable_windows_ansi() -> bool:
 def visible_len(text: str) -> int:
     """Length as the terminal sees it: colour codes take no space."""
     return len(_ANSI.sub("", text))
+
+
+ERROR_WIDTH = 120
+
+
+def _clip(text: str, width: int = ERROR_WIDTH) -> str:
+    return text if len(text) <= width else text[: width - 3].rstrip() + "..."
+
+
+def _json_detail(body: str) -> str:
+    """The human sentence inside a problem-details JSON body, if there is one."""
+    if not body:
+        return ""
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    return str(payload.get("detail") or payload.get("title") or "").strip()
 
 
 class Console:
@@ -162,6 +194,12 @@ class Console:
     def cyan(self, text: str) -> str:
         return self._paint("36", text)
 
+    def blue(self, text: str) -> str:
+        return self._paint("34", text)
+
+    def accent(self, text: str) -> str:
+        return self._paint("35", text)
+
     def green(self, text: str) -> str:
         return self._paint("32", text)
 
@@ -189,12 +227,23 @@ class Console:
         """The run title: name, what is happening, and a rule under it."""
         width = max(24, shutil.get_terminal_size((80, 24)).columns - len(INDENT) * 2 - 4)
         self.blank()
-        self.line(f"{INDENT}{self.bold(text)}")
-        self.line(f"{INDENT}{self.dim(self.glyphs.h * min(width, 72))}")
+        self.line(f"{INDENT}{self.accent(self.glyphs.bar)} {self.bold(text)}")
+        self.line(f"{INDENT}{self.dim(self.glyphs.h * min(width, RULE_WIDTH))}")
 
     def section(self, text: str) -> None:
+        """A block title: a coloured accent bar then the label, so groups read at a glance."""
         self.blank()
-        self.line(f"{INDENT}{self.bold(text)}")
+        self.line(f"{INDENT}{self.accent(self.glyphs.bar)} {self.bold(text)}")
+
+    def lead(self, question: str, hint: str = "") -> str:
+        """The one prompt prefix: accent glyph, bold lowercase question, dim hint."""
+        tail = f"  {self.dim(hint)}" if hint else ""
+        return f"{INDENT}{self.accent(self.glyphs.prompt)} {self.bold(question)}{tail}"
+
+    def menu_header(self, text: str, hint: str = "") -> str:
+        """A section-style line for a selector: ``▍ Options`` with the keys hint pushed right."""
+        head = f"{INDENT}{self.accent(self.glyphs.bar)} {self.bold(text)}"
+        return f"{head}{f'  {self.dim(hint)}' if hint else ''}"
 
     def field(self, label: str, value: str, note: str = "", *, stream=None) -> None:
         """``Label    value`` with the label column aligned across every field."""
@@ -214,19 +263,52 @@ class Console:
     def fail(self, text: str, *, stream=None) -> None:
         self.line(f"{INDENT}{self.red(self.glyphs.fail)} {self.red(text)}", stream=stream)
 
+    def reason(self, text) -> str:
+        """Condense a raw portal error to one readable line: no JSON envelope, no request id."""
+        raw = " ".join(str(text or "").split())
+        if not raw:
+            return "unknown error"
+        head, brace, body = raw.partition("{")
+        head = head.strip().rstrip(": -")
+        detail = _json_detail(brace + body)
+        if detail:
+            return _clip(f"{head} - {detail}" if head else detail)
+        return _clip(head or raw)
+
     def item(self, number: int, text: str, note: str = "", width: int = 0) -> None:
         """A numbered menu row; colour goes around the padding so columns stay true."""
         padded = text.ljust(width) if note else text
         tail = f"  {self.dim(note)}" if note else ""
         self.line(f"{INDENT}{self.dim(f'{number:>3}.')} {self.bold(padded)}{tail}")
 
+    def table(self, headers: Iterable[str], rows: Iterable[Iterable[str]]) -> None:
+        """A left-aligned grid: dim header, a hairline under it, columns kept true by width."""
+        headers = [str(header) for header in headers]
+        rows = [[str(cell) for cell in row] for row in rows]
+        widths = [visible_len(header) for header in headers]
+        for row in rows:
+            for index, cell in enumerate(row):
+                widths[index] = max(widths[index], visible_len(cell))
+
+        def cells(values: Iterable[str]) -> str:
+            padded = (value + " " * (widths[index] - visible_len(value))
+                      for index, value in enumerate(values))
+            return "  ".join(padded).rstrip()
+
+        rule = self.glyphs.h * (sum(widths) + 2 * (len(widths) - 1))
+        self.line(f"{INDENT}{INDENT}{self.dim(cells(headers))}")
+        self.line(f"{INDENT}{INDENT}{self.dim(rule)}")
+        for row in rows:
+            self.line(f"{INDENT}{INDENT}{cells(row)}")
+
     def panel(self, title: str, rows: Iterable[str]) -> None:
         """A rounded box with the title set into the top border."""
         rows = [row for row in rows]
         g = self.glyphs
-        widest = max([visible_len(row) for row in rows] + [len(title) + 4])
+        title_width = visible_len(title)
+        widest = max([visible_len(row) for row in rows] + [title_width + 4])
         width = widest + 2
-        fill = max(0, width - len(title) - 3)
+        fill = max(0, width - title_width - 3)
         self.line(f"{INDENT}{g.tl}{g.h} {self.bold(title)} {g.h * fill}{g.tr}")
         for row in rows:
             padding = " " * (width - 2 - visible_len(row))
@@ -234,9 +316,10 @@ class Console:
         self.line(f"{INDENT}{g.bl}{g.h * width}{g.br}")
 
     def banner(self, subtitle: str = "") -> None:
-        """The opening banner: the app name in a box, once per run."""
+        """The opening banner: the app wordmark in a box, once per run."""
         self.blank()
-        self.panel("Dumm-E", [subtitle] if subtitle else [])
+        rows = [self.dim(subtitle)] if subtitle else []
+        self.panel(f"{self.accent(self.glyphs.brand)} {APP_NAME}", rows)
 
     @contextmanager
     def spinner(self, label: str):

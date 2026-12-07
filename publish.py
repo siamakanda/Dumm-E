@@ -67,16 +67,16 @@ def _reuse_or_create(portal, deck_name: str, carrier_name: str, trunk_name: str,
     """``(deck_id, created)``, or ``None`` when the human aborts on an existing name."""
     existing = portal.find_deck_id(deck_name)
     if existing is not None:
-        console.warn(f"a deck named '{deck_name}' already exists (id {existing})")
+        console.warn(f"deck '{deck_name}' already exists (id {existing})")
         if callable(getattr(ask, "select", None)):
             choice = ask_choice(
                 ask,
-                f"upload {file_count} file(s) into existing deck {existing} or abort?",
-                ["Reuse existing deck", "Abort"],
+                f"deck '{deck_name}' exists (id {existing}) - what now?",
+                ["Reuse it", "Abort"],
             )
-            reuse = choice in ("Reuse existing deck", "1")
+            reuse = choice in ("Reuse it", "1")
         else:
-            answer = ask(f"upload {file_count} file(s) into it (r) or abort (a)?")
+            answer = ask(f"reuse deck {existing} for {file_count} file(s)? (r)euse / (a)bort")
             reuse = str(answer).strip().lower() in ("r", "reuse")
         if not reuse:
             return None

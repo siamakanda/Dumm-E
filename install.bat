@@ -1,5 +1,5 @@
 @echo off
-rem Install (or remove) the hourly Dumm-E assignment worker.
+rem Install (or remove) the hourly Dumm-E CLI assignment worker.
 rem   Double-click          -> install
 rem   install.bat remove   -> remove
 setlocal

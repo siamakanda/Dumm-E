@@ -1,4 +1,4 @@
-# Dumm-E architecture
+# Dumm-E CLI architecture
 
 A small, offline-first converter with a thin terminal front-end. One job: turn carrier rate decks
 into the SBC template and upload them to the switch. Each module is small enough to read in one
@@ -32,13 +32,13 @@ sitting and has its own test file.
 | Module | Responsibility |
 |---|---|
 | `config.py` | `.env` credentials, paths (`inbox/`, `inbox/converted/`, `data/deck_responses.jsonl`), conversion defaults (12/6, ISO dates, country code). |
-| `ui.py` | The only module that decides how things look: aligned fields, headings, status glyphs (`✓ ⚠ ✗`), ASCII fallback, colour, and the upload spinner. Everything degrades to plain ASCII when stdout is not a terminal or `NO_COLOR` is set, so piped logs stay clean. |
+| `ui.py` | The only module that decides how things look: a `Dumm-E CLI` wordmark banner, accent-bar headings, aligned fields, a `table()` renderer for the assignment queue, status glyphs (`✓ ⚠ ✗`), ASCII fallback, colour, and the upload spinner. Everything degrades to plain ASCII when stdout is not a terminal or `NO_COLOR` is set, so piped logs stay clean. |
 | `dates.py` | `DATE_FORMATS` and the three ways we use them: `to_date` (parse), `to_iso` (our template, raises), `format_carrier_date` (template, passes junk through). |
 | `cleaner.py` | `read_clean(path)` → DataFrame of strings. Handles zip, xlsx, UTF-8 BOM, UTF-16, `cp1252`, `#` comment lines (including a header written as a `#` line), blank `,,,` rows, Excel numeric cells (`1201200.0` → `1201200`). Rejects rows with extra non-empty fields. |
 | `mapper.py` | Alias table → template. `to_template` is a thin assembly of `_indeterminate_max`, `_default_when_blank`, `_format_dates` and `normalize_prefix` (bare 6-digit NPANXX get `1` prepended). Rates stay exact text; `Decimal` is only used to compare. |
 | `validator.py` | `validate` runs one `_check_*` function per rule and collects `Issue`s: `_check_shape` (header, required columns, empty deck — fatal, so it short-circuits), then prefixes, rates, int fields, connect fee, grace time and effective date. Errors block upload; warnings are reported. |
 | `domain.py` | The vocabulary the rest shares: `Conversion`, `UnknownLayout`, `MissingInput`, `build_deck_name`, `parse_billing_cycle`, `needs_billing_cycle`. No I/O. |
-| `prompting.py` | `make_ask()`, `ask_required()`, `ask_confirm()`, `ask_choice()`, and `ask_prefilled()` (arrow-key menu, pre-filled line editor, and non-tty/EOF -> `MissingInput`). |
+| `prompting.py` | `make_ask()`, `ask_required()`, `ask_confirm()`, `ask_choice()`, and `ask_prefilled()` (arrow-key menu with an aligned notes column, pre-filled line editor, and non-tty/EOF -> `MissingInput`). All prompts lead with `▸` (`console.lead`); none use `?`. |
 | `inputs.py` | `resolve_inputs(files)` — the named paths, or every deck in `inbox/` — and `scan_folder()`. |
 | `trunks.py` | `choose_trunk(portal, wanted, ask)` → `(trunk, carrier_name)`: exact name match, else a numbered menu. Ambiguous names always reach the menu. |
 | `report.py` | `print_report()` — the run log printed before anything is created — and `print_first_error()`. |
@@ -46,10 +46,10 @@ sitting and has its own test file.
 | `assignments.py` | SQLite queue (`data/dumm_e.db`): `schedule` (re-schedules failed/cancelled), `due`, atomic `claim`, `finish`, `reclaim_stale`, `list_all`, `cancel`, `get`. WAL + short transactions so the CLI and the hourly worker can share it. |
 | `scheduling.py` | `schedule_after_upload()` — the separate prompt: date pre-filled with the effective date (00:00 UTC), written to the queue; past dates assign immediately. |
 | `worker.py` | `run_due()` / `run_job()` — verify the deck, PATCH `rate_deck_id`, exponential retry (up to 3×), reclaim stale jobs, audit to `data/assignments.jsonl`, and report each job. |
-| `scheduler.py` | `installed()` / `install()` / `remove()` — registers the hourly Task Scheduler job (`run.bat --run-scheduled`) via `schtasks`; used by the menu and `install.bat`. |
+| `scheduler.py` | `task_status()` / `installed()` / `worker_health()` / `install()` / `remove()` — registers the hourly Task Scheduler job (`run.bat --run-scheduled`) via `schtasks`, and reads back whether it is enabled, when it last ran and its last exit code, so the UI can report real worker health rather than mere registration. Also usable as `python scheduler.py status`. |
 | `pipeline.py` | `convert_files()` — six named steps: read, billing cycle, convert, merge, validate, date, stamp, write. Returns a `Conversion`. No network. |
 | `portal.py` | The only module with portal URLs. Login, list carriers/trunks/decks, find a deck by name, get a deck/trunk, `assign_rate_deck` (PATCH `rate_deck_id`), create a deck (`lrn_billing=true`), upload a CSV via the async import job and poll it, delete a deck (orphan cleanup). |
-| `dumm_e.py` | CLI + control panel: argument parsing, the menu (convert / assignments / worker), wiring, and the exit code. |
+| `dumm_e.py` | The Dumm-E CLI: argument parsing, the grouped control panel (Convert & Upload Ratedeck / Scheduled Assignments / Run Due / Deck History / Portal Login / Hourly Worker / Open Folders) with submenus, wiring, and the exit code. |
 
 ## Data flow
 

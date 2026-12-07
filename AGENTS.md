@@ -1,12 +1,12 @@
-# Dumm-E — carrier rate-deck converter (project spec for AI coding tools)
+# Dumm-E CLI — carrier rate-deck converter (project spec for AI coding tools)
 
-You are helping build **Dumm-E**, a small Python CLI for a VoIP carrier. Read this whole file
+You are helping build **Dumm-E CLI**, a small Python CLI for a VoIP carrier. Read this whole file
 before every task.
 
-## 1. What Dumm-E does
+## 1. What Dumm-E CLI does
 A human updates "the rate deck" on our SBC switch portal
 (https://switchportal.instacall.digital, credentials in `.env`: PORTAL_USERNAME / PORTAL_PASSWORD).
-Dumm-E automates exactly this, and nothing more:
+Dumm-E CLI automates exactly this, and nothing more:
 
 1. Take the carrier's rate-deck file(s) (CSV / XLSX / ZIP) — from the `inbox/` drop folder when no
    files are named on the command line, otherwise from the given paths.
@@ -23,7 +23,7 @@ Dumm-E automates exactly this, and nothing more:
    assigns it when due by PATCHing the trunk's `rate_deck_id`. `--list-assignments` and
    `--cancel-assignment ID` manage the queue; re-scheduling a failed/cancelled job retries it.
 
-There is **no email reader, no LLM, no web UI**. Dumm-E stops after upload plus the optional
+There is **no email reader, no LLM, no web UI**. Dumm-E CLI stops after upload plus the optional
 scheduled assignment described above.
 
 Test trunk on the switch: **BTCL TNT TRUNK**. Never test uploads on any other trunk.

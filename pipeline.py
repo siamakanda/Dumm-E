@@ -109,7 +109,7 @@ def _merge_if_needed(frames: list[pd.DataFrame], merge: bool | None, ask) -> tup
     if len(frames) <= 1:
         return frames, False
     choice = merge if merge is not None else ask_confirm(
-        ask, f"merge {len(frames)} files into one CSV? [y/N]")
+        ask, f"merge {len(frames)} files into one CSV? (y/N)")
     if not choice:
         return frames, False
     return [pd.concat(frames, ignore_index=True)], True
@@ -128,7 +128,7 @@ def _resolve_effective_date(frames: list[pd.DataFrame], effective_date, ask) -> 
                 return text
     default = dt.date.today().strftime(config.DECK_NAME_DATE_FORMAT)
     return to_iso(ask_prefilled(
-        ask, "effective date (MM/DD/YYYY)", default, validate=require_date))
+        ask, "effective date", default, validate=require_date))
 
 
 def _stamp(frames: list[pd.DataFrame], effective_date: str) -> list[pd.DataFrame]:

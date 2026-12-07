@@ -1,4 +1,5 @@
 """Prompting: the difference between "no answer yet" and "nobody to ask"."""
+import os
 import pathlib
 import sys
 
@@ -17,6 +18,7 @@ from prompting import (
     ask_required,
     make_ask,
 )
+from ui import console, visible_len
 
 
 class _Stdin:
@@ -127,6 +129,26 @@ def test_select_with_keys_default_enter_picks_first(capsys):
     assert "12/6" in capsys.readouterr().out
 
 
+def test_select_with_keys_aligns_notes_in_one_column():
+    """The notes are a column, not part of the label - they must all start together."""
+    import io
+
+    stream = io.StringIO()
+    chosen = _select_with_keys(
+        "Options",
+        ["Convert & Upload Ratedeck", "Run Due Assignments", "Quit"],
+        read_key=_keys("ENTER"),
+        stream=stream,
+        notes=["inbox: 2", "", "3 decks"],
+    )
+
+    assert chosen == "Convert & Upload Ratedeck"
+    lines = [line for line in stream.getvalue().splitlines()
+             if "inbox:" in line or "3 decks" in line]
+    assert len(lines) == 2
+    assert lines[0].index("inbox:") == lines[1].index("3 decks")
+
+
 def test_select_with_keys_arrow_navigation():
     assert _select_with_keys("billing cycle", ["12/6", "6/6", "Custom"],
                              read_key=_keys("DOWN", "ENTER")) == "6/6"
@@ -177,6 +199,82 @@ def test_input_with_default_empty_falls_back_to_default():
     assert value == "12/6"
 
 
+def test_select_rows_never_exceed_the_terminal_width(monkeypatch):
+    """A row that wraps breaks the cursor maths and reprints the whole list every keypress."""
+    import io
+
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *_: os.terminal_size((80, 24)))
+    long_options = [
+        "Connexum · Connexum TRANSFER ONLY CONV TRAFFIC  (prefix 8686# · "
+        "Connexum TRANSFER ONLY CONV Rate #80)",
+        "Ringer · Ringer CONV 45 ( NO TRACEBACK POTENTIAL CLIENT )  (Ringer CONV 45 "
+        "( NO TRACEBACK POTENTIAL CLIENT ) 11/24/2026 #217)",
+    ]
+    stream = io.StringIO()
+
+    _select_with_keys("pick a trunk", long_options, read_key=_keys("ENTER"), stream=stream)
+
+    rows = [line for line in stream.getvalue().splitlines() if line.strip()]
+    assert rows, "nothing was drawn"
+    assert max(visible_len(row) for row in rows) <= 80
+
+
+def test_select_windows_a_long_list(monkeypatch):
+    """56 trunks must not all be drawn at once."""
+    import io
+
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *_: os.terminal_size((80, 24)))
+    options = [f"trunk {i:02d}" for i in range(56)]
+    stream = io.StringIO()
+
+    _select_with_keys("pick a trunk", options, read_key=_keys("ENTER"), stream=stream)
+
+    drawn = [line for line in stream.getvalue().splitlines() if "trunk " in line]
+    assert len(drawn) < len(options)
+    assert "of 56" in stream.getvalue()
+
+
+class _TtyStream(__import__("io").StringIO):
+    """Reports itself as a terminal so the ANSI redraw path is exercised."""
+
+    def isatty(self):
+        return True
+
+    @property
+    def encoding(self):
+        return "utf-8"
+
+
+def test_select_scrolls_to_keep_the_cursor_visible(monkeypatch):
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *_: os.terminal_size((80, 24)))
+    monkeypatch.setattr("prompting.console.cursor_ok", lambda: True)
+    options = [f"trunk {i:02d}" for i in range(40)]
+    stream = _TtyStream()
+
+    chosen = _select_with_keys("pick a trunk", options,
+                               read_key=_keys(*(["DOWN"] * 30 + ["ENTER"])),
+                               stream=stream)
+
+    body = stream.getvalue()
+    assert chosen == options[30]
+    assert "of 40" in body            # windowed header
+    assert "trunk 30" in body         # the cursor row was drawn as it scrolled
+
+
+def test_collapsed_summary_stays_on_one_line(monkeypatch):
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *_: os.terminal_size((80, 24)))
+    monkeypatch.setattr("prompting.console.cursor_ok", lambda: True)
+    stream = _TtyStream()
+
+    long = "NUSO · NUSO PLATINUM Trunk  (NUSO Platinum Plus 11_02_2026 #172)"
+    _select_with_keys("pick a trunk", [long], read_key=_keys("ENTER"), stream=stream)
+
+    summary = [line for line in stream.getvalue().splitlines()
+               if "pick a trunk" in line and "›" in line]
+    assert summary, "no collapsed summary was drawn"
+    assert visible_len(summary[-1]) <= 80
+
+
 def test_ask_choice_select_custom_via_keys(monkeypatch):
     monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
     monkeypatch.setattr("prompting._can_read_keys", lambda: True)
@@ -208,7 +306,9 @@ def test_select_with_keys_ansi_tty_redraws_and_collapses(monkeypatch):
     assert chosen == "6/6"
     assert "\033[?25l" in output
     assert "\033[?25h" in output
-    assert "? billing cycle > 6/6" in output
+    assert f"{console.glyphs.prompt} billing cycle" in output.replace("\033[1m", "").replace("\033[0m", "")
+    assert "› 6/6" in output
+    assert "? billing cycle" not in output
 
 
 def test_input_with_default_ansi_tty_moves_cursor_left_on_edit(monkeypatch):

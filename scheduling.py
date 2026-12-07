@@ -35,7 +35,7 @@ def schedule_after_upload(
     if not assign_now and assign_date is None:
         try:
             confirmed = ask_confirm(
-                ask, f"assign deck {deck_id} to '{trunk_name}' on a date? [Y/n]", default=True)
+                ask, "schedule this deck for a date? (Y/n)", default=True)
         except MissingInput:
             console.field("Assignment", console.dim("skipped - not interactive"))
             return None
@@ -48,7 +48,7 @@ def schedule_after_upload(
         date_text = default
     else:
         date_text = assign_date or ask_prefilled(
-            ask, "assignment date (MM/DD/YYYY)", default, validate=require_date)
+            ask, "assignment date", default, validate=require_date)
     run_at = utc_midnight(date_text)
 
     job_id = assignments.schedule(

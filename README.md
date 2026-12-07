@@ -1,6 +1,6 @@
-# Dumm-E — carrier rate-deck converter & uploader
+# Dumm-E CLI — carrier rate-deck converter & uploader
 
-Dumm-E takes a carrier's rate-deck file (CSV / XLSX / ZIP), converts it into the SBC switch
+Dumm-E CLI takes a carrier's rate-deck file (CSV / XLSX / ZIP), converts it into the SBC switch
 template, and uploads it as a new rate deck on the switch portal.
 
 **Flow:** choose file(s) → choose trunk → convert to the SBC template → validate →
@@ -44,28 +44,47 @@ copy .env.example .env        # then fill in PORTAL_USERNAME / PORTAL_PASSWORD
 **Double-click `run.bat`.** It opens a control panel:
 
 ```
-  Status
-  Inbox        1 file(s)
-  Pending      2 assignment(s)
-  Worker       installed
+  ▍ Status
+  Inbox        empty
+  Pending      1 assignment(s)
+  Worker       ✓ ran 45m ago
+  Next run     12/08/2026 01:00
   Last trunk   BTCL TNT TRUNK
+  worker only runs while you are logged in
 
-  1. Convert & upload from inbox          (default)
-  2. Choose files to process...
-  3. Scheduled assignments (view / cancel)
-  4. Run due assignments now
-  5. Set up portal login
-  6. Install hourly worker
-  7. Remove hourly worker
-  8. Open inbox folder
-  9. Exit
+  ▍ Options                                   ↑/↓ · Enter
+  ❯ Convert & Upload Ratedeck                 inbox: empty
+    Scheduled Assignments                     1 pending
+    Run Due Assignments
+    Deck History                              14 created
+    Portal Login
+    Hourly Worker                             ✓ ran 45m ago
+    Open Folders
+    Quit
 ```
 
-Choose **Convert & upload** (or just press Enter) and Dumm-E scans `inbox\`, lists what it found,
-prompts for the trunk, billing cycle, effective date and merge, then converts, creates the rate deck
-and uploads it. Converted files are written to `inbox\converted\`. Every action returns to the menu,
-so you can schedule an assignment and then install the worker (option 6) from the same window. It
-uses `.venv` when present, tells you if Python or dependencies are missing, and keeps the window open.
+The panel is grouped, and each group is its own small menu that drops back to the panel when you
+pick something or hit **Back**:
+
+```
+  ▍ Convert & Upload Ratedeck                 ↑/↓ · Enter
+  ❯ Convert inbox files                       inbox: 1 file(s)
+    Choose files to process...
+    Back
+```
+
+**Convert inbox files** (the default) scans `inbox\`, lists what it found, prompts for the trunk,
+billing cycle, effective date and merge, then converts, creates the rate deck and uploads it.
+**Choose files to process...** does the same for any path you name. Converted files are written to
+`inbox\converted\`. Other groups: **Scheduled Assignments** (view / cancel pending),
+**Hourly Worker** (install / remove), **Open Folders** (inbox, converted, processed, logs).
+**Deck History** lists the decks the switch created, read back from `data\deck_responses.jsonl`.
+
+It uses `.venv` when present, tells you if Python or dependencies are missing, and keeps the window
+open.
+
+Prompts lead with `▸` and read as lowercase questions (`▸ trunk`, `▸ billing cycle`); section
+headers are capitalised (`▍ Status`, `▍ Options`). When output is piped, `▸` degrades to `>`.
 
 From a terminal you can bypass the menu and pass everything up front. Files given on the command
 line override the inbox:
@@ -104,12 +123,12 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 The deck is named `[Carrier Trunk] MM/DD/YYYY` — e.g. `BTCL TNT 11/14/2026` (a trailing
 `TRUNK` in the trunk name is dropped). The switch's deck-creation response
 (`{"id":…, "name":…, "reload_pushed":…}`) is appended to `data/deck_responses.jsonl`, and
-"Use LRN for billing" is always ticked. If a deck with that name already exists, Dumm-E asks
+"Use LRN for billing" is always ticked. If a deck with that name already exists, Dumm-E CLI asks
 whether to reuse it — it never creates a duplicate.
 
 ## Scheduled assignment
 
-After a successful upload, Dumm-E offers a **separate** step: *"assign this deck to the trunk on a
+After a successful upload, Dumm-E CLI offers a **separate** step: *"assign this deck to the trunk on a
 date?"*. A yes opens a date pre-filled with the deck's effective date (00:00 UTC; `--assign-date`
 skips the prompt, `--assign-now` assigns immediately, `--no-assign` skips the step entirely).
 
@@ -135,7 +154,24 @@ Install the hourly Windows Task Scheduler job once — **double-click `install.b
 .\install.bat
 ```
 
-Remove it with `.\install.bat remove`. On a VPS, use cron instead:
+Remove it with `.\install.bat remove`. Check on it at any time — this reads Task Scheduler and exits
+non-zero unless the worker is healthy:
+
+```powershell
+python scheduler.py status
+```
+
+```text
+'Dumm-E Assignments': ran 45m ago
+Next run: 2026-12-08T01:00:00
+```
+
+The control panel shows the same thing under **Worker** (`✓ ran 45m ago`, `⚠ has not run yet`,
+`✗ last run failed (code 1)`, `✗ installed but disabled`), instead of a bare "installed" that stays
+green even when every run is failing. Note the task is registered **interactive only**, so it runs
+while you are logged in — on a machine that stays logged in, that is fine.
+
+On a VPS, use cron instead:
 
 ```
 0 * * * * cd /path/to/Dumm-E && .venv/bin/python dumm_e.py --run-scheduled >> logs/scheduler.log 2>&1
@@ -168,11 +204,11 @@ A run opens with a banner, then reads top to bottom: what it found, which trunk,
 with every check, then the deck creation and per-file uploads ending in a single `Result` line.
 
 ```
-  ╭─ Dumm-E ────────────────────╮
+  ╭─ ◆ Dumm-E CLI ──────────────╮
   │ carrier rate deck converter │
   ╰─────────────────────────────╯
 
-  Run summary
+  ▍ Run summary
   ────────────────────────────────────────────────────────────
   Trunk        BTCL TNT TRUNK  · BTCL
   Deck name    BTCL TNT 11/14/2026
@@ -222,7 +258,7 @@ worker.py       the due worker (assigns decks, retries, audits)
 scheduler.py    install/remove the hourly Task Scheduler job
 state.py        last-used choices (data/state.json)
 portal.py     switch portal JSON API client (the only place with endpoints)
-dumm_e.py     the terminal CLI
+dumm_e.py     the Dumm-E CLI
 run.bat       launcher: double-click (interactive) or --run-scheduled (worker)
 install.bat   install/remove the hourly Task Scheduler job
 inbox\              drop folder for carrier files (git-ignored)

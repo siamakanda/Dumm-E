@@ -1,4 +1,4 @@
-"""Dumm-E: convert carrier rate decks and upload them to the switch portal.
+"""Dumm-E CLI: convert carrier rate decks and upload them to the switch portal.
 
 Flow: pick file(s) from inbox/ (or the paths given) -> pick trunk -> convert to the SBC
 template -> validate -> create a rate deck -> upload the converted CSV(s).
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import os
 import shutil
 import sqlite3
@@ -38,21 +39,46 @@ from prompting import ask_choice, ask_confirm, ask_secret, make_ask as _make_ask
 from publish import PublishResult, publish
 from report import print_first_error, print_report
 from trunks import choose_trunk
-from ui import console
+from ui import INDENT, console
 
 __all__ = ["main", "Portal", "_make_ask"]
 
 
-MENU = (
-    "Convert & upload from inbox",
-    "Choose files to process...",
-    "Scheduled assignments (view / cancel)",
-    "Run due assignments now",
-    "Set up portal login",
-    "Install hourly worker",
-    "Remove hourly worker",
-    "Open inbox folder",
-    "Exit",
+MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Convert & Upload Ratedeck", ("convert",)),
+    ("Scheduled Assignments", ("assignments",)),
+    ("Run Due Assignments", ("run_due",)),
+    ("Trunk Status", ("trunks",)),
+    ("Deck History", ("history",)),
+    ("Portal Login", ("login",)),
+    ("Hourly Worker", ("worker",)),
+    ("Open Folders", ("folders",)),
+    ("Quit", ("quit",)),
+)
+
+CONVERT_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Convert inbox files", ("convert", "inbox")),
+    ("Choose files to process...", ("convert", "files")),
+    ("Back", ("back",)),
+)
+
+ASSIGNMENTS_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("View / cancel pending", ("assignments", "manage")),
+    ("Back", ("back",)),
+)
+
+WORKER_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Install worker", ("worker", "install")),
+    ("Remove worker", ("worker", "remove")),
+    ("Back", ("back",)),
+)
+
+FOLDERS_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Inbox", ("folders", "inbox")),
+    ("Converted decks", ("folders", "converted")),
+    ("Uploaded originals", ("folders", "processed")),
+    ("Logs", ("folders", "logs")),
+    ("Back", ("back",)),
 )
 
 
@@ -122,27 +148,15 @@ def _menu(ask) -> int:
     """Interactive control panel: run an action, then come back to the menu."""
     while True:
         try:
-            _status()
-            choice = ask_choice(ask, "what would you like to do?", MENU)
-            if choice == MENU[0]:
-                _dispatch(_parse_args([]), ask)
-            elif choice == MENU[1]:
-                _choose_files(ask)
-            elif choice == MENU[2]:
-                _manage_assignments(ask)
-            elif choice == MENU[3]:
-                _run_due_now(ask)
-            elif choice == MENU[4]:
-                _setup_login(ask)
-            elif choice == MENU[5]:
-                _install_scheduler()
-            elif choice == MENU[6]:
-                if ask_confirm(ask, "remove the hourly worker? [y/N]", default=False):
-                    _remove_scheduler()
-            elif choice == MENU[7]:
-                _open_folder(config.INBOX_DIR)
-            else:
+            state_now = _gather_state()
+            _paint_status(state_now)
+            labels = [label for label, _ in MENU]
+            notes = [_menu_notes(state_now).get(action[0], "") for _, action in MENU]
+            chosen = ask_choice(ask, "Options", labels, notes=notes)
+            action = {label: action for label, action in MENU}.get(chosen, ("quit",))
+            if action[0] == "quit":
                 return 0
+            _run_action(action, ask, state_now)
         except MissingInput as exc:
             console.blank()
             console.error(str(exc))
@@ -156,23 +170,197 @@ def _menu(ask) -> int:
             console.error(str(exc))
 
 
-def _status() -> None:
-    """Live state under the banner: what is waiting, and whether the worker runs."""
-    files = len(scan_folder(Path(config.INBOX_DIR)))
-    pending = sum(1 for row in assignments.list_all()
-                  if row["status"] in (assignments.PENDING, assignments.RUNNING))
-    worker = scheduler.installed()
-    worker_text = "installed" if worker else ("not installed" if worker is False else "unknown")
+def _gather_state() -> dict:
+    """One checked snapshot of runtime state, so no hint on screen is hardcoded."""
+    worker = scheduler.task_status()
+    level, message = scheduler.worker_health(worker)
+    return {
+        "files": len(scan_folder(Path(config.INBOX_DIR))),
+        "pending": sum(1 for row in assignments.list_all()
+                        if row["status"] in (assignments.PENDING, assignments.RUNNING)),
+        "worker_text": _paint_health(level, message),
+        "worker_level": level,
+        "worker_message": message,
+        "worker": worker,
+        "last_trunk": state.get("last_trunk"),
+        "decks": len(_deck_records()),
+    }
+
+
+def _paint_health(level: str, message: str) -> str:
+    """Colour and glyph by health, so a dead worker never looks like a live one."""
+    glyph = {"ok": console.glyphs.ok, "warn": console.glyphs.warn,
+             "fail": console.glyphs.fail}.get(level, console.glyphs.dot)
+    paint = {"ok": console.green, "warn": console.yellow, "fail": console.red}.get(
+        level, console.dim)
+    return paint(f"{glyph} {message}")
+
+
+def _menu_notes(state_now: dict) -> dict[str, str]:
+    """The right-hand column, keyed by action so adding a menu row cannot shift the others."""
+    return {
+        "convert": f"inbox: {state_now['files']} file(s)" if state_now["files"] else "",
+        "assignments": f"{state_now['pending']} pending" if state_now["pending"] else "",
+        "history": f"{state_now['decks']} created" if state_now["decks"] else "",
+        "worker": state_now["worker_text"],
+    }
+
+
+def _paint_status(state_now: dict) -> None:
+    """Live state under the banner: what is waiting, and whether the worker is actually running."""
     console.section("Status")
-    console.field("Inbox", f"{files} file(s)")
-    console.field("Pending", f"{pending} assignment(s)")
-    console.field("Worker", worker_text)
-    console.field("Last trunk", str(state.get("last_trunk") or "not chosen yet"))
+    files = state_now["files"]
+    pending = state_now["pending"]
+    console.field("Inbox", console.bold(f"{files} file(s)") if files else console.dim("empty"))
+    console.field("Pending", console.bold(f"{pending} assignment(s)") if pending
+                  else console.dim("none"))
+    console.field("Worker", state_now["worker_text"])
+    worker = state_now.get("worker")
+    if worker and worker.get("next_run"):
+        console.field("Next run", console.dim(_short_time(worker["next_run"])))
+    last_trunk = state_now["last_trunk"]
+    console.field("Last trunk", console.bold(str(last_trunk)) if last_trunk
+                  else console.dim("not chosen yet"))
+    if worker and worker.get("interactive_only"):
+        console.line(f"{INDENT}{console.dim('worker only runs while you are logged in')}")
+
+
+def _short_time(iso: str) -> str:
+    """ISO -> ``12/08/2026 01:00`` for the Next run line."""
+    try:
+        return dt.datetime.fromisoformat(iso).strftime("%m/%d/%Y %H:%M")
+    except ValueError:
+        return iso
+
+
+def _run_action(action: tuple[str, ...], ask, state_now: dict) -> None:
+    """Dispatch one panel action; a submenu loops until Back."""
+    name = action[0]
+    if name == "convert":
+        _convert_menu(ask, state_now)
+    elif name == "assignments":
+        _submenu(ask, "Scheduled Assignments", ASSIGNMENTS_MENU)
+    elif name == "run_due":
+        _run_due_now(ask)
+    elif name == "trunks":
+        _trunk_status()
+    elif name == "history":
+        _deck_history()
+    elif name == "login":
+        _setup_login(ask)
+    elif name == "worker":
+        _submenu(ask, "Hourly Worker", WORKER_MENU)
+    elif name == "folders":
+        _submenu(ask, "Open Folders", FOLDERS_MENU)
+
+
+def _submenu(ask, title: str, items: tuple[tuple[str, tuple[str, ...]], ...]) -> None:
+    """A nested panel. An action drops back to the parent so the status repaints; Back does too."""
+    labels = [label for label, _ in items]
+    chosen = ask_choice(ask, title, labels)
+    action = {label: action for label, action in items}.get(chosen, ("back",))
+    if action[0] != "back":
+        _perform(action, ask)
+
+
+def _perform(action: tuple[str, ...], ask) -> None:
+    """The leaf actions reachable from a submenu."""
+    key, verb = action[0], (action[1] if len(action) > 1 else "")
+    if key == "assignments":
+        _manage_assignments(ask)
+    elif key == "worker":
+        if verb == "install":
+            _install_scheduler()
+        elif verb == "remove" and ask_confirm(ask, "remove the hourly worker? (y/N)",
+                                              default=False):
+            _remove_scheduler()
+    elif key == "folders":
+        target = {"inbox": config.INBOX_DIR, "converted": config.CONVERTED_DIR,
+                  "processed": config.PROCESSED_DIR, "logs": config.ROOT / "logs"}.get(verb)
+        if target is not None:
+            _open_folder(target)
+
+
+def _convert_menu(ask, state_now: dict) -> None:
+    """Convert & Upload Ratedeck: the inbox is the default, or point at your own files."""
+    labels = [label for label, _ in CONVERT_MENU]
+    notes = [f"inbox: {state_now['files']} file(s)" if state_now["files"] else "", "", ""]
+    chosen = ask_choice(ask, "Convert & Upload Ratedeck", labels, notes=notes)
+    action = {label: action for label, action in CONVERT_MENU}.get(chosen, ("back",))
+    if action[1] == "inbox":
+        _dispatch(_parse_args([]), ask)
+    elif action[1] == "files":
+        _choose_files(ask)
+
+
+def _trunk_status() -> None:
+    """What every trunk is assigned right now - and whether that deck still exists.
+
+    A deck can be deleted on the switch while a trunk keeps pointing at its id, so the id
+    alone proves nothing. This cross-checks each trunk against the live deck list.
+    """
+    with Portal() as portal:
+        trunks = [t for t in portal.list_trunks() if t.get("name")]
+        decks = {d["deck_id"]: d.get("status") for d in portal.list_decks()}
+    if not trunks:
+        console.ok("no trunks on the portal")
+        return
+
+    rows = []
+    for trunk in trunks:
+        deck_id = trunk.get("rate_deck_id")
+        if not deck_id:
+            assigned = console.dim("nothing assigned")
+        elif deck_id not in decks:
+            assigned = console.red(f"#{deck_id} deleted")
+        elif decks[deck_id] == "disabled":
+            assigned = console.yellow(f"#{deck_id} disabled")
+        else:
+            assigned = console.green(f"#{deck_id} live")
+        rows.append((_short(trunk["name"], 30), str(trunk.get("tech_prefix") or "-"), assigned))
+
+    console.section("Trunk status")
+    console.table(("TRUNK", "PREFIX", "ASSIGNED DECK"), rows)
+    broken = sum(1 for trunk in trunks
+                 if trunk.get("rate_deck_id") and trunk["rate_deck_id"] not in decks)
+    if broken:
+        console.warn(f"{broken} trunk(s) point at a deck that no longer exists")
+
+
+def _deck_records() -> list[dict]:
+    """Every deck the switch ever returned, read back from data/deck_responses.jsonl."""
+    path = Path(config.DECK_RESPONSES)
+    if not path.is_file():
+        return []
+    records = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            records.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return records
+
+
+def _deck_history() -> None:
+    """Recently created decks, newest last, straight from the switch's own responses."""
+    records = _deck_records()[-10:]
+    if not records:
+        console.ok("no decks created yet")
+        return
+    console.section("Deck history")
+    console.table(
+        ("ID", "DECK", "LEGACY"),
+        ((str(r.get("id", "?")), _short(r.get("name", "?"), 40),
+          "lrn" if r.get("lrn_billing") else "") for r in records),
+    )
 
 
 def _choose_files(ask) -> int:
     """Let the user point at a file or folder instead of the inbox."""
-    answer = str(ask("file or folder to process (blank to go back)")).strip().strip('"')
+    answer = str(ask("path to a file or folder")).strip().strip('"')
     if not answer:
         return 0
     path = Path(answer).expanduser()
@@ -191,22 +379,34 @@ def _choose_files(ask) -> int:
 
 
 def _setup_login(ask) -> int:
-    """Save portal credentials to .env and test the login."""
+    """Save portal credentials to .env and test the login. Bad input re-asks, never aborts."""
     console.section("Portal login")
-    current = config.USERNAME
-    prompt = f"portal username [{current}]" if current else "portal username"
-    username = str(ask(prompt)).strip() or current
-    if not username:
-        raise ValueError("a username is required")
-    password = ask_secret(ask, "portal password")
-    if not password:
-        raise ValueError("a password is required")
+    username = _ask_until(ask, "portal username", _clean, default=config.USERNAME)
+    password = _ask_until(ask, "portal password", _clean, secret=True)
     config.save_credentials(username, password)
     console.ok(f"saved credentials to {config.ENV_FILE}")
     with Portal() as portal:
         portal.login()
     console.ok("the login works")
     return 0
+
+
+def _clean(value: str) -> str:
+    return str(value).strip()
+
+
+def _ask_until(ask, question: str, transform, *, default: str = "", secret: bool = False) -> str:
+    """Ask until the answer is non-empty; a blank answer falls back to ``default`` when set."""
+    while True:
+        if secret:
+            answer = ask_secret(ask, question)
+        else:
+            label = f"{question} [{default}]" if default else question
+            answer = str(ask(label))
+        value = transform(answer) or default
+        if value:
+            return value
+        console.warn(f"{question} can't be blank - try again")
 
 
 def _open_folder(folder) -> int:
@@ -226,20 +426,20 @@ def _assignment_option(row) -> str:
 
 
 def _manage_assignments(ask) -> int:
-    """List pending jobs and cancel one through a selector (no typing ids)."""
-    _list_assignments()
-    rows = [row for row in assignments.list_all()
-            if row["status"] in (assignments.PENDING, assignments.RUNNING)]
-    if not rows:
-        return 0
-    options = [_assignment_option(row) for row in rows] + ["Back"]
-    chosen = ask_choice(ask, "cancel which assignment?", options)
-    if chosen == "Back" or chosen not in options:
-        return 0
-    row = rows[options.index(chosen)]
-    if ask_confirm(ask, f"cancel assignment {row['id']}? [y/N]", default=False):
-        return _cancel_assignment(row["id"])
-    return 0
+    """Stay in the queue: cancel one, repaint, and keep going until the human says Back."""
+    while True:
+        _list_assignments()
+        rows = [row for row in assignments.list_all()
+                if row["status"] in (assignments.PENDING, assignments.RUNNING)]
+        if not rows:
+            return 0
+        options = [_assignment_option(row) for row in rows] + ["Back"]
+        chosen = ask_choice(ask, "cancel which assignment?", options)
+        if chosen == "Back" or chosen not in options:
+            return 0
+        row = rows[options.index(chosen)]
+        if ask_confirm(ask, f"cancel assignment {row['id']}? (y/N)", default=False):
+            _cancel_assignment(row["id"])
 
 
 def _install_scheduler() -> int:
@@ -264,7 +464,7 @@ def _run_due_now(ask) -> int:
     for job in due:
         console.bullet(f"deck {job['deck_id']} -> '{job['trunk_name']}'  "
                        f"{console.dim(display_utc(job['run_at']))}")
-    if not ask_confirm(ask, f"assign {len(due)} deck(s) now? [y/N]", default=False):
+    if not ask_confirm(ask, f"assign {len(due)} deck(s) now? (y/N)", default=False):
         return 0
     with Portal() as portal:
         results = run_due(portal)
@@ -278,21 +478,33 @@ def _list_assignments() -> int:
         console.ok("no scheduled assignments")
         return 0
     console.section("Scheduled assignments")
-    console.line(console.dim(f"  {'ID':>4}  {'RUN AT (UTC)':<20}  {'STATUS':<9}  "
-                             f"{'DECK':<36}  TRUNK"))
+    console.table(
+        ("ID", "RUN AT (UTC)", "STATUS", "DECK", "TRUNK"),
+        (_assignment_cells(row) for row in rows),
+    )
     for row in rows:
-        status = row["status"]
-        colour = {"done": console.green, "pending": console.yellow,
-                 "running": console.cyan, "failed": console.red}.get(status, console.dim)
-        deck = f"{row['deck_name']} #{row['deck_id']}"
-        console.line(
-            f"  {row['id']:>4}  {display_utc(row['run_at']):<20}  "
-            f"{colour(f'{status:<9}')}  {_short(deck, 36):<36}  "
-            f"{_short(row['trunk_name'], 24)}"
-        )
-        if row["last_error"]:
-            console.line(f"        {console.dim(row['last_error'])}")
+        if row["last_error"] and row["status"] == assignments.FAILED:
+            console.fail(f"#{row['id']} {console.reason(row['last_error'])}")
     return 0
+
+
+def _assignment_cells(row) -> tuple[str, ...]:
+    """One table row, with the status as a colour-coded badge (glyph plus colour)."""
+    status = str(row["status"])
+    g = console.glyphs
+    glyph, colour = {
+        "done": (g.ok, console.green),
+        "pending": (g.dot, console.yellow),
+        "running": (g.pointer, console.cyan),
+        "failed": (g.fail, console.red),
+    }.get(status, (g.dot, console.dim))
+    return (
+        str(row["id"]),
+        display_utc(row["run_at"]),
+        colour(f"{glyph} {status}"),
+        _short(f"{row['deck_name']} #{row['deck_id']}", 36),
+        _short(row["trunk_name"], 24),
+    )
 
 
 def _short(value, width: int) -> str:
@@ -377,7 +589,7 @@ def _confirm_warnings(conversion, ask) -> bool:
         return True
     try:
         return ask_confirm(
-            ask, f"{len(warnings)} warning(s) - proceed with the upload? [y/N]", default=False)
+            ask, f"{len(warnings)} warnings - upload anyway? (y/N)", default=False)
     except MissingInput:
         console.warn("warnings present; continuing because nobody can confirm")
         return True

@@ -158,7 +158,7 @@ def test_prompt_offers_the_file_count(tmp_path):
             conversion=conversion(tmp_path, names=("one.csv", "two.csv")),
             ask=lambda question: asked.append(question) or "a")
 
-    assert "upload 2 file(s) into it (r) or abort (a)?" in asked
+    assert "reuse deck 42 for 2 file(s)? (r)euse / (a)bort" in asked
 
 
 # --- upload failure --------------------------------------------------------
@@ -244,12 +244,12 @@ def test_existing_deck_uses_selector_when_available(tmp_path):
             return self.reply
 
     portal = FakePortal(existing=42)
-    ask_reuse = _SelectAsk("Reuse existing deck")
+    ask_reuse = _SelectAsk("Reuse it")
     res_reuse = publish(portal, deck_name="D", carrier_name="C", trunk_name="T",
                         conversion=conversion(tmp_path), ask=ask_reuse)
     assert res_reuse.exit_code == 0
     assert portal.uploaded == [(42, "a.converted.csv")]
-    assert ask_reuse.options == ["Reuse existing deck", "Abort"]
+    assert ask_reuse.options == ["Reuse it", "Abort"]
 
     portal_abort = FakePortal(existing=42)
     res_abort = publish(portal_abort, deck_name="D", carrier_name="C", trunk_name="T",

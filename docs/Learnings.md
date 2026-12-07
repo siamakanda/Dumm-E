@@ -348,7 +348,7 @@ Content-Type: application/json
 
 For inbound trunks use `{"inbound_rate_deck_id": 412}` instead.
 
-There is **no date/time field**, so the portal assigns immediately; Dumm-E schedules the PATCH
+There is **no date/time field**, so the portal assigns immediately; Dumm-E CLI schedules the PATCH
 itself (SQLite queue + hourly worker) at 00:00 UTC on the chosen date.
 
 ## Gotchas

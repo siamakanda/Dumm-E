@@ -268,7 +268,7 @@ def test_prompt_eof_is_a_clean_error(fake, monkeypatch, tmp_path, capsys):
 # --- inbox scan -------------------------------------------------------------
 
 def test_no_files_uses_the_drop_folder(fake, tmp_path, capsys):
-    """With no arguments Dumm-E scans inbox/ instead of asking for a path."""
+    """With no arguments Dumm-E CLI scans inbox/ instead of asking for a path."""
     deck = config.INBOX_DIR / "dropped.csv"
     deck.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
                     "1201200,0.001,0.001,12,6\n", encoding="utf-8")
@@ -389,6 +389,19 @@ def test_list_assignments_empty(fake, capsys):
     assert "no scheduled assignments" in capsys.readouterr().out
 
 
+def test_assignment_status_is_a_labelled_badge():
+    """Each status row carries a glyph alongside the word, not colour alone."""
+    row = {"id": 3, "run_at": "2026-12-01T00:00:00Z", "status": assignments.PENDING,
+           "deck_name": "BTCL TNT 12/01/2026", "deck_id": 199, "trunk_name": "BTCL TNT TRUNK"}
+
+    cells = dumm_e._assignment_cells(row)
+
+    assert cells[0] == "3"
+    assert "pending" in cells[2]
+    assert cells[2].strip() != "pending"          # a glyph precedes the word
+    assert cells[3] == "BTCL TNT 12/01/2026 #199"
+
+
 def test_cancel_assignment_flag(fake, capsys):
     job_id = assignments.schedule(deck_id=199, deck_name="D", trunk_id=10,
                                   trunk_name="BTCL TNT TRUNK",
@@ -494,14 +507,14 @@ class MenuAsk:
 
 
 def test_menu_exit_returns_zero():
-    assert dumm_e._menu(MenuAsk(["Exit"])) == 0
+    assert dumm_e._menu(MenuAsk(["Quit"])) == 0
 
 
 def test_menu_installs_the_worker(monkeypatch):
     called = []
     monkeypatch.setattr(dumm_e.scheduler, "install", lambda: called.append(True))
 
-    assert dumm_e._menu(MenuAsk(["Install hourly worker", "Exit"])) == 0
+    assert dumm_e._menu(MenuAsk(["Hourly Worker", "Install worker", "Quit"])) == 0
     assert called == [True]
 
 
@@ -509,8 +522,180 @@ def test_menu_removes_the_worker(monkeypatch):
     called = []
     monkeypatch.setattr(dumm_e.scheduler, "remove", lambda: called.append(True))
 
-    assert dumm_e._menu(MenuAsk(["Remove hourly worker", "Exit"], reply="y")) == 0
+    assert dumm_e._menu(MenuAsk(["Hourly Worker", "Remove worker", "Quit"], reply="y")) == 0
     assert called == [True]
+
+
+def test_worker_submenu_back_returns_to_the_panel(monkeypatch):
+    """Back must not exit the CLI - it drops one level."""
+    called = []
+    monkeypatch.setattr(dumm_e.scheduler, "install", lambda: called.append(True))
+
+    assert dumm_e._menu(MenuAsk(["Hourly Worker", "Back", "Quit"])) == 0
+    assert called == []
+
+
+def test_deck_history_lists_the_saved_responses(tmp_path, monkeypatch, capsys):
+    log = tmp_path / "deck_responses.jsonl"
+    log.write_text('{"id": 201, "name": "BTCL TNT 12/01/2026", "lrn_billing": true}\n'
+                   '{"id": 202, "name": "ANI Q3"}\n', encoding="utf-8")
+    monkeypatch.setattr(config, "DECK_RESPONSES", log)
+
+    dumm_e._deck_history()
+
+    out = capsys.readouterr().out
+    assert "Deck history" in out
+    assert "BTCL TNT 12/01/2026" in out
+    assert "ANI Q3" in out
+
+
+def test_deck_history_says_so_when_empty(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(config, "DECK_RESPONSES", tmp_path / "missing.jsonl")
+
+    dumm_e._deck_history()
+
+    assert "no decks created yet" in capsys.readouterr().out
+
+
+def test_trunk_status_flags_a_deck_that_was_deleted(monkeypatch, capsys):
+    """A trunk can keep pointing at an id the switch no longer has - say so."""
+    class _Portal:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def list_trunks(self):
+            return [
+                {"id": 87, "name": "BTCL TNT TRUNK", "tech_prefix": "6060", "rate_deck_id": 237},
+                {"id": 88, "name": "USA CONVO (C)", "tech_prefix": "", "rate_deck_id": None},
+                {"id": 89, "name": "FRACTEL", "tech_prefix": "", "rate_deck_id": 240},
+            ]
+
+        def list_decks(self):
+            return [{"deck_id": 240, "name": "BTCL TNT 12/10/2026", "status": "enabled"}]
+
+    monkeypatch.setattr(dumm_e, "Portal", lambda: _Portal())
+
+    dumm_e._trunk_status()
+
+    out = capsys.readouterr().out
+    assert "BTCL TNT TRUNK" in out
+    assert "#237 deleted" in out
+    assert "#240 live" in out
+    assert "nothing assigned" in out
+    assert "1 trunk(s) point at a deck that no longer exists" in out
+
+
+def test_trunk_status_marks_a_disabled_deck(monkeypatch, capsys):
+    class _Portal:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def list_trunks(self):
+            return [{"id": 1, "name": "T", "tech_prefix": "", "rate_deck_id": 5}]
+
+        def list_decks(self):
+            return [{"deck_id": 5, "name": "D", "status": "disabled"}]
+
+    monkeypatch.setattr(dumm_e, "Portal", lambda: _Portal())
+
+    dumm_e._trunk_status()
+
+    assert "#5 disabled" in capsys.readouterr().out
+
+
+def test_trunk_status_says_when_there_are_no_trunks(monkeypatch, capsys):
+    class _Portal:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def list_trunks(self):
+            return []
+
+        def list_decks(self):
+            return []
+
+    monkeypatch.setattr(dumm_e, "Portal", lambda: _Portal())
+
+    dumm_e._trunk_status()
+
+    assert "no trunks on the portal" in capsys.readouterr().out
+
+
+def test_menu_notes_line_up_with_every_menu_row(monkeypatch):
+    """Notes are keyed by action; a positional list silently shifted when a row was added."""
+    state_now = {"files": 1, "pending": 2, "decks": 3, "worker_text": "W", "last_trunk": None}
+    notes = dumm_e._menu_notes(state_now)
+    aligned = [notes.get(action[0], "") for _, action in dumm_e.MENU]
+
+    assert len(aligned) == len(dumm_e.MENU)
+    by_label = dict(zip((label for label, _ in dumm_e.MENU), aligned))
+    assert by_label["Convert & Upload Ratedeck"] == "inbox: 1 file(s)"
+    assert by_label["Scheduled Assignments"] == "2 pending"
+    assert by_label["Deck History"] == "3 created"
+    assert by_label["Hourly Worker"] == "W"
+    assert by_label["Trunk Status"] == ""
+    assert by_label["Quit"] == ""
+
+
+def test_menu_panel_renders_every_row_without_crashing(monkeypatch):
+    """The real crash: 9 menu rows but only 8 notes raised IndexError mid-panel."""
+    monkeypatch.setattr(dumm_e, "_gather_state", lambda: {
+        "files": 1, "pending": 0, "decks": 14, "worker_text": "", "last_trunk": None})
+
+    assert dumm_e._menu(MenuAsk(["Quit"])) == 0
+
+
+def test_short_notes_list_does_not_crash_the_selector():
+    """Belt and braces: a caller passing too few notes must degrade, not raise."""
+    chosen = dumm_e.ask_choice(
+        _NotesAsk(notes=["only one"]),
+        "Options",
+        ["a", "b", "c"],
+        notes=["only one"],
+    )
+
+    assert chosen == "a"
+
+
+class _NotesAsk:
+    """An ask whose select() forwards to the real renderer with a short notes list."""
+
+    def __init__(self, notes):
+        self.notes = notes
+
+    def __call__(self, _question):
+        return ""
+
+    def select(self, question, options, **_kwargs):
+        from prompting import _select_with_keys
+        return _select_with_keys(question, options, read_key=lambda: "ENTER",
+                                 notes=self.notes)
+
+
+def test_deck_records_skips_a_corrupt_line(tmp_path, monkeypatch):
+    """A half-written line must not take the whole history down."""
+    log = tmp_path / "deck_responses.jsonl"
+    log.write_text('{"id": 1}\nnot json\n{"id": 2}\n', encoding="utf-8")
+    monkeypatch.setattr(config, "DECK_RESPONSES", log)
+
+    assert [record["id"] for record in dumm_e._deck_records()] == [1, 2]
+
+
+def test_convert_submenu_offers_choose_files():
+    labels = [label for label, _ in dumm_e.CONVERT_MENU]
+
+    assert labels[0] == "Convert inbox files"
+    assert "Choose files to process..." in labels
+    assert labels[-1] == "Back"
 
 
 def test_menu_lists_and_cancels_a_job(capsys):
@@ -518,8 +703,8 @@ def test_menu_lists_and_cancels_a_job(capsys):
                                   trunk_name="BTCL TNT TRUNK",
                                   run_at="2026-12-01T00:00:00Z")
     row = assignments.get(job_id)
-    ask = MenuAsk(["Scheduled assignments (view / cancel)",
-                   dumm_e._assignment_option(row), "Exit"], reply="y")
+    ask = MenuAsk(["Scheduled Assignments", "View / cancel pending",
+                   dumm_e._assignment_option(row), "Quit"], reply="y")
 
     assert dumm_e._menu(ask) == 0
     assert assignments.get(job_id)["status"] == assignments.CANCELLED
@@ -527,7 +712,7 @@ def test_menu_lists_and_cancels_a_job(capsys):
 
 
 def test_menu_flag_forces_the_panel(monkeypatch):
-    ask = MenuAsk(["Exit"])
+    ask = MenuAsk(["Quit"])
     monkeypatch.setattr(dumm_e, "_make_ask", lambda: ask)
 
     assert dumm_e.main(["--menu"]) == 0
@@ -580,6 +765,91 @@ def test_setup_login_saves_and_tests_the_credentials(monkeypatch):
 
     assert dumm_e._setup_login(lambda _q: next(replies)) == 0
     assert saved == {"user": "alice", "password": "secret", "login": True}
+
+
+def test_setup_login_reprompts_instead_of_aborting(monkeypatch, capsys):
+    """A blank answer is a typo, not a reason to throw the human out of the menu."""
+    saved = {}
+    secrets = ["", "secret"]
+    monkeypatch.setattr(config, "save_credentials",
+                        lambda user, password: saved.update(user=user, password=password))
+    monkeypatch.setattr(dumm_e, "ask_secret", lambda _ask, _q: secrets.pop(0))
+
+    class _Portal:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def login(self):
+            pass
+
+    monkeypatch.setattr(dumm_e, "Portal", lambda: _Portal())
+    monkeypatch.setattr(config, "USERNAME", "")      # no pre-filled default to fall back to
+    replies = iter(["", "alice"])
+
+    assert dumm_e._setup_login(lambda _q: next(replies)) == 0
+    assert saved == {"user": "alice", "password": "secret"}
+    assert "can't be blank" in capsys.readouterr().out
+
+
+def test_assignment_errors_are_shown_as_one_readable_line(fake, capsys):
+    """The raw problem-details JSON belongs in assignments.jsonl, not on screen."""
+    conn = assignments.connect()
+    try:
+        job_id = assignments.schedule(deck_id=199, deck_name="D", trunk_id=10,
+                                      trunk_name="BTCL TNT TRUNK",
+                                      run_at="2026-12-01T00:00:00Z", conn=conn)
+        assignments.finish(job_id, assignments.FAILED, conn=conn, error=(
+            'get deck 199 failed (404): {"type":"about:blank","title":"not found","status":404,'
+            '"detail":"Rate deck not found.","instance":"/admin/v1/rate-decks/199",'
+            '"request_id":"abc123"}\n'))
+    finally:
+        conn.close()
+
+    dumm_e._list_assignments()
+
+    out = capsys.readouterr().out
+    assert "Rate deck not found." in out
+    assert "request_id" not in out
+    assert '"type"' not in out
+
+
+def test_cancelled_rows_do_not_shout_about_their_old_error(capsys):
+    """Cancelling is deliberate - reprinting the error that made you cancel it is noise."""
+    conn = assignments.connect()
+    try:
+        job_id = assignments.schedule(deck_id=199, deck_name="D", trunk_id=10,
+                                      trunk_name="T", run_at="2026-12-01T00:00:00Z", conn=conn)
+        # A retrying job keeps the error from its last failed attempt, then gets cancelled.
+        assignments.finish(job_id, assignments.PENDING, conn=conn,
+                           error="get deck 199 failed (404): nope",
+                           next_attempt_at="2026-12-02T00:00:00Z")
+        assignments.cancel(job_id, conn=conn)
+    finally:
+        conn.close()
+
+    dumm_e._list_assignments()
+
+    out = capsys.readouterr().out
+    assert "cancelled" in out
+    assert "nope" not in out
+
+
+def test_cancel_stays_in_the_queue_for_the_next_job(monkeypatch):
+    """Cancelling 3 jobs used to take 3 trips through the main panel."""
+    first = assignments.schedule(deck_id=1, deck_name="A", trunk_id=10, trunk_name="T",
+                                 run_at="2026-12-01T00:00:00Z")
+    second = assignments.schedule(deck_id=2, deck_name="B", trunk_id=10, trunk_name="T",
+                                  run_at="2026-12-02T00:00:00Z")
+    asks = [dumm_e._assignment_option(assignments.get(first)),
+            dumm_e._assignment_option(assignments.get(second)),
+            "Back"]
+
+    assert dumm_e._manage_assignments(MenuAsk(asks, reply="y")) == 0
+    assert assignments.get(first)["status"] == assignments.CANCELLED
+    assert assignments.get(second)["status"] == assignments.CANCELLED
 
 
 def test_save_credentials_merges_the_env_file(monkeypatch, tmp_path):

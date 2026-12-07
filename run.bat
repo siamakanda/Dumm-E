@@ -1,5 +1,5 @@
 @echo off
-rem Dumm-E launcher.
+rem Dumm-E CLI launcher.
 rem   Double-click (no arguments)  -> interactive control panel
 rem   run.bat --run-scheduled      -> headless hourly worker (Task Scheduler)
 setlocal
@@ -17,7 +17,7 @@ if errorlevel 1 goto :nopython
 if errorlevel 1 goto :nodeps
 
 cls
-title Dumm-E - rate deck converter
+title Dumm-E CLI - rate deck converter
 "%PY%" dumm_e.py %*
 set "CODE=%ERRORLEVEL%"
 

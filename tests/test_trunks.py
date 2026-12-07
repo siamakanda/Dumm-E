@@ -129,3 +129,57 @@ def test_menu_uses_interactive_selector_when_available():
     assert trunk["id"] == 11
     assert carrier == "Instacall"
     assert len(selector.options) == 2
+
+
+# --- the filter prompt (>15 trunks) ----------------------------------------
+
+def many_trunks(count=20):
+    return [{"id": 100 + i, "carrier_id": 1, "name": f"TRUNK {i:02d}", "tech_prefix": ""}
+            for i in range(count)]
+
+
+def test_filter_prompt_has_context_above_it(capsys):
+    """It used to be the first thing on screen - a prompt with nothing to filter against."""
+    trunk = choose_trunk(FakePortal(trunks=many_trunks()), None, _FilterAsk(""))[0]
+
+    out = capsys.readouterr().out
+    assert "20 trunk(s)" in out
+    assert trunk["id"] == 100
+
+
+class _FilterAsk:
+    """Answers the filter, then picks through select()."""
+
+    def __init__(self, query, index=0):
+        self.query = query
+        self.index = index
+
+    def __call__(self, _question):
+        return self.query
+
+    def select(self, _question, options, **_):
+        return options[self.index]
+
+
+def test_filtering_narrows_the_options():
+    ask = _FilterAsk("TRUNK 07")
+
+    trunk = choose_trunk(FakePortal(trunks=many_trunks()), None, ask)[0]
+
+    assert trunk["id"] == 107
+
+
+def test_a_filter_matching_one_trunk_picks_it_without_a_menu():
+    """No point showing a one-item list."""
+    trunk = choose_trunk(FakePortal(trunks=many_trunks()), None, _FilterAsk("TRUNK 03"))[0]
+
+    assert trunk["id"] == 103
+
+
+def test_a_filter_matching_nothing_warns_and_shows_all(capsys):
+    ask = _FilterAsk("zzz", index=0)
+
+    trunk = choose_trunk(FakePortal(trunks=many_trunks()), None, ask)[0]
+
+    assert trunk["id"] == 100
+    assert "no trunk matches 'zzz'" in capsys.readouterr().out

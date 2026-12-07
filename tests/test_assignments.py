@@ -180,6 +180,17 @@ def test_cancel_refuses_a_finished_job(conn):
     assert assignments.get(job_id, conn=conn)["status"] == assignments.DONE
 
 
+def test_cancel_clears_a_pending_retry(conn):
+    """A cancelled job must not keep the retry stamp from its last failed attempt."""
+    job_id = assignments.schedule(**_job(), conn=conn)
+    assignments.claim(job_id, "2026-12-02T00:00:00Z", conn=conn)
+    assignments.finish(job_id, assignments.PENDING, error="boom",
+                       next_attempt_at="2026-12-03T00:00:00Z", conn=conn)
+
+    assert assignments.cancel(job_id, conn=conn) is True
+    assert assignments.get(job_id, conn=conn)["next_attempt_at"] is None
+
+
 def test_rescheduling_a_failed_job_resets_it(conn):
     job_id = assignments.schedule(**_job(), conn=conn)
     assignments.claim(job_id, "2026-12-02T00:00:00Z", conn=conn)
