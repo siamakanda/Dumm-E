@@ -82,7 +82,8 @@ Rules (decided by the business, do not change):
 
 Cleaning requirements: strip BOM, trim whitespace in headers/cells, drop fully blank rows (`,,,`),
 drop `#` comment lines but **detect a header written as a `#` line**, handle `.zip` (extract the CSV),
-handle `.xlsx` too.
+handle `.xlsx` too. Legacy `.xls` is **not** supported: it needs `xlrd`, which is not a dependency,
+so it is refused with `unsupported file type` rather than failing inside pandas.
 
 **Verified expectation (must be a test):** converting `BLC_Platinum_Plus_Q3_2026_11_02.csv` produces rows
 `1201200,NANPA,0.0012,0.0012,0.0012,0,12,6,,` / `1201201,...0.00234...` / `1201202,...0.0012...`.

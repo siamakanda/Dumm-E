@@ -120,8 +120,18 @@ pick something or hit **Back**:
 billing cycle, effective date and merge, then converts, creates the rate deck and uploads it.
 **Choose files to process...** does the same for any path you name. Converted files are written to
 `inbox\converted\`. Other groups: **Scheduled Assignments** (view / cancel pending),
-**Hourly Worker** (install / remove), **Open Folders** (inbox, converted, processed, logs).
+**Worker Settings** (interval, self-check, install / remove),
+**Open Folders** (inbox, converted, processed, logs).
 **Deck History** lists the decks the switch created, read back from `data\deck_responses.jsonl`.
+
+The **billing cycle is remembered**: the last one you chose is pre-selected and listed first, so a
+repeat run is one Enter. It is saved in `data\state.json`; `--billing-cycle` always overrides it and
+does not change the remembered value.
+
+### Accepted file types
+
+**CSV, XLSX and ZIP.** Legacy `.xls` is refused with `unsupported file type` — reading it needs
+`xlrd`, which is not a dependency, and every carrier sample we receive is CSV, XLSX or ZIP.
 
 It uses `.venv` when present, tells you if Python or dependencies are missing, and keeps the window
 open.
@@ -157,6 +167,7 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--assign-date D` | schedule the assignment without prompting, e.g. `12/01/2026` |
 | `--assign-now` | assign the deck immediately after upload, no prompt |
 | `--no-assign` | stop after upload; never schedule an assignment |
+| `--version` | print the version and exit (plain one line, no banner) |
 | `--run-scheduled` | worker mode: assign every due deck and exit (for Task Scheduler / cron) |
 | `--test-worker` | self-check the worker (scheduler, schedule, queue, login) and exit |
 | `--list-assignments` | show scheduled assignments and exit |
