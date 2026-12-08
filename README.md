@@ -356,6 +356,13 @@ use cron:
   what the switch says it imported. A switch that silently drops rows reports "success", so a short
   import fails the run, keeps the deck (it is not empty, and deleting it would destroy the evidence),
   and leaves the inbox originals in place for a re-run.
+- **The reload is checked too** — the switch separately reports whether it pushed a reload. An
+  explicit `false` prints `the switch did not push a reload … the change may not be live yet` on
+  both deck creation and assignment. It does not fail the run (the change *is* stored, and a re-run
+  would duplicate the deck), but it is never silent.
+- **Ambiguous files stop and ask** — a zip holding several CSVs, or a workbook with several sheets,
+  is a question the file cannot answer. Interactively you pick; non-interactively the run stops and
+  names every candidate instead of uploading whichever came first.
 - **You see the actual rows first** — the run summary prints the first five converted rows (prefix,
   destination, rates, init/increment) exactly as they will be uploaded, not just a row count.
 - **Never a duplicate deck** — an existing deck with the same name is found, and you choose reuse or
