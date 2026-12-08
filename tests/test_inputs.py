@@ -7,7 +7,10 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import config
+from cleaner import ARCHIVE_SUFFIXES as CLEANER_ARCHIVE_SUFFIXES
+from cleaner import EXCEL_SUFFIXES as CLEANER_EXCEL_SUFFIXES
 from inputs import INPUT_SUFFIXES, resolve_inputs, scan_folder
+from pipeline import convert_files
 from ui import console
 
 
@@ -82,4 +85,23 @@ def test_empty_inbox_explains_what_to_do(capsys):
 
 
 def test_suffixes_cover_every_documented_type():
-    assert set(INPUT_SUFFIXES) == {".csv", ".xlsx", ".xls", ".zip"}
+    assert set(INPUT_SUFFIXES) == {".csv", ".xlsx", ".zip"}
+    assert ".xls" not in INPUT_SUFFIXES, "legacy .xls needs xlrd, which is not a dependency"
+
+
+# --- legacy .xls is refused clearly, not crashed on -----------------------
+
+def test_a_dot_xls_file_is_refused_with_a_useful_message(tmp_path):
+    """openpyxl cannot read .xls and xlrd is not installed, so refuse at the door."""
+    legacy = tmp_path / "old.xls"
+    legacy.write_bytes(b"\xd0\xcf\x11\xe0")          # OLE2 header, not a zip
+
+    with pytest.raises(ValueError, match="unsupported file type"):
+        convert_files([legacy], billing_cycle="12/6", effective_date="11/1/2026",
+                      out_dir=tmp_path / "out")
+
+
+def test_dot_xls_is_not_offered_as_a_supported_type():
+    assert ".xls" not in INPUT_SUFFIXES
+    assert ".xls" not in CLEANER_ARCHIVE_SUFFIXES
+    assert ".xls" not in CLEANER_EXCEL_SUFFIXES

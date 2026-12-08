@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import config
+import state
 from pipeline import (
     UnknownLayout,
     build_deck_name,
@@ -238,3 +239,106 @@ def test_written_file_header_is_exact(tmp_path):
     header = result.written_paths[0].read_text(encoding="utf-8").splitlines()[0]
 
     assert header == ",".join(config_template_columns())
+
+
+
+# --- the billing cycle is remembered ---------------------------------------
+#
+# It is the most-seen prompt: every carrier file missing init/increment asks for it. Forgetting
+# the previous answer makes the same question reappear on every run.
+
+class RecordingAsk:
+    """Captures what the picker was offered, and answers with a preset."""
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.questions = []
+
+    def select(self, question, options, **kwargs):
+        self.questions.append({
+            "question": question,
+            "options": list(options),
+            "custom_default": kwargs.get("custom_default"),
+        })
+        return self.answer
+
+    def __call__(self, _question):
+        return ""
+
+
+# BLC has no init/increment columns, so the cycle must be asked for. (ANI supplies both, which
+# is why it is the wrong fixture here.)
+BARE = BLC
+
+
+def test_the_chosen_billing_cycle_is_saved(tmp_path):
+    convert_files([BARE], ask=RecordingAsk("6/6"), effective_date="11/1/2026", out_dir=tmp_path)
+
+    assert state.get("billing_cycle") == "6/6"
+
+
+def test_a_repeat_run_prefills_the_remembered_cycle(tmp_path):
+    convert_files([BARE], ask=RecordingAsk("6/6"), effective_date="11/1/2026", out_dir=tmp_path)
+    ask = RecordingAsk("6/6")
+
+    convert_files([BARE], ask=ask, effective_date="11/1/2026", out_dir=tmp_path)
+
+    offered = ask.questions[0]
+    assert offered["options"][0] == "6/6"
+    assert offered["custom_default"] == "6/6"
+
+
+def test_the_remembered_cycle_leads_the_list_once(tmp_path):
+    state.set_value("billing_cycle", "12/6")
+    ask = RecordingAsk("12/6")
+
+    convert_files([BARE], ask=ask, effective_date="11/1/2026", out_dir=tmp_path)
+
+    options = ask.questions[0]["options"]
+    assert options.count("12/6") == 1
+    assert options[0] == "12/6"
+
+
+def test_a_remembered_custom_cycle_is_offered_too(tmp_path):
+    """A cycle the human typed themselves must come back, not just the built-in presets."""
+    state.set_value("billing_cycle", "1/1")
+    ask = RecordingAsk("1/1")
+
+    convert_files([BARE], ask=ask, effective_date="11/1/2026", out_dir=tmp_path)
+
+    assert ask.questions[0]["options"][0] == "1/1"
+
+
+def test_a_corrupt_remembered_cycle_is_ignored(tmp_path):
+    state.set_value("billing_cycle", "rubbish")
+    ask = RecordingAsk("12/6")
+
+    convert_files([BARE], ask=ask, effective_date="11/1/2026", out_dir=tmp_path)
+
+    assert "rubbish" not in ask.questions[0]["options"]
+    assert ask.questions[0]["custom_default"] == "12/6"
+
+
+def test_an_explicit_flag_is_not_replaced_by_the_remembered_value(tmp_path):
+    """--billing-cycle must win, or automation would silently drift."""
+    state.set_value("billing_cycle", "12/6")
+
+    result = convert_files([BARE], billing_cycle="1/1", effective_date="11/1/2026",
+                           out_dir=tmp_path)
+
+    written = pd.read_csv(result.written_paths[0], dtype=str)
+    assert set(written["init_duration"]) == {"1"}
+    assert set(written["increment"]) == {"1"}
+    assert state.get("billing_cycle") == "12/6"      # a flag-driven run learns nothing
+
+
+def test_no_prompt_when_the_file_supplies_the_cycle(tmp_path):
+    """A complete file must not remember anything: there was no choice to make."""
+    state.set_value("billing_cycle", "12/6")
+    complete = tmp_path / "complete.csv"
+    complete.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+                        "1201200,0.001,0.001,6,6\n", encoding="utf-8")
+
+    convert_files([complete], effective_date="11/1/2026", out_dir=tmp_path)
+
+    assert state.get("billing_cycle") == "12/6"

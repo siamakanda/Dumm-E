@@ -27,8 +27,11 @@ log = logging.getLogger(__name__)
 # the caller so this module never imports prompting, and stays unit-testable without a terminal.
 Chooser = Callable[[str, list[str]], str]
 
-ARCHIVE_SUFFIXES = (".csv", ".xlsx", ".xls")
-EXCEL_SUFFIXES = (".xlsx", ".xls")
+# Legacy .xls is deliberately absent: openpyxl cannot read it, xlrd is not a dependency, and the
+# formats we actually receive are CSV, XLSX and ZIP. Claiming support we cannot deliver is worse
+# than an honest "unsupported file type", which is what the caller prints.
+ARCHIVE_SUFFIXES = (".csv", ".xlsx")
+EXCEL_SUFFIXES = (".xlsx",)
 
 # Excel hands numeric cells back as text; these two shapes must not survive into a deck.
 _INTEGER_FLOAT = re.compile(r"-?\d+\.0+")

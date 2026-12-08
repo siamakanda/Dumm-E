@@ -42,7 +42,7 @@ from prompting import ask_choice, ask_confirm, ask_secret, make_ask as _make_ask
 from publish import PublishResult, publish
 from report import print_first_error, print_report
 from trunks import choose_trunk
-from ui import INDENT, LABEL_WIDTH, console
+from ui import APP_NAME, APP_VERSION, INDENT, LABEL_WIDTH, console
 
 __all__ = ["main", "Portal", "_make_ask"]
 
@@ -89,6 +89,12 @@ FOLDERS_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+
+    if args.version:
+        # Plain and bare, so it is usable in a script: no banner, no colour, just the version.
+        print(f"{APP_NAME} {APP_VERSION}")
+        return 0
+
     ask = _make_ask()
 
     if args.menu or _wants_menu(argv):
@@ -132,7 +138,8 @@ def _needs_setup(args: argparse.Namespace, ask) -> bool:
 def _is_interactive_conversion(args: argparse.Namespace) -> bool:
     """The one path that cannot work without credentials."""
     return not any((args.install_scheduler, args.remove_scheduler, args.list_assignments,
-                    args.cancel_assignment is not None, args.run_scheduled, args.test_worker))
+                    args.cancel_assignment is not None, args.run_scheduled, args.test_worker,
+                    args.version))
 
 
 def _paint_setup() -> None:
@@ -905,6 +912,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="worker mode: assign every due deck and exit")
     parser.add_argument("--test-worker", action="store_true",
                         help="self-check the worker (scheduler, schedule, queue, login) and exit")
+    parser.add_argument("--version", action="store_true",
+                        help="print the version and exit")
     parser.add_argument("--menu", action="store_true",
                         help="show the interactive control panel")
     parser.add_argument("--install-scheduler", action="store_true",

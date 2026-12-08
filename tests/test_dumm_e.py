@@ -1287,3 +1287,38 @@ def test_a_partial_import_leaves_the_inbox_original_in_place(fake, tmp_path):
     assert code == 1
     assert deck.exists(), "a partial import must not archive the source file"
     assert not (config.PROCESSED_DIR / "partial.csv").exists()
+
+
+# --- --version ------------------------------------------------------------
+
+def test_version_prints_the_name_and_number(capsys):
+    assert dumm_e.main(["--version"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Dumm-E CLI" in out
+    assert dumm_e.APP_VERSION in out
+
+
+def test_version_is_one_plain_line_with_no_banner(capsys):
+    """Scriptable: no box drawing, no colour codes, nothing else on stdout."""
+    dumm_e.main(["--version"])
+
+    out = capsys.readouterr().out
+    assert len(out.strip().splitlines()) == 1
+    assert "\033[" not in out
+    assert dumm_e.console.glyphs.tl not in out
+
+
+def test_version_works_without_credentials(monkeypatch, capsys):
+    """It must not be gated behind the first-run setup prompt."""
+    import config as cfg
+
+    monkeypatch.setattr(cfg, "USERNAME", "")
+    monkeypatch.setattr(cfg, "PASSWORD", "")
+
+    assert dumm_e.main(["--version"]) == 0
+    assert "First Run Setup" not in capsys.readouterr().out
+
+
+def test_version_is_not_treated_as_a_conversion_run():
+    assert dumm_e._is_interactive_conversion(dumm_e._parse_args(["--version"])) is False

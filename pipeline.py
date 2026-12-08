@@ -13,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 import config
+import state
 from cleaner import read_clean
 from dates import display_date, require_date, to_iso
 from domain import (
@@ -128,16 +129,54 @@ def _billing_config(frames: list[pd.DataFrame], billing_cycle, ask) -> dict:
     """Trunk config carrying the billing cycle, only when a file is missing init/increment."""
     if not any(needs_billing_cycle(frame) for frame in frames):
         return {}
-    cycle = billing_cycle if billing_cycle is not None else ask_choice(
-        ask,
-        "billing cycle",
-        list(config.BILLING_CYCLE_PRESETS),
-        custom_label="Custom",
-        custom_default=config.DEFAULT_BILLING_CYCLE,
-        validate=parse_billing_cycle,
-    )
+    cycle = billing_cycle if billing_cycle is not None else _ask_billing_cycle(ask)
     init, increment = parse_billing_cycle(cycle)
     return {"default_init_duration": init, "default_increment": increment}
+
+
+def _ask_billing_cycle(ask) -> str:
+    """Ask for the cycle, defaulting to the last one used so a repeat run is one Enter.
+
+    The remembered value is pre-selected *and* first in the list, so pressing Enter keeps it
+    rather than quietly resetting to the built-in preset.
+    """
+    remembered = _remembered_cycle()
+    # Put the remembered cycle first and drop any duplicate of it from the presets.
+    presets = [remembered] if remembered else []
+    presets += [preset for preset in config.BILLING_CYCLE_PRESETS if preset != remembered]
+    cycle = ask_choice(
+        ask,
+        "billing cycle",
+        presets,
+        custom_label="Custom",
+        custom_default=remembered or config.DEFAULT_BILLING_CYCLE,
+        validate=parse_billing_cycle,
+    )
+    _remember_cycle(cycle)
+    return cycle
+
+
+def _remembered_cycle() -> str | None:
+    """The last cycle the human chose, if it still parses."""
+    try:
+        saved = state.get("billing_cycle")
+    except Exception:  # noqa: BLE001 - an unreadable state file must not block a run
+        return None
+    if not saved:
+        return None
+    try:
+        parse_billing_cycle(saved)
+    except ValueError:
+        return None
+    return str(saved).strip()
+
+
+def _remember_cycle(cycle: str) -> None:
+    """Save the chosen cycle; best-effort, because failing to remember must not fail a run."""
+    try:
+        state.set_value("billing_cycle", str(cycle).strip())
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _merge_if_needed(frames: list[pd.DataFrame], merge: bool | None, ask) -> tuple[list, bool]:

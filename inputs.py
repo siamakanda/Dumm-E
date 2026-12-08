@@ -6,7 +6,9 @@ from pathlib import Path
 import config
 from ui import console
 
-INPUT_SUFFIXES = (".csv", ".xlsx", ".xls", ".zip")
+# .xls is intentionally not here: it needs xlrd, which is not a dependency. Accepting a suffix we
+# cannot read would fail deep inside pandas instead of at the door with a clear message.
+INPUT_SUFFIXES = (".csv", ".xlsx", ".zip")
 
 
 def scan_folder(folder: Path) -> list[Path]:

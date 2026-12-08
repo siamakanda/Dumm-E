@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import config
+from inputs import scan_folder
 
 OK = "ok"
 WARN = "warn"
@@ -56,8 +57,7 @@ def _inbox() -> Setup:
     if not inbox.is_dir():
         return Setup("Inbox", WARN, f"{inbox} is missing - it will be created on first use")
     try:
-        count = sum(1 for p in inbox.iterdir()
-                    if p.is_file() and p.suffix.lower() in (".csv", ".xlsx", ".xls", ".zip"))
+        count = len(scan_folder(inbox))
     except OSError:
         return Setup("Inbox", WARN, f"{inbox} cannot be read")
     if count:
