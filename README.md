@@ -352,6 +352,15 @@ journalctl --user -u dumm-e-assignments -f
 tail -f logs/scheduler.log
 ```
 
+A worker run writes **one timestamped line**, not a banner — it is read hours later to answer
+"when did this last run, and did it work":
+
+```text
+2026-12-09 03:00:01  ran  nothing due
+2026-12-09 04:00:02  ran  1 assigned
+2026-12-09 05:00:01  failed  Set PORTAL_USERNAME and PORTAL_PASSWORD in .env
+```
+
 If the host has no systemd at all, `install.sh` says so instead of failing obscurely, and you can
 use cron:
 
