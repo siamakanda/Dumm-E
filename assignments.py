@@ -18,7 +18,7 @@ RUNNING = "running"
 DONE = "done"
 FAILED = "failed"
 CANCELLED = "cancelled"
-_UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+_UTC_FORMAT = config.UTC_FORMAT
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS assignments (
@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS assignments (
     trunk_name       TEXT,
     run_at           TEXT NOT NULL,
     previous_deck_id INTEGER,
+    previous_captured INTEGER NOT NULL DEFAULT 0,
+    rolled_back_at   TEXT,
     status           TEXT NOT NULL DEFAULT 'pending',
     attempts         INTEGER NOT NULL DEFAULT 0,
     last_error       TEXT,
@@ -77,11 +79,25 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
-    """Bring an older database up to the current schema (``PRAGMA user_version``)."""
+    """Bring an older database up to the current schema (``PRAGMA user_version``).
+
+    ``previous_captured`` separates two states that look identical in ``previous_deck_id``:
+    "the trunk had no deck" (captured, value ``NULL``) and "we never looked" (all rows written
+    before this column existed). Rollback must tell them apart - one means clear the field,
+    the other means we have nothing to restore.
+    """
     columns = {row[1] for row in conn.execute("PRAGMA table_info(assignments)")}
     if "next_attempt_at" not in columns:
         conn.execute("ALTER TABLE assignments ADD COLUMN next_attempt_at TEXT")
-    conn.execute("PRAGMA user_version = 1")
+    if "previous_captured" not in columns:
+        conn.execute("ALTER TABLE assignments ADD COLUMN previous_captured"
+                     " INTEGER NOT NULL DEFAULT 0")
+        # A row that already carries a previous_deck_id was captured by the old worker.
+        conn.execute("UPDATE assignments SET previous_captured=1"
+                     " WHERE previous_deck_id IS NOT NULL")
+    if "rolled_back_at" not in columns:
+        conn.execute("ALTER TABLE assignments ADD COLUMN rolled_back_at TEXT")
+    conn.execute("PRAGMA user_version = 2")
 
 
 def schedule(
@@ -192,12 +208,28 @@ def reclaim_stale(
 
 def set_previous_deck(job_id: int, previous_deck_id: int | None, *,
                       conn: sqlite3.Connection, now: str | None = None) -> None:
-    """Record the trunk's real prior deck at assignment time, for rollback."""
+    """Record the trunk's real prior deck at assignment time, for rollback.
+
+    ``previous_captured=1`` is what makes a ``NULL`` meaningful: it means the trunk genuinely
+    had no deck, so a rollback should clear the field rather than shrug.
+    """
     stamp = now or now_utc()
     with conn:
         conn.execute(
-            "UPDATE assignments SET previous_deck_id=?, updated_at=? WHERE id=?",
+            "UPDATE assignments SET previous_deck_id=?, previous_captured=1, updated_at=?"
+            " WHERE id=?",
             (previous_deck_id, stamp, job_id),
+        )
+
+
+def mark_rolled_back(job_id: int, *, conn: sqlite3.Connection,
+                     now: str | None = None) -> None:
+    """Stamp a job as reversed so the UI can show it and a second rollback is refused."""
+    stamp = now or now_utc()
+    with conn:
+        conn.execute(
+            "UPDATE assignments SET rolled_back_at=?, updated_at=? WHERE id=?",
+            (stamp, stamp, job_id),
         )
 
 

@@ -44,6 +44,74 @@ def run_due(portal, *, now: str | None = None) -> list[dict[str, Any]]:
     return results
 
 
+def rollback_job(portal, job_id: int, *, now: str | None = None) -> dict[str, Any]:
+    """Put a trunk back on the deck it had before this job ran.
+
+    Refuses unless the job actually completed, because rolling back a job that never touched
+    the trunk would overwrite a live assignment with stale history. The prior deck is restored
+    as a plain ``rate_deck_id`` PATCH - or cleared when the trunk had none - and the reversal is
+    stamped on the row and appended to the audit trail.
+    """
+    now = now or assignments.now_utc()
+    conn = assignments.connect()
+    try:
+        job = assignments.get(job_id, conn=conn)
+        if not job:
+            return _refused(job_id, "not found")
+        if job["status"] != assignments.DONE:
+            return _refused(job_id, f"only a completed job can be rolled back (it is "
+                                    f"'{job['status']}')")
+        if job.get("rolled_back_at"):
+            return _refused(job_id, "already rolled back")
+        if not int(job.get("previous_captured") or 0):
+            return _refused(job_id, "the previous deck was never recorded, so there is nothing "
+                                    "to restore")
+
+        trunk = portal.get_trunk(job["trunk_id"])
+        current = trunk.get("rate_deck_id")
+        target = job["previous_deck_id"]
+        if current is not None and current != job["deck_id"]:
+            return _refused(job_id, f"trunk '{job['trunk_name']}' was re-pointed afterwards "
+                                    f"(now #{current}) - rolling back would overwrite that")
+
+        response = portal.assign_rate_deck(job["trunk_id"], target)
+        assignments.mark_rolled_back(job_id, conn=conn, now=now)
+        result = {
+            "job_id": job_id, "deck_id": job["deck_id"], "trunk_id": job["trunk_id"],
+            "trunk_name": job["trunk_name"], "restored_deck_id": target,
+            "status": assignments.DONE, "rolled_back": True, "response": response,
+        }
+    except Exception as exc:  # noqa: BLE001 - report the failure, never crash the panel
+        return _refused(job_id, str(exc))
+    finally:
+        conn.close()
+    _audit_rollback(result)
+    return result
+
+
+def _refused(job_id: int, reason: str) -> dict[str, Any]:
+    return {"job_id": job_id, "status": "refused", "error": reason, "rolled_back": False}
+
+
+def _audit_rollback(result: dict[str, Any]) -> None:
+    config.append_jsonl(config.ASSIGNMENTS_AUDIT, {
+        "id": result["job_id"], "deck_id": result["deck_id"],
+        "trunk_id": result["trunk_id"], "trunk_name": result["trunk_name"],
+        "status": "rolled_back", "restored_deck_id": result["restored_deck_id"],
+        "response": result.get("response"),
+    })
+
+
+def report_rollback(result: dict[str, Any]) -> None:
+    """One human line for a rollback attempt."""
+    if not result.get("rolled_back"):
+        console.fail(f"job {result['job_id']}: {console.reason(result.get('error'))}")
+        return
+    target = result["restored_deck_id"]
+    restored = f"deck #{target}" if target is not None else "no deck"
+    console.ok(f"job {result['job_id']}: '{result['trunk_name']}' put back on {restored}")
+
+
 def report_job(result: dict[str, Any]) -> None:
     """One human-readable line for a processed job."""
     deck, trunk = result.get("deck_id"), result.get("trunk_name")

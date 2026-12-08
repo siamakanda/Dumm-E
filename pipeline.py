@@ -67,7 +67,32 @@ def convert_files(
 
     written = _write(frames, paths, merged, out_dir)
     return Conversion(written_paths=written, issues=issues, rows=_count(frames),
-                      merged=merged, effective_date=resolved)
+                      merged=merged, effective_date=resolved,
+                      preview=_preview(frames))
+
+
+PREVIEW_ROWS = 5
+
+
+def _preview(frames: list[pd.DataFrame], limit: int = PREVIEW_ROWS) -> list[tuple[str, ...]]:
+    """The first few converted rows in template order, so the summary can show real data.
+
+    Read column-by-column through ``TEMPLATE_COLUMNS`` rather than via ``iterrows``: every cell
+    is already text, and the tuple order is then guaranteed to match the header the report prints.
+    """
+    rows: list[tuple[str, ...]] = []
+    for frame in frames:
+        take = limit - len(rows)
+        if take <= 0:
+            break
+        head = frame.head(take)
+        # A missing column still occupies its slot, so row[6]/row[7] in the report stay correct.
+        columns = [head[column].astype("string").fillna("").tolist()
+                   if column in head.columns else [""] * len(head)
+                   for column in TEMPLATE_COLUMNS]
+        for index in range(len(head)):
+            rows.append(tuple(column[index] for column in columns))
+    return rows
 
 
 # --------------------------------------------------------------------------- #

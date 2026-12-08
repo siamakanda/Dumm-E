@@ -386,7 +386,7 @@ def test_list_assignments_prints_the_queue(fake, capsys):
 
 def test_list_assignments_empty(fake, capsys):
     assert run(["--list-assignments"]) == 0
-    assert "no scheduled assignments" in capsys.readouterr().out
+    assert "No Scheduled Assignments" in capsys.readouterr().out
 
 
 def test_assignment_status_is_a_labelled_badge():
@@ -458,16 +458,37 @@ def test_keyboard_interrupt_prints_clean_message(monkeypatch, tmp_path, capsys):
     assert "cancelled" in capsys.readouterr().err.lower()
 
 
-def test_missing_credentials_returns_clean_error_code(monkeypatch, tmp_path, capsys):
+def test_missing_credentials_explains_setup_up_front(monkeypatch, tmp_path, capsys):
+    """A fresh clone must say what is missing at launch, not several prompts deep."""
     import config as cfg
 
     monkeypatch.setattr(cfg, "USERNAME", "")
     monkeypatch.setattr(cfg, "PASSWORD", "")
+    monkeypatch.setattr(dumm_e, "_make_ask", lambda: MenuAsk([], reply="n"))
 
     code = run(base_args(tmp_path))
 
     assert code == 2
-    assert "PORTAL_USERNAME" in capsys.readouterr().err
+    out = capsys.readouterr().out
+    assert "First Run Setup" in out
+    assert "portal login" in out.lower()
+
+
+def test_setup_can_sign_in_there_and_then(monkeypatch, tmp_path):
+    """Saying yes at the setup prompt runs the login flow instead of dead-ending."""
+    import config as cfg
+
+    monkeypatch.setattr(cfg, "USERNAME", "")
+    monkeypatch.setattr(cfg, "PASSWORD", "")
+    monkeypatch.setattr(dumm_e, "_make_ask", lambda: MenuAsk([], reply="y"))
+    signed_in = []
+    monkeypatch.setattr(dumm_e, "_setup_login", lambda ask: signed_in.append(True) or 0)
+    # After signing in, credentials exist, so the run continues instead of returning 2.
+    monkeypatch.setattr(dumm_e.setup_check, "missing_credentials", lambda: not signed_in)
+
+    run(base_args(tmp_path))
+
+    assert signed_in == [True]
 
 
 def test_assign_now_and_assign_date_conflict(monkeypatch, tmp_path, capsys):
@@ -512,26 +533,50 @@ def test_menu_exit_returns_zero():
 
 def test_menu_installs_the_worker(monkeypatch):
     called = []
-    monkeypatch.setattr(dumm_e.scheduler, "install", lambda: called.append(True))
+    monkeypatch.setattr(dumm_e.scheduler, "install", lambda minutes: called.append(minutes))
 
-    assert dumm_e._menu(MenuAsk(["Hourly Worker", "Install worker", "Quit"])) == 0
-    assert called == [True]
+    assert dumm_e._menu(MenuAsk(["Worker Settings", "Install Worker", "Quit"])) == 0
+    assert called and called[0] == dumm_e.scheduler.configured_interval()
 
 
 def test_menu_removes_the_worker(monkeypatch):
     called = []
     monkeypatch.setattr(dumm_e.scheduler, "remove", lambda: called.append(True))
 
-    assert dumm_e._menu(MenuAsk(["Hourly Worker", "Remove worker", "Quit"], reply="y")) == 0
+    assert dumm_e._menu(MenuAsk(["Worker Settings", "Remove Worker", "Quit"], reply="y")) == 0
+    assert called == [True]
+
+
+def test_menu_sets_the_worker_interval(monkeypatch):
+    """Picking a slot saves it, and reinstalls when a worker is already present."""
+    saved, reinstalled = [], []
+    monkeypatch.setattr(dumm_e.scheduler, "save_interval", lambda m: saved.append(m))
+    monkeypatch.setattr(dumm_e.scheduler, "installed", lambda: True)
+    monkeypatch.setattr(dumm_e.scheduler, "install", lambda minutes: reinstalled.append(minutes))
+
+    labels = [dumm_e.worker_schedule.menu_label(m) for m in dumm_e.config.WORKER_INTERVAL_SLOTS]
+    target = labels[dumm_e.config.WORKER_INTERVAL_SLOTS.index(15)]
+    menu = MenuAsk(["Worker Settings", "Set Run Interval", target, "Quit"])
+
+    assert dumm_e._menu(menu) == 0
+    assert saved == [15]
+    assert reinstalled == [15]
+
+
+def test_menu_tests_the_worker(monkeypatch):
+    called = []
+    monkeypatch.setattr(dumm_e, "_test_worker", lambda: called.append(True) or 0)
+
+    assert dumm_e._menu(MenuAsk(["Worker Settings", "Test Worker", "Quit"])) == 0
     assert called == [True]
 
 
 def test_worker_submenu_back_returns_to_the_panel(monkeypatch):
     """Back must not exit the CLI - it drops one level."""
     called = []
-    monkeypatch.setattr(dumm_e.scheduler, "install", lambda: called.append(True))
+    monkeypatch.setattr(dumm_e.scheduler, "install", lambda minutes: called.append(True))
 
-    assert dumm_e._menu(MenuAsk(["Hourly Worker", "Back", "Quit"])) == 0
+    assert dumm_e._menu(MenuAsk(["Worker Settings", "Back", "Quit"])) == 0
     assert called == []
 
 
@@ -544,7 +589,7 @@ def test_deck_history_lists_the_saved_responses(tmp_path, monkeypatch, capsys):
     dumm_e._deck_history()
 
     out = capsys.readouterr().out
-    assert "Deck history" in out
+    assert "Deck History" in out
     assert "BTCL TNT 12/01/2026" in out
     assert "ANI Q3" in out
 
@@ -554,7 +599,7 @@ def test_deck_history_says_so_when_empty(tmp_path, monkeypatch, capsys):
 
     dumm_e._deck_history()
 
-    assert "no decks created yet" in capsys.readouterr().out
+    assert "No Decks Created Yet" in capsys.readouterr().out
 
 
 def test_trunk_status_flags_a_deck_that_was_deleted(monkeypatch, capsys):
@@ -627,7 +672,7 @@ def test_trunk_status_says_when_there_are_no_trunks(monkeypatch, capsys):
 
     dumm_e._trunk_status()
 
-    assert "no trunks on the portal" in capsys.readouterr().out
+    assert "No trunks on the portal" in capsys.readouterr().out
 
 
 def test_menu_notes_line_up_with_every_menu_row(monkeypatch):
@@ -638,10 +683,10 @@ def test_menu_notes_line_up_with_every_menu_row(monkeypatch):
 
     assert len(aligned) == len(dumm_e.MENU)
     by_label = dict(zip((label for label, _ in dumm_e.MENU), aligned))
-    assert by_label["Convert & Upload Ratedeck"] == "inbox: 1 file(s)"
-    assert by_label["Scheduled Assignments"] == "2 pending"
-    assert by_label["Deck History"] == "3 created"
-    assert by_label["Hourly Worker"] == "W"
+    assert by_label["Convert & Upload Ratedeck"] == "Inbox: 1 file(s)"
+    assert by_label["Scheduled Assignments"] == "2 Pending"
+    assert by_label["Deck History"] == "3 Created"
+    assert by_label["Worker Settings"] == "W"
     assert by_label["Trunk Status"] == ""
     assert by_label["Quit"] == ""
 
@@ -704,11 +749,11 @@ def test_menu_lists_and_cancels_a_job(capsys):
                                   run_at="2026-12-01T00:00:00Z")
     row = assignments.get(job_id)
     ask = MenuAsk(["Scheduled Assignments", "View / cancel pending",
-                   dumm_e._assignment_option(row), "Quit"], reply="y")
+                   dumm_e._assignment_option(row), "Cancel it", "Back"], reply="y")
 
     assert dumm_e._menu(ask) == 0
     assert assignments.get(job_id)["status"] == assignments.CANCELLED
-    assert "Scheduled assignments" in capsys.readouterr().out
+    assert "Scheduled Assignments" in capsys.readouterr().out
 
 
 def test_menu_flag_forces_the_panel(monkeypatch):
@@ -843,8 +888,8 @@ def test_cancel_stays_in_the_queue_for_the_next_job(monkeypatch):
                                  run_at="2026-12-01T00:00:00Z")
     second = assignments.schedule(deck_id=2, deck_name="B", trunk_id=10, trunk_name="T",
                                   run_at="2026-12-02T00:00:00Z")
-    asks = [dumm_e._assignment_option(assignments.get(first)),
-            dumm_e._assignment_option(assignments.get(second)),
+    asks = [dumm_e._assignment_option(assignments.get(first)), "Cancel it",
+            dumm_e._assignment_option(assignments.get(second)), "Cancel it",
             "Back"]
 
     assert dumm_e._manage_assignments(MenuAsk(asks, reply="y")) == 0
@@ -868,10 +913,10 @@ def test_save_credentials_merges_the_env_file(monkeypatch, tmp_path):
 
 def test_install_scheduler_flag(monkeypatch):
     called = []
-    monkeypatch.setattr(dumm_e.scheduler, "install", lambda: called.append(True))
+    monkeypatch.setattr(dumm_e.scheduler, "install", lambda minutes: called.append(minutes))
 
     assert dumm_e.main(["--install-scheduler"]) == 0
-    assert called == [True]
+    assert called and called[0] == dumm_e.scheduler.configured_interval()
 
 
 def test_remove_scheduler_flag(monkeypatch):
@@ -966,3 +1011,251 @@ def test_successful_upload_archives_the_inbox_original(fake, tmp_path):
     assert code == 0
     assert not deck.exists()
     assert (config.PROCESSED_DIR / "dropped.csv").exists()
+
+# --- status panel -----------------------------------------------------------
+
+def _status_state(**overrides):
+    base = {
+        "files": 0, "pending": 0, "failed": 0,
+        "worker_text": "", "worker_level": "ok", "worker_message": "ran 2h ago",
+        "worker": {"installed": True, "enabled": True, "next_run": None,
+                   "interactive_only": False},
+        "last_trunk": "BTCL TNT TRUNK", "decks": 14,
+    }
+    base.update(overrides)
+    return base
+
+
+def test_status_panel_is_a_closed_box(capsys):
+    dumm_e._paint_status(_status_state())
+
+    rows = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert len({len(line) for line in rows}) == 1
+
+
+def test_status_panel_shows_zero_counters_plainly(capsys):
+    """A zero is a real answer, so it prints (0) rather than disappearing."""
+    dumm_e._paint_status(_status_state(files=0, pending=0))
+
+    out = capsys.readouterr().out
+    assert "empty" in out
+    assert "(0)" in out
+
+
+def test_status_panel_shows_live_counts(capsys):
+    dumm_e._paint_status(_status_state(files=2, pending=3))
+
+    out = capsys.readouterr().out
+    assert "2 file(s)" in out
+    assert "3 assignment(s)" in out
+
+
+def test_status_panel_badges_a_healthy_worker_ok(capsys):
+    dumm_e._paint_status(_status_state(worker_level="ok", worker_message="ran 2h ago"))
+
+    out = capsys.readouterr().out
+    assert "ran 2h ago" in out
+    assert "[OK]" in out
+
+
+def test_status_panel_badges_a_dead_worker_as_a_problem(capsys):
+    """A worker that is not installed must never read as healthy."""
+    dumm_e._paint_status(_status_state(
+        worker_level="warn", worker_message="not installed - due assignments will not run"))
+
+    out = capsys.readouterr().out
+    assert "[WARN]" in out
+    assert "not installed" in out
+
+
+def test_status_panel_shows_the_next_run_when_known(capsys):
+    dumm_e._paint_status(_status_state(
+        worker={"installed": True, "enabled": True, "next_run": "2026-12-08T21:00:00",
+                "interactive_only": True}))
+
+    out = capsys.readouterr().out
+    assert "Next Run" in out
+    assert "12/08/2026 21:00" in out
+
+
+def test_status_panel_hides_the_next_run_when_unknown(capsys):
+    dumm_e._paint_status(_status_state())
+
+    assert "Next Run" not in capsys.readouterr().out
+
+
+def test_status_panel_explains_an_interactive_only_worker(capsys):
+    dumm_e._paint_status(_status_state(
+        worker={"installed": True, "enabled": True, "next_run": None,
+                "interactive_only": True}))
+
+    assert "only runs while you are logged in" in capsys.readouterr().out
+
+
+def test_status_panel_says_when_no_trunk_was_ever_chosen(capsys):
+    dumm_e._paint_status(_status_state(last_trunk=None))
+
+    assert "not chosen yet" in capsys.readouterr().out
+
+
+# --- cross-platform worker ------------------------------------------------
+
+def test_status_panel_reports_a_linux_worker_without_mentioning_windows(capsys, monkeypatch):
+    """On a server the panel must describe systemd, not Task Scheduler."""
+    monkeypatch.setattr(dumm_e.scheduler.os, "name", "posix")
+    monkeypatch.setattr(dumm_e.scheduler.systemd_timer, "available", lambda: True)
+    monkeypatch.setattr(dumm_e.scheduler, "task_status", lambda: None)
+
+    _level, message = dumm_e.scheduler.worker_health(None)
+
+    assert "Windows" not in message
+    assert "cron" in message or "scheduler" in message
+
+
+def test_open_folder_prints_the_path_when_there_is_no_file_manager(monkeypatch, capsys):
+    """A headless server has no xdg-open; printing the path is the useful answer."""
+    monkeypatch.setattr(dumm_e.os, "name", "posix")
+    monkeypatch.setattr(dumm_e.shutil, "which", lambda _name: None)
+
+    dumm_e._open_folder(config.INBOX_DIR)
+
+    assert "Folder" in capsys.readouterr().out
+
+
+def test_archive_message_uses_the_host_separator(monkeypatch, capsys):
+    """A Linux run must not print a Windows backslash."""
+    monkeypatch.setattr(dumm_e.os, "sep", "/")
+    source = config.INBOX_DIR / "sep_check.csv"
+    source.write_text("x", encoding="utf-8")
+
+    dumm_e._archive_sources([source])
+
+    out = capsys.readouterr().out
+    assert f"{config.PROCESSED_DIR.name}/" in out
+    assert "\\" not in out
+
+# --- failure surfacing and retry ------------------------------------------
+
+def test_a_failed_assignment_shows_in_the_status_panel(capsys):
+    """A failure the human cannot see is a failure they will not fix."""
+    dumm_e._paint_status(_status_state(failed=2, files=0, pending=0))
+
+    out = capsys.readouterr().out
+    assert "Failed" in out
+    assert "2 assignment(s) need attention" in out
+
+
+def test_a_healthy_panel_shows_no_failed_row(capsys):
+    dumm_e._paint_status(_status_state(failed=0))
+
+    assert "Failed" not in capsys.readouterr().out
+
+
+def test_the_assignments_note_leads_with_failures():
+    note = dumm_e._assignment_note({"failed": 2, "pending": 3})
+
+    assert note.startswith("2 Failed")
+    assert "3 Pending" in note
+
+
+def test_the_assignments_note_is_blank_when_nothing_is_queued():
+    assert dumm_e._assignment_note({"failed": 0, "pending": 0}) == ""
+
+
+def _failed_job():
+    job_id = assignments.schedule(deck_id=199, deck_name="D", trunk_id=10, trunk_name="T",
+                                  run_at="2026-12-01T00:00:00Z")
+    conn = assignments.connect()
+    try:
+        assignments.claim(job_id, "2026-12-01T00:00:00Z", conn=conn)
+        assignments.finish(job_id, assignments.FAILED, conn=conn, error="boom")
+    finally:
+        conn.close()
+    return job_id
+
+
+def test_a_failed_job_is_listed_as_actionable():
+    """Failed jobs used to be invisible in the queue, so they could never be retried."""
+    job_id = _failed_job()
+
+    rows = [row for row in assignments.list_all() if dumm_e._is_actionable(row)]
+
+    assert [row["id"] for row in rows] == [job_id]
+
+
+def test_a_failed_job_offers_retry_and_cancel():
+    labels = [label for label, _ in dumm_e._actions_for(assignments.get(_failed_job()))]
+
+    assert labels == ["Retry it", "Cancel it"]
+
+
+def test_retry_puts_a_failed_job_back_in_the_queue():
+    job_id = _failed_job()
+
+    dumm_e._retry_assignment(assignments.get(job_id))
+
+    row = assignments.get(job_id)
+    assert row["status"] == assignments.PENDING
+    assert row["attempts"] == 0
+    assert row["last_error"] is None
+
+
+def test_a_pending_job_offers_only_cancel():
+    job_id = assignments.schedule(deck_id=1, deck_name="D", trunk_id=1, trunk_name="T",
+                                  run_at="2026-12-01T00:00:00Z")
+
+    labels = [label for label, _ in dumm_e._actions_for(assignments.get(job_id))]
+
+    assert labels == ["Cancel it"]
+
+
+def test_a_done_job_with_a_captured_prior_offers_rollback():
+    job_id = assignments.schedule(deck_id=199, deck_name="D", trunk_id=87, trunk_name="T",
+                                  run_at="2026-12-01T00:00:00Z")
+    conn = assignments.connect()
+    try:
+        assignments.set_previous_deck(job_id, 150, conn=conn)
+        assignments.claim(job_id, "2026-12-01T00:00:00Z", conn=conn)
+        assignments.finish(job_id, assignments.DONE, conn=conn)
+    finally:
+        conn.close()
+
+    labels = [label for label, _ in dumm_e._actions_for(assignments.get(job_id))]
+
+    assert labels == ["Roll back to deck #150"]
+
+
+def test_a_done_job_that_was_already_rolled_back_offers_nothing():
+    job_id = assignments.schedule(deck_id=199, deck_name="D", trunk_id=87, trunk_name="T",
+                                  run_at="2026-12-01T00:00:00Z")
+    conn = assignments.connect()
+    try:
+        assignments.set_previous_deck(job_id, 150, conn=conn)
+        assignments.claim(job_id, "2026-12-01T00:00:00Z", conn=conn)
+        assignments.finish(job_id, assignments.DONE, conn=conn)
+        assignments.mark_rolled_back(job_id, conn=conn)
+    finally:
+        conn.close()
+
+    assert dumm_e._actions_for(assignments.get(job_id)) == []
+
+# --- the setup gate is narrowly scoped ------------------------------------
+
+@pytest.mark.parametrize("argv", [
+    ["--run-scheduled"],
+    ["--list-assignments"],
+    ["--test-worker"],
+    ["--install-scheduler"],
+    ["--remove-scheduler"],
+    ["--cancel-assignment", "3"],
+])
+def test_headless_commands_are_never_blocked_by_setup(argv):
+    """The worker and the queue commands report their own errors; a prompt would hang them."""
+    args = dumm_e._parse_args(argv)
+
+    assert dumm_e._is_interactive_conversion(args) is False
+
+
+@pytest.mark.parametrize("argv", [[], ["--trunk", "BTCL TNT TRUNK"], ["deck.csv"]])
+def test_a_real_conversion_run_is_gated(argv):
+    assert dumm_e._is_interactive_conversion(dumm_e._parse_args(argv)) is True

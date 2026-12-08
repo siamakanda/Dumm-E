@@ -39,29 +39,72 @@ pip install -r requirements.txt
 copy .env.example .env        # then fill in PORTAL_USERNAME / PORTAL_PASSWORD
 ```
 
+## Quick start (Linux / server)
+
+The same app runs headless on a server; only the worker supervisor differs.
+
+```bash
+cd /opt/Dumm-E
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env          # then fill in PORTAL_USERNAME / PORTAL_PASSWORD
+```
+
+`run.sh` and `install.sh` are the Linux counterparts of the `.bat` files. Both use `.venv` when
+present, and `run.sh` refuses to start if Python or the dependencies are missing.
+
+### First run
+
+If the portal login is missing, the app says so **before** asking you to pick files or a trunk, and
+offers to fix it on the spot:
+
+```text
+  ▍ First Run Setup
+  ╭─ Setup ─────────────────────────────────────────────────────────────────╮
+  │ Portal login  PORTAL_USERNAME / PORTAL_PASSWORD are blank in .env       │
+  │ Inbox         empty, ready at C:\...\Dumm-E\inbox                       │
+  ╰─────────────────────────────────────────────────────────────────────────╯
+
+  ▸ sign in to the portal now? (Y/n)
+```
+
+Saying yes runs the ordinary login prompt, saves the credentials to `.env`, and tests them — the
+run then continues. The check is only applied to interactive conversion runs: `--run-scheduled`,
+`--test-worker`, `--list-assignments` and friends report their own errors and are never blocked
+behind a prompt.
+
 ## Usage
 
-**Double-click `run.bat`.** It opens a control panel:
+**Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
+```text
+  ╭─ ◆ Dumm-E CLI v2.4.0 ──────────────────────────── [ control panel ] ╮
+  ╰─────────────────────────────────────────────────────────────────────╯
+  ╭─ Status ────────────────────────────────────────────────────────────╮
+  │ Inbox        empty                                            (0)   │
+  │ Pending      1 assignment(s)                                  (1)   │
+  │ Worker       ✓ ran 45m ago                                   [OK]   │
+  │ Next Run     12/08/2026 01:00                                       │
+  │ Last Trunk   BTCL TNT TRUNK                                         │
+  ╰─────────────────────────────────────────────────────────────────────╯
+  ╭─ Options ───────────────────────────────────────────────────────────╮
+  │ Convert & Upload Ratedeck                                           │
+  │ Scheduled Assignments                                               │
+  │ Run Due Assignments                                                 │
+  │ Trunk Status                                                        │
+  │ Deck History                                            14 created  │
+  │ Portal Login                                                        │
+  │ Hourly Worker                                        ✓ ran 45m ago  │
+  │ Open Folders                                                        │
+  │ Quit                                                                │
+  ╰─────────────────────────────────────────────────────────────────────╯
+  ↑/↓ Navigate  ·  Enter Select  ·  1-9 Jump  ·  Q Quit  ·  H Help
 ```
-  ▍ Status
-  Inbox        empty
-  Pending      1 assignment(s)
-  Worker       ✓ ran 45m ago
-  Next run     12/08/2026 01:00
-  Last trunk   BTCL TNT TRUNK
-  worker only runs while you are logged in
 
-  ▍ Options                                   ↑/↓ · Enter
-  ❯ Convert & Upload Ratedeck                 inbox: empty
-    Scheduled Assignments                     1 pending
-    Run Due Assignments
-    Deck History                              14 created
-    Portal Login
-    Hourly Worker                             ✓ ran 45m ago
-    Open Folders
-    Quit
-```
+The selected row is filled edge to edge. Keys: **↑/↓** (or `j`/`k`), **Home/End**, **1-9** to jump,
+**Enter** to pick, **Q** to quit, **H** or **?** for help. Colours and box drawing degrade to plain
+ASCII automatically when the output is piped or `NO_COLOR` is set, so logs stay clean on a server.
 
 The panel is grouped, and each group is its own small menu that drops back to the panel when you
 pick something or hit **Back**:
@@ -115,10 +158,12 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--assign-now` | assign the deck immediately after upload, no prompt |
 | `--no-assign` | stop after upload; never schedule an assignment |
 | `--run-scheduled` | worker mode: assign every due deck and exit (for Task Scheduler / cron) |
+| `--test-worker` | self-check the worker (scheduler, schedule, queue, login) and exit |
 | `--list-assignments` | show scheduled assignments and exit |
 | `--cancel-assignment ID` | cancel a pending assignment by id and exit |
+| `--assign-time HH:MM` | local time to pair with `--assign-date` (00:00 if omitted) |
 | `--menu` | show the interactive control panel |
-| `--install-scheduler` / `--remove-scheduler` | install/remove the hourly worker |
+| `--install-scheduler` / `--remove-scheduler` | install/remove the worker |
 
 The deck is named `[Carrier Trunk] MM/DD/YYYY` — e.g. `BTCL TNT 11/14/2026` (a trailing
 `TRUNK` in the trunk name is dropped). The switch's deck-creation response
@@ -128,34 +173,118 @@ whether to reuse it — it never creates a duplicate.
 
 ## Scheduled assignment
 
-After a successful upload, Dumm-E CLI offers a **separate** step: *"assign this deck to the trunk on a
-date?"*. A yes opens a date pre-filled with the deck's effective date (00:00 UTC; `--assign-date`
-skips the prompt, `--assign-now` assigns immediately, `--no-assign` skips the step entirely).
+After a successful upload, Dumm-E CLI offers a **separate** step: *"schedule this deck for a date and
+time?"*. A yes opens two pre-filled prompts:
 
-The job is stored in `data\dumm_e.db` and an hourly worker assigns it when due by PATCHing the
-trunk's `rate_deck_id`; the previous deck id and the raw response are kept in
-`data\assignments.jsonl` so the change can be rolled back. Inspect and manage the queue with:
+```
+▸ assignment date   › 12/08/2026      (the deck's effective date)
+▸ assignment time (Bangladesh Standard Time)   › 22:00    (the current time)
+```
+
+Both are pre-filled and validated — a typo re-prompts rather than aborting the run. The time is
+**local**; it is converted to the UTC instant the queue stores, and the confirmation shows both:
+
+```text
++ scheduled deck 412 -> BTCL TNT TRUNK at 12/08/2026 22:00 (12/08/2026 16:00 UTC)
+```
+
+`--assign-date` and `--assign-time` skip the prompts for automation; **`--assign-date` on its own
+still means 00:00 UTC** so an existing script keeps its meaning. `--assign-now` assigns straight
+away, `--no-assign` skips the step entirely.
+
+The job is stored in `data\dumm_e.db` and a worker assigns it when due by PATCHing the trunk's
+`rate_deck_id`; the previous deck id and the raw response are kept in `data\assignments.jsonl` so
+the change can be rolled back. Inspect and manage the queue with:
 
 ```powershell
 python dumm_e.py --list-assignments
 python dumm_e.py --cancel-assignment 3
 ```
 
-Re-scheduling a job that failed or was cancelled resets it (clears the error and retries); a job
-that already succeeded stays done. Run the worker manually with:
+**Scheduled Assignments** in the panel is where you act on a queued job. Each row offers only what
+makes sense for its state:
+
+| State | What you can do |
+|---|---|
+| Pending / Running | **Cancel it** |
+| Failed | **Retry it** (re-queues with the same deck, trunk and time) or **Cancel it** |
+| Done | **Roll back to deck #N** — puts the trunk back on the deck it had before |
+
+A failed assignment also shows up in the Status panel as `Failed 2 assignment(s) need attention`
+with a `[FAIL]` badge, so it cannot sit there unnoticed.
+
+### Rolling back a change
+
+Every completed assignment records the trunk's previous deck at the moment it ran. Rolling back
+PATCHes that id back onto the trunk — or **clears** it when the trunk had no deck before. The
+reversal is stamped on the queue row and appended to `data\assignments.jsonl`.
+
+It deliberately refuses rather than guessing, in three cases: the job never completed, the
+previous deck was never recorded (a row from an older version), or someone has since re-pointed
+the trunk at a different deck — overwriting that with history would be worse than doing nothing.
+
+Run the worker manually with:
 
 ```powershell
 python dumm_e.py --run-scheduled
 ```
 
-Install the hourly Windows Task Scheduler job once — **double-click `install.bat`**, or:
+Install the worker once. The command is the same everywhere; it picks the right scheduler:
 
 ```powershell
-.\install.bat
+.\install.bat                 # Windows: Task Scheduler
 ```
 
-Remove it with `.\install.bat remove`. Check on it at any time — this reads Task Scheduler and exits
-non-zero unless the worker is healthy:
+```bash
+./install.sh                  # Linux: systemd user timer
+```
+
+### Run interval
+
+The worker wakes on a schedule you choose, in 5-minute slots:
+
+| Slot | Task Scheduler | systemd |
+|---|---|---|
+| 5 / 10 / 15 / 20 / 30 min | `/SC MINUTE /MO n` | `*-*-* *:00/n:00` |
+| 1 hour (default) | `/SC HOURLY /MO 1` | `hourly` |
+| 2 hours | `/SC HOURLY /MO 2` | `*-*-* 00/2:00:00` |
+
+Change it from the panel (**Worker Settings → Set Run Interval**), or headlessly:
+
+```powershell
+python scheduler.py install --interval 15
+```
+
+The choice is saved in `data\state.json` and survives restarts. If a worker is already installed,
+changing the interval reinstalls it so the change actually takes effect. Shorter intervals mean due
+decks fire closer to their exact time — the default hourly is the coarsest.
+
+### Checking it works
+
+Verify the worker without touching the switch (**Worker Settings → Test Worker**, or
+`python dumm_e.py --test-worker`):
+
+```text
+  ▍ Worker Self-Check
+  ╭─ Checks ────────────────────────────────────────────────────────────────╮
+  │ Scheduler        Windows Task Scheduler (schtasks)                 [OK] │
+  │ Installed        the worker is registered                          [OK] │
+  │ Enabled          the scheduler will fire it                        [OK] │
+  │ Survives Logout  runs only while you are logged in               [WARN] │
+  │ Next Run         12/08/2026 23:00                                  [OK] │
+  │ Interval         every hour                                        [OK] │
+  │ Queue            0 pending, 0 running                              [OK] │
+  │ Portal Login     signed in to the switch                           [OK] │
+  ╰─────────────────────────────────────────────────────────────────────────╯
+```
+
+It is **read-only** — nothing is created, claimed or assigned. Each row catches a failure that is
+otherwise silent: a task that is registered but disabled, a timer that dies at logout, a unit left
+on the old schedule after you changed the interval, a queue database that cannot be opened, or
+credentials that no longer log in. Exit code is non-zero if any check fails, so it works as a
+health probe over SSH or in a monitoring script.
+
+Remove the worker with `.\install.bat remove` / `./install.sh remove`. Check on it at any time:
 
 ```powershell
 python scheduler.py status
@@ -168,19 +297,63 @@ Next run: 2026-12-08T01:00:00
 
 The control panel shows the same thing under **Worker** (`✓ ran 45m ago`, `⚠ has not run yet`,
 `✗ last run failed (code 1)`, `✗ installed but disabled`), instead of a bare "installed" that stays
-green even when every run is failing. Note the task is registered **interactive only**, so it runs
-while you are logged in — on a machine that stays logged in, that is fine.
+green even when every run is failing.
 
-On a VPS, use cron instead:
+### Windows
+
+The task is registered **interactive only**, so it runs while you are logged in — fine on a machine
+that stays logged in.
+
+### Linux (systemd)
+
+`install.sh` writes two **user** units to `~/.config/systemd/user/`, reloads systemd and enables the
+timer:
+
+```ini
+# dumm-e-assignments.service
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/Dumm-E
+ExecStart=/opt/Dumm-E/.venv/bin/python /opt/Dumm-E/dumm_e.py --run-scheduled
+```
+
+```ini
+# dumm-e-assignments.timer
+[Timer]
+OnCalendar=hourly
+Persistent=true
+```
+
+`Persistent=true` means a run missed while the host was down still happens. A *user* unit only runs
+while that user has a session, so on a server enable lingering once:
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+The panel reports this honestly: with lingering off it says the worker only runs while you are
+logged in, exactly as it does for the interactive-only Windows task.
+
+Live logs:
+
+```bash
+journalctl --user -u dumm-e-assignments -f
+tail -f logs/scheduler.log
+```
+
+If the host has no systemd at all, `install.sh` says so instead of failing obscurely, and you can
+use cron:
 
 ```
-0 * * * * cd /path/to/Dumm-E && .venv/bin/python dumm_e.py --run-scheduled >> logs/scheduler.log 2>&1
+0 * * * * cd /opt/Dumm-E && .venv/bin/python dumm_e.py --run-scheduled >> logs/scheduler.log 2>&1
 ```
 
 ## Safety
 
 - **Nothing is uploaded for an invalid deck** — a validation error stops the run before anything is
   created or uploaded.
+- **You see the actual rows first** — the run summary prints the first five converted rows (prefix,
+  destination, rates, init/increment) exactly as they will be uploaded, not just a row count.
 - **Never a duplicate deck** — an existing deck with the same name is found, and you choose reuse or
   abort.
 - **Warnings are shown, not hidden** — unusual prefixes and big rate moves are reported in the run log.
@@ -195,6 +368,8 @@ On a VPS, use cron instead:
 - **Assignment is a separate, explicit step** — it never runs automatically on upload. The worker
   verifies the deck is enabled and has rates, skips a trunk that already points at it, retries failed
   PATCHes up to three times, and keeps the previous deck id for rollback.
+- **A completed assignment can be reversed** — **Scheduled Assignments → Roll back** puts the trunk
+  on the deck it had before, or clears it if it had none. It refuses if anything changed since.
 - **Errors are readable** — a rejected login or a failed portal call prints a one-line message, not a
   traceback.
 
@@ -253,14 +428,20 @@ pipeline.py   offline orchestration: read -> convert -> validate -> write
 report.py     the run log printed before anything is created
 publish.py    create/reuse the deck and upload the CSV(s)
 assignments.py  SQLite queue of scheduled deck assignments
-scheduling.py   the assignment prompt (writes the queue)
+scheduling.py   the assignment date + time prompt (writes the queue)
 worker.py       the due worker (assigns decks, retries, audits)
-scheduler.py    install/remove the hourly Task Scheduler job
+scheduler.py      install/remove the worker at a chosen interval (any platform)
+worker_schedule.py  interval -> schtasks args / systemd OnCalendar
+worker_check.py     the read-only self-check behind --test-worker
+setup_check.py      cold-start gate: credentials + inbox, checked before any prompt
+systemd_timer.py  the Linux half: systemd user service + timer units
 state.py        last-used choices (data/state.json)
 portal.py     switch portal JSON API client (the only place with endpoints)
 dumm_e.py     the Dumm-E CLI
 run.bat       launcher: double-click (interactive) or --run-scheduled (worker)
-install.bat   install/remove the hourly Task Scheduler job
+install.bat   install/remove the hourly worker (Windows Task Scheduler)
+run.sh        launcher for Linux/macOS (same arguments as run.bat)
+install.sh    install/remove the hourly worker (Linux systemd user timer)
 inbox\              drop folder for carrier files (git-ignored)
 inbox\converted\    converted / merged decks, ready to upload (git-ignored)
 inbox\processed\    successfully uploaded originals (git-ignored)

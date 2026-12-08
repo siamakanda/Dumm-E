@@ -18,10 +18,15 @@ Dumm-E CLI automates exactly this, and nothing more:
 6. Create a rate deck named `[Carrier Trunk] MM/DD/YYYY` with **"Use LRN for billing" ticked**, store
    the API response, and upload the converted CSV(s) to that deck.
 7. After a successful upload, offer a **separate, explicit assignment step**: ask whether to assign
-   the deck to the trunk on a date (interactive date, pre-filled with the deck's effective date;
-   00:00 UTC). The job is queued in SQLite and an hourly worker (local Task Scheduler or VPS cron)
-   assigns it when due by PATCHing the trunk's `rate_deck_id`. `--list-assignments` and
-   `--cancel-assignment ID` manage the queue; re-scheduling a failed/cancelled job retries it.
+   the deck to the trunk on a date **and time** (both pre-filled and validated; the time is local
+   and converted once to UTC for storage). The job is queued in SQLite and a worker — running at a
+   configurable interval (5/10/15/20/30/60/120 min; Task Scheduler on Windows, a systemd user timer
+   on Linux, or cron) — assigns it when due by PATCHing the trunk's `rate_deck_id`.
+   `--list-assignments` and `--cancel-assignment ID` manage the queue; re-scheduling a failed/cancelled
+   job retries it. `--test-worker` self-checks the whole arrangement without changing anything.
+   A completed assignment can be **rolled back** from the panel, restoring the trunk's prior deck.
+   Failed assignments are listed in the Status panel and can be retried, so a silent failure is
+   impossible.
 
 There is **no email reader, no LLM, no web UI**. Dumm-E CLI stops after upload plus the optional
 scheduled assignment described above.
@@ -99,9 +104,13 @@ pipeline.py   offline orchestration: read -> prompt -> convert -> validate -> wr
 report.py     the run log
 publish.py    create/reuse the deck and upload the CSV(s)
 assignments.py  SQLite queue of scheduled assignments (status, retries, rollback snapshot)
-scheduling.py   assignment prompt: date pre-filled with the effective date -> queue
-worker.py     due worker: PATCH the trunk's rate_deck_id, retries, audit
-scheduler.py  install/remove the hourly Task Scheduler job (run.bat --run-scheduled)
+scheduling.py   assignment prompt: date + time (local, stored as UTC) -> queue
+worker.py     due worker: PATCH the trunk's rate_deck_id, retries, audit, rollback
+setup_check.py  cold-start gate: credentials + inbox, reported before any prompt
+scheduler.py  install/remove the worker at a chosen interval: schtasks on Windows, systemd on Linux
+worker_schedule.py  interval (5/10/15/20/30/60/120 min) -> schtasks args / systemd OnCalendar
+worker_check.py     read-only self-check: --test-worker proves the worker will actually fire
+systemd_timer.py  the Linux backend: generates + enables the .service/.timer units
 state.py      last-used UI choices (data/state.json)
 portal.py     switch portal JSON API client (ONLY place with endpoints)
 dumm_e.py     terminal CLI: argument parsing, wiring, exit code

@@ -104,7 +104,7 @@ def test_report_puts_the_title_first(capsys):
     print_report(TRUNK, "BTCL", None, conversion())
 
     lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
-    assert "Run summary" in lines[0]
+    assert "Run Summary" in lines[0]
 
 
 def test_report_fields_share_one_label_column(capsys):
@@ -137,3 +137,52 @@ def test_first_error_with_no_error_issue_still_explains(capsys):
     print_first_error([])
 
     assert "no files written" in capsys.readouterr().err
+
+# --- the converted-row preview ---------------------------------------------
+
+PREVIEW = [("1201200", "NANPA", "0.0012", "0.0012", "0.0012", "0", "12", "6", "", "")]
+
+
+def test_the_run_summary_shows_the_first_rows(capsys):
+    """A row count is not reviewable; the actual prefixes and rates are."""
+    print_report(TRUNK, "BTCL", "BTCL TNT 11/14/2026",
+                 conversion(rows=1, preview=list(PREVIEW)))
+
+    out = capsys.readouterr().out
+    assert "first rows" in out
+    assert "1201200" in out
+    assert "NANPA" in out
+
+
+def test_the_preview_is_capped_and_says_how_many_remain(capsys):
+    print_report(TRUNK, "BTCL", None, conversion(rows=500, preview=list(PREVIEW)))
+
+    assert "and 499 more" in capsys.readouterr().out
+
+
+def test_no_preview_means_no_preview_section(capsys):
+    print_report(TRUNK, "BTCL", None, conversion(rows=0))
+
+    assert "first rows" not in capsys.readouterr().out
+
+
+def test_the_preview_shows_init_and_increment(capsys):
+    print_report(TRUNK, "BTCL", None, conversion(rows=1, preview=list(PREVIEW)))
+
+    assert "12/6" in capsys.readouterr().out
+
+
+def test_pipeline_produces_a_preview_from_a_real_conversion(tmp_path):
+    """The preview must come from the converted frames, not be hand-set by the caller."""
+    from pipeline import convert_files
+
+    deck = tmp_path / "rates.csv"
+    deck.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+                    "1201200,0.001,0.001,12,6\n"
+                    "1201201,0.002,0.002,12,6\n", encoding="utf-8")
+
+    result = convert_files([deck], effective_date="11/14/2026", out_dir=tmp_path / "out")
+
+    assert len(result.preview) == 2
+    assert result.preview[0][0] == "1201200"
+    assert result.preview[0][1] == "NANPA"

@@ -254,4 +254,6 @@ def test_connect_migrates_an_old_schema(tmp_path):
         connection.close()
 
     assert "next_attempt_at" in columns
-    assert version == 1
+    assert "previous_captured" in columns
+    assert "rolled_back_at" in columns
+    assert version == 2

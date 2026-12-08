@@ -36,6 +36,9 @@ class Conversion:
     rows: int = 0
     merged: bool = False
     effective_date: str | None = None
+    # The first few converted rows, as template-ordered tuples, so the run summary can show the
+    # human what is actually about to be pushed to the switch instead of a bare row count.
+    preview: list[tuple[str, ...]] = field(default_factory=list)
 
 
 def build_deck_name(trunk_name: str, effective_date: str | None) -> str | None:

@@ -15,7 +15,7 @@ def print_report(trunk: dict, carrier_name: str, deck_name: str | None,
                  conversion: "Conversion") -> None:
     """What is about to happen: trunk, deck name, files, rows and every check."""
     g = console.glyphs
-    console.heading("Run summary")
+    console.heading("Run Summary")
 
     console.field("Trunk", console.bold(str(trunk["name"])), carrier_name)
     console.field("Deck name", deck_name or console.yellow("needs an effective date"))
@@ -29,7 +29,31 @@ def print_report(trunk: dict, carrier_name: str, deck_name: str | None,
         console.bullet(path.name)
     console.field("Rows", rows)
 
+    if not _print_preview(conversion):
+        # No preview was drawn, so keep the usual spacing before the checks section.
+        console.blank()
     _print_checks(conversion)
+
+
+def _print_preview(conversion: "Conversion") -> bool:
+    """Show the first few converted rows, so the human can see what is about to go live.
+
+    A row count is not reviewable; on live billing infrastructure the prefixes and rates are
+    the only part worth a human's eyes before the upload. Returns whether anything was drawn,
+    so the caller can keep the following section from colliding with it.
+    """
+    preview = getattr(conversion, "preview", None)
+    if not preview:
+        return False
+    console.blank()
+    console.line(f"{INDENT}{console.dim('first rows, exactly as uploaded:')}")
+    console.table(("PREFIX", "DEST", "INTER", "INTRA", "INDET", "INIT/INC"),
+                  ((row[0], row[1], row[2], row[3], row[4],
+                    f"{row[6]}/{row[7]}") for row in preview))
+    if conversion.rows > len(preview):
+        console.line(f"{INDENT}{INDENT}{console.dim(f'... and {conversion.rows - len(preview):,} more')}")
+    console.blank()
+    return True
 
 
 def _print_checks(conversion: "Conversion") -> None:

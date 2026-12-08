@@ -26,10 +26,13 @@ import requests
 
 import config
 import scheduler
+import setup_check
 import state
+import worker_check
+import worker_schedule
 from scheduling import schedule_after_upload
-from worker import report_results, run_due
-from dates import display_utc, require_date, to_iso
+from worker import report_results, report_rollback, rollback_job, run_due
+from dates import display_local, display_utc, require_date, require_time, to_iso
 from domain import MissingInput, UnknownLayout, build_deck_name, parse_billing_cycle
 from inputs import resolve_inputs, scan_folder
 import assignments
@@ -39,7 +42,7 @@ from prompting import ask_choice, ask_confirm, ask_secret, make_ask as _make_ask
 from publish import PublishResult, publish
 from report import print_first_error, print_report
 from trunks import choose_trunk
-from ui import INDENT, console
+from ui import INDENT, LABEL_WIDTH, console
 
 __all__ = ["main", "Portal", "_make_ask"]
 
@@ -51,7 +54,7 @@ MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Trunk Status", ("trunks",)),
     ("Deck History", ("history",)),
     ("Portal Login", ("login",)),
-    ("Hourly Worker", ("worker",)),
+    ("Worker Settings", ("worker",)),
     ("Open Folders", ("folders",)),
     ("Quit", ("quit",)),
 )
@@ -68,8 +71,10 @@ ASSIGNMENTS_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 WORKER_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Install worker", ("worker", "install")),
-    ("Remove worker", ("worker", "remove")),
+    ("Set Run Interval", ("worker", "interval")),
+    ("Test Worker", ("worker", "test")),
+    ("Install Worker", ("worker", "install")),
+    ("Remove Worker", ("worker", "remove")),
     ("Back", ("back",)),
 )
 
@@ -87,12 +92,13 @@ def main(argv: list[str] | None = None) -> int:
     ask = _make_ask()
 
     if args.menu or _wants_menu(argv):
-        console.banner("control panel")
         return _menu(ask)
 
     console.banner("scheduled assignments" if args.run_scheduled
                    else "carrier rate deck converter")
     try:
+        if _needs_setup(args, ask):
+            return 2
         return _dispatch(args, ask)
     except (MissingInput, UnknownLayout, ValueError, FileNotFoundError,
             RuntimeError, sqlite3.Error, requests.RequestException) as exc:
@@ -103,6 +109,45 @@ def main(argv: list[str] | None = None) -> int:
         console.blank()
         console.error("cancelled")
         return 130
+
+
+def _needs_setup(args: argparse.Namespace, ask) -> bool:
+    """Explain a missing portal login up front, and offer to fix it right there.
+
+    Only interactive conversion runs are gated: the worker, the queue commands and ``--menu``
+    all report their own errors and must not be blocked behind a prompt nobody is watching.
+    """
+    if not _is_interactive_conversion(args) or not setup_check.missing_credentials():
+        return False
+    _paint_setup()
+    try:
+        if ask_confirm(ask, "sign in to the portal now? (Y/n)", default=True):
+            _setup_login(ask)
+            return setup_check.missing_credentials()
+    except MissingInput:
+        return True
+    return True
+
+
+def _is_interactive_conversion(args: argparse.Namespace) -> bool:
+    """The one path that cannot work without credentials."""
+    return not any((args.install_scheduler, args.remove_scheduler, args.list_assignments,
+                    args.cancel_assignment is not None, args.run_scheduled, args.test_worker))
+
+
+def _paint_setup() -> None:
+    """Say exactly what is missing and where it goes - not a one-line error, later."""
+    checks = setup_check.check()
+    console.section("First Run Setup")
+    # Size the label column to the longest name: "Portal login" is wider than LABEL_WIDTH.
+    width = max(len(entry.name) for entry in checks) + 2
+    rows = [f"{console.dim(entry.name.ljust(width))}{_setup_value(entry)}" for entry in checks]
+    console.panel("Setup", rows)
+
+
+def _setup_value(entry) -> str:
+    paint = {"ok": console.green, "warn": console.yellow}.get(entry.level, console.red)
+    return paint(entry.detail)
 
 
 def _wants_menu(argv: list[str] | None) -> bool:
@@ -122,6 +167,8 @@ def _dispatch(args: argparse.Namespace, ask) -> int:
         return _cancel_assignment(args.cancel_assignment)
     if args.run_scheduled:
         return _run_scheduled()
+    if args.test_worker:
+        return _test_worker()
     _validate_cli_flags(args)
     return _convert_and_upload(args, ask)
 
@@ -145,10 +192,12 @@ def _convert_and_upload(args: argparse.Namespace, ask) -> int:
 
 
 def _menu(ask) -> int:
-    """Interactive control panel: run an action, then come back to the menu."""
+    """Interactive control panel: run an action, then come back to a freshly painted screen."""
     while True:
         try:
             state_now = _gather_state()
+            console.clear()
+            console.banner("control panel")
             _paint_status(state_now)
             labels = [label for label, _ in MENU]
             notes = [_menu_notes(state_now).get(action[0], "") for _, action in MENU]
@@ -156,7 +205,9 @@ def _menu(ask) -> int:
             action = {label: action for label, action in MENU}.get(chosen, ("quit",))
             if action[0] == "quit":
                 return 0
-            _run_action(action, ask, state_now)
+            if _run_action(action, ask, state_now):
+                # Hold the screen so a run log is readable before the next clear wipes it.
+                console.pause()
         except MissingInput as exc:
             console.blank()
             console.error(str(exc))
@@ -168,16 +219,19 @@ def _menu(ask) -> int:
                 RuntimeError, sqlite3.Error, requests.RequestException) as exc:
             console.blank()
             console.error(str(exc))
+            console.pause()
 
 
 def _gather_state() -> dict:
     """One checked snapshot of runtime state, so no hint on screen is hardcoded."""
     worker = scheduler.task_status()
     level, message = scheduler.worker_health(worker)
+    jobs = assignments.list_all()
     return {
         "files": len(scan_folder(Path(config.INBOX_DIR))),
-        "pending": sum(1 for row in assignments.list_all()
-                        if row["status"] in (assignments.PENDING, assignments.RUNNING)),
+        "pending": sum(1 for row in jobs
+                       if row["status"] in (assignments.PENDING, assignments.RUNNING)),
+        "failed": sum(1 for row in jobs if row["status"] == assignments.FAILED),
         "worker_text": _paint_health(level, message),
         "worker_level": level,
         "worker_message": message,
@@ -199,98 +253,167 @@ def _paint_health(level: str, message: str) -> str:
 def _menu_notes(state_now: dict) -> dict[str, str]:
     """The right-hand column, keyed by action so adding a menu row cannot shift the others."""
     return {
-        "convert": f"inbox: {state_now['files']} file(s)" if state_now["files"] else "",
-        "assignments": f"{state_now['pending']} pending" if state_now["pending"] else "",
-        "history": f"{state_now['decks']} created" if state_now["decks"] else "",
+        "convert": f"Inbox: {state_now['files']} file(s)" if state_now["files"] else "",
+        "assignments": _assignment_note(state_now),
+        "history": f"{state_now['decks']} Created" if state_now["decks"] else "",
         "worker": state_now["worker_text"],
     }
 
 
+def _assignment_note(state_now: dict) -> str:
+    """Pending count, plus failures first when there are any - they need the human."""
+    failed = state_now.get("failed") or 0
+    pending = state_now.get("pending") or 0
+    parts = []
+    if failed:
+        parts.append(f"{failed} Failed")
+    if pending:
+        parts.append(f"{pending} Pending")
+    return "  ".join(parts)
+
+
 def _paint_status(state_now: dict) -> None:
-    """Live state under the banner: what is waiting, and whether the worker is actually running."""
-    console.section("Status")
+    """Live state in a boxed panel: what is waiting, and whether the worker is actually running."""
+    worker = state_now.get("worker")
     files = state_now["files"]
     pending = state_now["pending"]
-    console.field("Inbox", console.bold(f"{files} file(s)") if files else console.dim("empty"))
-    console.field("Pending", console.bold(f"{pending} assignment(s)") if pending
-                  else console.dim("none"))
-    console.field("Worker", state_now["worker_text"])
-    worker = state_now.get("worker")
+    level = state_now.get("worker_level", "unknown")
+
+    rows = [
+        _status_row("Inbox", _count_value(files, "file(s)", "empty"), f"({files})"),
+        _status_row("Pending", _count_value(pending, "assignment(s)", "none"), f"({pending})"),
+        _status_row("Worker", _worker_line(level, state_now),
+                    console.badge(_badge_text(level), level)),
+    ]
+    failed = state_now.get("failed") or 0
+    if failed:
+        # A failed assignment is only recoverable if the human knows it happened.
+        rows.append(_status_row("Failed", console.red(f"{failed} assignment(s) need attention"),
+                                console.badge("FAIL", "fail")))
     if worker and worker.get("next_run"):
-        console.field("Next run", console.dim(_short_time(worker["next_run"])))
-    last_trunk = state_now["last_trunk"]
-    console.field("Last trunk", console.bold(str(last_trunk)) if last_trunk
-                  else console.dim("not chosen yet"))
+        rows.append(_status_row("Next Run", console.dim(_short_time(worker["next_run"])), ""))
+    last_trunk = state_now.get("last_trunk")
+    rows.append(_status_row("Last Trunk", console.bold(str(last_trunk)) if last_trunk
+                            else console.dim("not chosen yet"), ""))
     if worker and worker.get("interactive_only"):
-        console.line(f"{INDENT}{console.dim('worker only runs while you are logged in')}")
+        rows.append("")
+        rows.append(f"{console.cyan(console.glyphs.info)} "
+                    f"{console.dim('Worker only runs while you are logged in')}")
+    console.panel("Status", rows)
+
+
+def _count_value(count: int, noun: str, empty: str) -> str:
+    """``2 file(s)`` in bold, or a dim placeholder when the count is zero."""
+    return console.bold(f"{count} {noun}") if count else console.dim(empty)
+
+
+def _worker_line(level: str, state_now: dict) -> str:
+    """The health sentence with its glyph, coloured by level - the badge carries the verdict."""
+    return _paint_health(level, state_now.get("worker_message") or "unknown")
+
+
+def _status_row(label: str, value, right: str) -> str:
+    """``Label   value`` with the label column aligned and a counter or badge on the right."""
+    head = f"{console.dim(label.ljust(LABEL_WIDTH))}{value}"
+    return console.split_content(head, right) if right else head
+
+
+def _badge_text(level: str) -> str:
+    return {"ok": "OK", "warn": "WARN", "fail": "FAIL"}.get(level, "N/A")
 
 
 def _short_time(iso: str) -> str:
-    """ISO -> ``12/08/2026 01:00`` for the Next run line."""
-    try:
-        return dt.datetime.fromisoformat(iso).strftime("%m/%d/%Y %H:%M")
-    except ValueError:
-        return iso
+    """ISO -> ``12/08/2026 22:00`` in this machine's zone, for the Next Run line.
+
+    ``schtasks`` reports local time without a zone marker, systemd reports genuine UTC, and
+    ``display_local`` handles both without applying an offset twice.
+    """
+    return display_local(iso)
 
 
-def _run_action(action: tuple[str, ...], ask, state_now: dict) -> None:
-    """Dispatch one panel action; a submenu loops until Back."""
+def _run_action(action: tuple[str, ...], ask, state_now: dict) -> bool:
+    """Dispatch one panel action; returns True when it printed something worth reading."""
     name = action[0]
     if name == "convert":
-        _convert_menu(ask, state_now)
-    elif name == "assignments":
-        _submenu(ask, "Scheduled Assignments", ASSIGNMENTS_MENU)
-    elif name == "run_due":
+        return _convert_menu(ask, state_now)
+    if name == "assignments":
+        return _submenu(ask, "Scheduled Assignments", ASSIGNMENTS_MENU)
+    if name == "run_due":
         _run_due_now(ask)
-    elif name == "trunks":
+        return True
+    if name == "trunks":
         _trunk_status()
-    elif name == "history":
+        return True
+    if name == "history":
         _deck_history()
-    elif name == "login":
+        return True
+    if name == "login":
         _setup_login(ask)
-    elif name == "worker":
-        _submenu(ask, "Hourly Worker", WORKER_MENU)
-    elif name == "folders":
-        _submenu(ask, "Open Folders", FOLDERS_MENU)
+        return True
+    if name == "worker":
+        return _submenu(ask, "Worker Settings", WORKER_MENU)
+    if name == "folders":
+        return _submenu(ask, "Open Folders", FOLDERS_MENU)
+    return False
 
 
-def _submenu(ask, title: str, items: tuple[tuple[str, tuple[str, ...]], ...]) -> None:
+def _submenu(ask, title: str, items: tuple[tuple[str, tuple[str, ...]], ...]) -> bool:
     """A nested panel. An action drops back to the parent so the status repaints; Back does too."""
     labels = [label for label, _ in items]
     chosen = ask_choice(ask, title, labels)
     action = {label: action for label, action in items}.get(chosen, ("back",))
-    if action[0] != "back":
-        _perform(action, ask)
+    if action[0] == "back":
+        return False
+    return _perform(action, ask)
 
 
-def _perform(action: tuple[str, ...], ask) -> None:
-    """The leaf actions reachable from a submenu."""
+def _perform(action: tuple[str, ...], ask) -> bool:
+    """The leaf actions reachable from a submenu; True when it printed something."""
     key, verb = action[0], (action[1] if len(action) > 1 else "")
     if key == "assignments":
         _manage_assignments(ask)
-    elif key == "worker":
-        if verb == "install":
-            _install_scheduler()
-        elif verb == "remove" and ask_confirm(ask, "remove the hourly worker? (y/N)",
-                                              default=False):
-            _remove_scheduler()
-    elif key == "folders":
+        return True
+    if key == "worker":
+        return _worker_action(verb, ask)
+    if key == "folders":
         target = {"inbox": config.INBOX_DIR, "converted": config.CONVERTED_DIR,
                   "processed": config.PROCESSED_DIR, "logs": config.ROOT / "logs"}.get(verb)
         if target is not None:
             _open_folder(target)
+            return True
+    return False
 
 
-def _convert_menu(ask, state_now: dict) -> None:
+def _worker_action(verb: str, ask) -> bool:
+    """Set the interval, run the self-check, or install/remove the worker."""
+    if verb == "interval":
+        _set_interval(ask)
+        return True
+    if verb == "test":
+        _test_worker()
+        return True
+    if verb == "install":
+        _install_scheduler()
+        return True
+    if verb == "remove" and ask_confirm(ask, "remove the worker? (y/N)", default=False):
+        _remove_scheduler()
+        return True
+    return False
+
+
+def _convert_menu(ask, state_now: dict) -> bool:
     """Convert & Upload Ratedeck: the inbox is the default, or point at your own files."""
     labels = [label for label, _ in CONVERT_MENU]
-    notes = [f"inbox: {state_now['files']} file(s)" if state_now["files"] else "", "", ""]
+    notes = [f"Inbox: {state_now['files']} file(s)" if state_now["files"] else "", "", ""]
     chosen = ask_choice(ask, "Convert & Upload Ratedeck", labels, notes=notes)
     action = {label: action for label, action in CONVERT_MENU}.get(chosen, ("back",))
     if action[1] == "inbox":
         _dispatch(_parse_args([]), ask)
-    elif action[1] == "files":
+        return True
+    if action[1] == "files":
         _choose_files(ask)
+        return True
+    return False
 
 
 def _trunk_status() -> None:
@@ -303,7 +426,7 @@ def _trunk_status() -> None:
         trunks = [t for t in portal.list_trunks() if t.get("name")]
         decks = {d["deck_id"]: d.get("status") for d in portal.list_decks()}
     if not trunks:
-        console.ok("no trunks on the portal")
+        console.ok("No trunks on the portal")
         return
 
     rows = []
@@ -319,7 +442,7 @@ def _trunk_status() -> None:
             assigned = console.green(f"#{deck_id} live")
         rows.append((_short(trunk["name"], 30), str(trunk.get("tech_prefix") or "-"), assigned))
 
-    console.section("Trunk status")
+    console.section("Trunk Status")
     console.table(("TRUNK", "PREFIX", "ASSIGNED DECK"), rows)
     broken = sum(1 for trunk in trunks
                  if trunk.get("rate_deck_id") and trunk["rate_deck_id"] not in decks)
@@ -348,9 +471,9 @@ def _deck_history() -> None:
     """Recently created decks, newest last, straight from the switch's own responses."""
     records = _deck_records()[-10:]
     if not records:
-        console.ok("no decks created yet")
+        console.ok("No Decks Created Yet")
         return
-    console.section("Deck history")
+    console.section("Deck History")
     console.table(
         ("ID", "DECK", "LEGACY"),
         ((str(r.get("id", "?")), _short(r.get("name", "?"), 40),
@@ -410,11 +533,16 @@ def _ask_until(ask, question: str, transform, *, default: str = "", secret: bool
 
 
 def _open_folder(folder) -> int:
-    """Open a folder in Explorer so a non-technical user can find their files."""
+    """Open the folder in the host's file manager; print the path when there isn't one.
+
+    On a server there is usually no desktop to open, so the path is the honest answer.
+    """
     target = Path(folder)
     target.mkdir(parents=True, exist_ok=True)
-    if os.name == "nt":
-        subprocess.run(["explorer", str(target)], check=False)
+    opener = "explorer" if os.name == "nt" else "xdg-open"
+    if shutil.which(opener):
+        subprocess.run([opener, str(target)], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         console.field("Folder", str(target))
     return 0
@@ -426,26 +554,158 @@ def _assignment_option(row) -> str:
 
 
 def _manage_assignments(ask) -> int:
-    """Stay in the queue: cancel one, repaint, and keep going until the human says Back."""
+    """Stay in the queue: act on one job, repaint, keep going until the human says Back."""
     while True:
         _list_assignments()
-        rows = [row for row in assignments.list_all()
-                if row["status"] in (assignments.PENDING, assignments.RUNNING)]
+        rows = [row for row in assignments.list_all() if _is_actionable(row)]
         if not rows:
+            console.blank()
+            console.ok("nothing pending, failed or reversible")
             return 0
         options = [_assignment_option(row) for row in rows] + ["Back"]
-        chosen = ask_choice(ask, "cancel which assignment?", options)
+        chosen = ask_choice(ask, "which assignment?", options)
         if chosen == "Back" or chosen not in options:
             return 0
         row = rows[options.index(chosen)]
-        if ask_confirm(ask, f"cancel assignment {row['id']}? (y/N)", default=False):
-            _cancel_assignment(row["id"])
+        _assignment_actions(row, ask)
+
+
+def _is_actionable(row) -> bool:
+    """Pending/running can be cancelled, failed can be retried, done can be rolled back."""
+    return (row["status"] in (assignments.PENDING, assignments.RUNNING, assignments.FAILED)
+            or _is_rollbackable(row))
+
+
+def _is_rollbackable(row) -> bool:
+    return (row["status"] == assignments.DONE
+            and not row.get("rolled_back_at")
+            and int(row.get("previous_captured") or 0) == 1)
+
+
+def _assignment_actions(row, ask) -> None:
+    """Offer only the actions that make sense for this job's current state."""
+    actions = _actions_for(row)
+    if not actions:
+        console.blank()
+        console.field("Job", console.dim(f"#{row['id']} needs no action"))
+        return
+    chosen = ask_choice(ask, f"job #{row['id']} - what now?", [label for label, _ in actions])
+    action = dict(actions).get(chosen)
+    if action is None:
+        return
+    action(row, ask)
+
+
+def _actions_for(row) -> list[tuple[str, object]]:
+    """The menu for one job. ``failed`` jobs can be retried, ``done`` ones reversed."""
+    status = row["status"]
+    if status in (assignments.PENDING, assignments.RUNNING):
+        return [("Cancel it", _cancel_action)]
+    if status == assignments.FAILED:
+        return [("Retry it", _retry_action), ("Cancel it", _cancel_action)]
+    if _is_rollbackable(row):
+        target = row.get("previous_deck_id")
+        restore = f"deck #{target}" if target is not None else "no deck"
+        return [(f"Roll back to {restore}", _rollback_action)]
+    return []
+
+
+def _cancel_action(row, ask) -> None:
+    if ask_confirm(ask, f"cancel assignment {row['id']}? (y/N)", default=False):
+        _cancel_assignment(row["id"])
+
+
+def _retry_action(row, ask) -> None:
+    """Reset a failed job so the next worker run tries it again."""
+    if ask_confirm(ask, f"retry assignment {row['id']}? (y/N)", default=False):
+        _retry_assignment(row)
+
+
+def _rollback_action(row, ask) -> None:
+    target = row.get("previous_deck_id")
+    restore = f"deck #{target}" if target is not None else "no deck at all"
+    if ask_confirm(ask, f"put '{row['trunk_name']}' back on {restore}? (y/N)", default=False):
+        with Portal() as portal:
+            result = rollback_job(portal, row["id"])
+        report_rollback(result)
+
+
+def _retry_assignment(row) -> int:
+    """Re-queue a failed job with the same deck, trunk and run time."""
+    job_id = assignments.schedule(
+        deck_id=int(row["deck_id"]), deck_name=str(row["deck_name"] or ""),
+        trunk_id=int(row["trunk_id"]), trunk_name=str(row["trunk_name"] or ""),
+        run_at=str(row["run_at"]),
+    )
+    console.ok(f"assignment {job_id} queued again - the worker will retry it")
+    return 0
 
 
 def _install_scheduler() -> int:
-    scheduler.install()
-    console.ok("installed the hourly worker")
+    minutes = scheduler.configured_interval()
+    scheduler.install(minutes)
+    console.ok(f"installed the worker - {worker_schedule.label(minutes)}")
     return 0
+
+
+def _set_interval(ask) -> int:
+    """Pick the worker interval from the allowed slots, then reinstall so it takes effect."""
+    current = scheduler.configured_interval()
+    slots = list(config.WORKER_INTERVAL_SLOTS)
+    labels = [worker_schedule.menu_label(minutes) +
+              ("  (current)" if minutes == current else "") for minutes in slots]
+    chosen = ask_choice(ask, "worker run interval", labels)
+    if chosen not in labels:
+        return 0
+    minutes = slots[labels.index(chosen)]
+    scheduler.save_interval(minutes)
+    console.ok(f"interval set to {worker_schedule.label(minutes)}")
+    if scheduler.installed():
+        scheduler.install(minutes)
+        console.ok("reinstalled the worker with the new interval")
+    else:
+        console.field("Worker", console.dim("not installed - the interval applies when you install it"))
+    return 0
+
+
+def _test_worker() -> int:
+    """The read-only self-check: prove the worker will fire, without touching the switch."""
+    checks = []
+    try:
+        checks = worker_check.run()
+    except Exception as exc:  # noqa: BLE001 - a broken check must report, not crash the panel
+        console.fail(f"self-check could not run: {exc}")
+        return 1
+
+    console.section("Worker Self-Check")
+    width = max(len(check.name) for check in checks) + 2
+    rows = [_check_row(check, width) for check in checks]
+    console.panel("Checks", rows)
+    failed = worker_check.failures(checks)
+    if failed:
+        console.blank()
+        console.fail(f"{len(failed)} check(s) failed - the worker will not run correctly")
+        return 1
+    console.blank()
+    console.ok("the worker is wired correctly")
+    return 0
+
+
+def _check_row(check, width: int) -> str:
+    """Name on the left, verdict in colour, badge pinned right - never let them collide."""
+    head = f"{console.dim(check.name.ljust(width))}{_check_value(check)}"
+    return console.split_content(head, _check_badge(check.level))
+
+
+def _check_value(check) -> str:
+    paint = {"ok": console.green, "warn": console.yellow,
+             "fail": console.red}.get(check.level, console.dim)
+    return paint(check.detail)
+
+
+def _check_badge(level: str) -> str:
+    text = {"ok": "OK", "warn": "WARN", "fail": "FAIL"}.get(level, "INFO")
+    return console.badge(text, level)
 
 
 def _remove_scheduler() -> int:
@@ -458,9 +718,9 @@ def _run_due_now(ask) -> int:
     """Show what is due and assign it only after confirmation."""
     due = assignments.due(assignments.now_utc())
     if not due:
-        console.ok("no assignments are due")
+        console.ok("No assignments are due")
         return 0
-    console.section("Due now")
+    console.section("Due Now")
     for job in due:
         console.bullet(f"deck {job['deck_id']} -> '{job['trunk_name']}'  "
                        f"{console.dim(display_utc(job['run_at']))}")
@@ -475,9 +735,9 @@ def _list_assignments() -> int:
     """Show the queue so a wrong schedule is visible before it fires."""
     rows = assignments.list_all()
     if not rows:
-        console.ok("no scheduled assignments")
+        console.ok("No Scheduled Assignments")
         return 0
-    console.section("Scheduled assignments")
+    console.section("Scheduled Assignments")
     console.table(
         ("ID", "RUN AT (UTC)", "STATUS", "DECK", "TRUNK"),
         (_assignment_cells(row) for row in rows),
@@ -530,6 +790,10 @@ def _validate_cli_flags(args: argparse.Namespace) -> None:
         to_iso(args.effective_date)
     if args.assign_date:
         require_date(args.assign_date)
+    if args.assign_time:
+        if not args.assign_date:
+            raise ValueError("--assign-time needs --assign-date")
+        require_time(args.assign_time)
     if args.assign_now and args.assign_date:
         raise ValueError("use either --assign-now or --assign-date, not both")
     if args.no_assign and (args.assign_now or args.assign_date):
@@ -577,6 +841,7 @@ def _run_and_schedule(portal, trunk: dict, carrier: str, conversion, ask,
         effective_date=conversion.effective_date,
         ask=ask,
         assign_date=args.assign_date,
+        assign_time=args.assign_time,
         assign_now=args.assign_now,
     )
     return result
@@ -616,7 +881,7 @@ def _archive_sources(paths: list[Path]) -> None:
         shutil.move(str(source), str(dest))
         moved.append(dest.name)
     if moved:
-        console.field("Archived", f"{len(moved)} file(s) -> {target.name}\\")
+        console.field("Archived", f"{len(moved)} file(s) -> {target.name}{os.sep}")
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -630,12 +895,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--effective-date", help="effective date, e.g. 11/14/2026")
     parser.add_argument("--billing-cycle", help="init/increment, e.g. 12/6 (prompted if missing)")
     parser.add_argument("--assign-date", help="schedule the assignment for this date, e.g. 12/01/2026")
+    parser.add_argument("--assign-time",
+                        help="local time for --assign-date, e.g. 22:00 (00:00 if omitted)")
     parser.add_argument("--assign-now", action="store_true",
                         help="assign the deck immediately after upload, no prompt")
     parser.add_argument("--no-assign", action="store_true",
                         help="stop after upload and never schedule an assignment")
     parser.add_argument("--run-scheduled", action="store_true",
                         help="worker mode: assign every due deck and exit")
+    parser.add_argument("--test-worker", action="store_true",
+                        help="self-check the worker (scheduler, schedule, queue, login) and exit")
     parser.add_argument("--menu", action="store_true",
                         help="show the interactive control panel")
     parser.add_argument("--install-scheduler", action="store_true",
