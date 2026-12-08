@@ -7,7 +7,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import assignments
 from scheduling import schedule_after_upload
-from worker import run_due
+from worker import report_results, run_due
 import config
 from ui import console
 
@@ -301,3 +301,60 @@ def test_worker_reclaims_stale_running_job():
     assert len(results) == 1
     assert results[0]["status"] == assignments.DONE
     assert portal.assigned == [(87, 412)]
+
+
+# --- reload_pushed on assignment ------------------------------------------
+#
+# A trunk PATCH can succeed while the switch reports it did not push a reload, meaning the trunk
+# still serves the old deck. The assignment is done either way, but the warning must appear.
+
+class ReloadPortal(FakePortal):
+    def __init__(self, reload_pushed, **kwargs):
+        super().__init__(**kwargs)
+        self.reload_pushed = reload_pushed
+
+    def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False, trunk=None):
+        self.assigned.append((trunk_id, deck_id))
+        self.trunk = {**self.trunk, "rate_deck_id": deck_id}
+        return {"id": trunk_id, "rate_deck_id": deck_id,
+                "reload_pushed": self.reload_pushed}
+
+
+def run_due_with(portal, now="2026-12-02T00:00:00Z"):
+    """Process the queue the way the worker does: run, then report each result.
+
+    ``run_due`` only returns results; ``report_results`` is what prints them, so a test about
+    printed warnings has to go through both.
+    """
+    assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+                         run_at="2026-12-01T00:00:00Z")
+    results = run_due(portal, now=now)
+    report_results(results)
+    return results
+
+
+def test_an_assignment_without_a_reload_warns(capsys):
+    results = run_due_with(ReloadPortal(reload_pushed=False))
+
+    assert results[0]["status"] == assignments.DONE
+    assert "did not push a reload" in capsys.readouterr().out
+
+
+def test_a_pushed_reload_is_silent_on_assignment(capsys):
+    run_due_with(ReloadPortal(reload_pushed=True))
+
+    assert "did not push a reload" not in capsys.readouterr().out
+
+
+def test_the_result_records_what_the_switch_reported():
+    results = run_due_with(ReloadPortal(reload_pushed=False))
+
+    assert results[0]["reload_pushed"] is False
+
+
+def test_the_audit_keeps_the_response_with_its_reload_flag():
+    run_due_with(ReloadPortal(reload_pushed=False))
+
+    lines = pathlib.Path(config.ASSIGNMENTS_AUDIT).read_text(encoding="utf-8").splitlines()
+    record = json.loads(lines[-1])
+    assert record["response"]["reload_pushed"] is False

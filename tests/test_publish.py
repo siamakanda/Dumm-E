@@ -470,3 +470,72 @@ def test_a_two_row_file_with_one_wrapping_row_passes(tmp_path):
 
     assert result.exit_code == 0
     assert result.partial is False
+
+
+# --- reload_pushed: is the change actually live? ---------------------------
+#
+# The switch accepts a deck/assignment and separately reports whether it pushed a reload. Without
+# that push the change is stored but not in effect, so every surface would say "done" while the
+# old rates keep billing. Only an explicit False warns - absent means "we do not know".
+
+_ABSENT = object()
+
+
+class ReloadPortal(FakePortal):
+    """Creates the deck with a chosen ``reload_pushed`` value (or omits the field)."""
+
+    def __init__(self, reload_pushed, **kwargs):
+        super().__init__(**kwargs)
+        self.reload_pushed = reload_pushed
+
+    def create_rate_deck(self, name, *, description="", lrn_billing=True, **_):
+        self.created.append({"name": name, "description": description, "lrn": lrn_billing})
+        response = {"id": 199, "name": name}
+        if self.reload_pushed is not _ABSENT:
+            response["reload_pushed"] = self.reload_pushed
+        return response
+
+
+def test_a_missing_reload_warns_on_create(tmp_path, capsys):
+    code = run(ReloadPortal(False), conversion(tmp_path))
+
+    assert "did not push a reload" in capsys.readouterr().out
+    assert code == 0          # not a failure: the deck exists
+
+
+def test_the_result_marks_a_pending_reload(tmp_path):
+    result = publish(ReloadPortal(False), deck_name="D", carrier_name="C", trunk_name="T",
+                     conversion=conversion(tmp_path), ask=answer("r"))
+
+    assert result.reload_pending is True
+    assert result.exit_code == 0
+
+
+def test_a_pushed_reload_is_silent(tmp_path, capsys):
+    run(ReloadPortal(True), conversion(tmp_path))
+
+    assert "did not push a reload" not in capsys.readouterr().out
+
+
+def test_an_absent_reload_field_is_unknown_not_a_warning(tmp_path, capsys):
+    """An older or newer API than we know must not be reported as a failure."""
+    run(ReloadPortal(_ABSENT), conversion(tmp_path))
+
+    assert "did not push a reload" not in capsys.readouterr().out
+
+
+def test_a_reused_deck_reports_no_pending_reload(tmp_path):
+    """Reuse creates nothing, so there is no creation response to read."""
+    result = publish(FakePortal(existing=55), deck_name="D", carrier_name="C", trunk_name="T",
+                     conversion=conversion(tmp_path), ask=answer("r"))
+
+    assert result.reload_pending is False
+
+
+def test_reload_not_pushed_only_matches_an_explicit_false():
+    from publish import reload_not_pushed
+
+    assert reload_not_pushed({"reload_pushed": False}) is True
+    assert reload_not_pushed({"reload_pushed": True}) is False
+    assert reload_not_pushed({}) is False
+    assert reload_not_pushed({"reload_pushed": None}) is False

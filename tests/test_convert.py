@@ -9,6 +9,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 from cleaner import read_clean
+from domain import UnknownLayout
 from mapper import TEMPLATE_COLUMNS, normalize_prefix, parse_effective_date, to_template
 from validator import has_errors, validate
 
@@ -303,19 +304,71 @@ def test_cleaner_reads_utf16_csv(tmp_path):
     assert frame.iloc[0]["Prefix"] == "1201200"
 
 
-def test_cleaner_reads_the_largest_sheet(tmp_path, capsys):
+def _two_sheet_book(tmp_path):
+    """A workbook with a cover sheet and a rates sheet - genuinely ambiguous."""
     path = tmp_path / "deck.xlsx"
     with pd.ExcelWriter(path) as writer:
         pd.DataFrame([["Notes"], ["see rates tab"]]).to_excel(
             writer, sheet_name="cover", header=False, index=False)
         pd.DataFrame([["Prefix", "Inter Rate", "Intra Rate"], ["1201200", "0.001", "0.001"]]).to_excel(
             writer, sheet_name="rates", header=False, index=False)
+    return path
 
-    frame = read_clean(path)
 
+def test_cleaner_asks_which_sheet_when_there_are_several(tmp_path):
+    """Two non-empty sheets is an ambiguity the file cannot settle; ask, never guess."""
+    path = _two_sheet_book(tmp_path)
+    asked = {}
+
+    def pick(what, candidates):
+        asked["what"] = what
+        asked["candidates"] = candidates
+        return "rates"
+
+    frame = read_clean(path, pick=pick)
+
+    assert asked["candidates"] == ["cover", "rates"]
+    assert "sheet" in asked["what"]
     assert list(frame.columns) == ["Prefix", "Inter Rate", "Intra Rate"]
     assert len(frame) == 1
-    assert "largest" in capsys.readouterr().out
+
+
+def test_cleaner_stops_on_several_sheets_without_a_chooser(tmp_path):
+    """Headless: stop and show the human, per AGENTS.md section 2."""
+    path = _two_sheet_book(tmp_path)
+
+    with pytest.raises(UnknownLayout, match="cover"):
+        read_clean(path)
+
+
+def test_cleaner_uses_the_chosen_sheet_not_the_largest(tmp_path):
+    """The human may deliberately pick the smaller sheet; their answer wins."""
+    path = _two_sheet_book(tmp_path)
+
+    frame = read_clean(path, pick=lambda _what, _c: "cover")
+
+    assert list(frame.columns) != ["Prefix", "Inter Rate", "Intra Rate"]
+
+
+def test_cleaner_rejects_a_chooser_answer_outside_the_candidates(tmp_path):
+    path = _two_sheet_book(tmp_path)
+
+    with pytest.raises(UnknownLayout, match="not one of"):
+        read_clean(path, pick=lambda _what, _c: "nonsense")
+
+
+def test_a_single_sheet_workbook_never_asks(tmp_path):
+    """The common case must not gain a prompt: one sheet is not ambiguous."""
+    path = tmp_path / "one.xlsx"
+    with pd.ExcelWriter(path) as writer:
+        pd.DataFrame([["Prefix", "Inter Rate"], ["1201200", "0.001"]]).to_excel(
+            writer, sheet_name="only", header=False, index=False)
+    asked = []
+
+    frame = read_clean(path, pick=lambda what, cands: asked.append(what) or cands[0])
+
+    assert asked == []
+    assert list(frame.columns) == ["Prefix", "Inter Rate"]
 
 
 # --- hardening: validator --------------------------------------------------
@@ -355,3 +408,72 @@ def test_rate_headers_with_rate_suffix():
     assert out.iloc[0]["intra_rate"] == "0.00162"
     assert out.iloc[0]["indeterminate_rate"] == "0.00162"
     assert out.iloc[0]["effective_date"] == "2026-11-12"
+
+
+# --- ambiguous zips --------------------------------------------------------
+
+def _zip_with(tmp_path, members):
+    """A zip holding each ``name -> text`` pair."""
+    archive = tmp_path / "deck.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for name, text in members.items():
+            zf.writestr(name, text)
+    return archive
+
+
+def _rates_csv(prefix="1201200"):
+    return f"Prefix,Inter Rate,Intra Rate\n{prefix},0.001,0.001\n"
+
+
+def test_a_two_file_zip_asks_which_one(tmp_path):
+    """Two CSVs in a zip is an ambiguity; guessing the first could upload the wrong deck."""
+    archive = _zip_with(tmp_path, {"a.csv": _rates_csv("1201200"),
+                                   "b.csv": _rates_csv("1301300")})
+    asked = {}
+
+    def pick(what, candidates):
+        asked["candidates"] = list(candidates)
+        return "b.csv"
+
+    frame = read_clean(archive, pick=pick)
+
+    assert asked["candidates"] == ["a.csv", "b.csv"]
+    assert frame.iloc[0]["Prefix"] == "1301300"     # the chosen file, not the first
+
+
+def test_a_two_file_zip_stops_without_a_chooser(tmp_path):
+    """Headless must stop and name the candidates, never pick one silently."""
+    archive = _zip_with(tmp_path, {"a.csv": _rates_csv(), "b.csv": _rates_csv()})
+
+    with pytest.raises(UnknownLayout, match="a.csv"):
+        read_clean(archive)
+
+
+def test_a_single_file_zip_never_asks(tmp_path):
+    archive = _zip_with(tmp_path, {"only.csv": _rates_csv()})
+    asked = []
+
+    frame = read_clean(archive, pick=lambda what, cands: asked.append(what) or cands[0])
+
+    assert asked == []
+    assert frame.iloc[0]["Prefix"] == "1201200"
+
+
+def test_a_zip_chooser_answer_outside_the_members_raises(tmp_path):
+    archive = _zip_with(tmp_path, {"a.csv": _rates_csv(), "b.csv": _rates_csv()})
+
+    with pytest.raises(UnknownLayout, match="not one of"):
+        read_clean(archive, pick=lambda _what, _c: "c.csv")
+
+
+def test_macos_metadata_is_not_counted_as_a_candidate(tmp_path):
+    """The __MACOSX entries must not make a one-deck zip look ambiguous."""
+    archive = _zip_with(tmp_path, {
+        "only.csv": _rates_csv(),
+        "__MACOSX/._only.csv": "junk",
+    })
+    asked = []
+
+    read_clean(archive, pick=lambda what, cands: asked.append(cands) or cands[0])
+
+    assert asked == []

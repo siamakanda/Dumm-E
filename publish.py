@@ -32,6 +32,9 @@ class PublishResult:
     # True when the switch accepted fewer rates than we sent. The deck is deliberately left in
     # place: it is not empty, and deleting it would destroy the evidence of the partial import.
     partial: bool = False
+    # True when the switch explicitly reported it did not push a reload, so the change is stored
+    # but may not be live. Not a failure: the deck exists, and a re-run would duplicate it.
+    reload_pending: bool = False
 
 
 @dataclass
@@ -59,7 +62,7 @@ def publish(portal, *, deck_name: str, carrier_name: str, trunk_name: str,
         console.blank()
         console.field("Result", console.yellow("aborted - no duplicate deck created"))
         return PublishResult(0)
-    deck_id, created = target
+    deck_id, created, reload_pending = target
 
     outcome = _upload_all(portal, deck_id, conversion.written_paths)
     if outcome.failures:
@@ -68,7 +71,7 @@ def publish(portal, *, deck_name: str, carrier_name: str, trunk_name: str,
                                             f"{'s' * (outcome.failures != 1)}"))
         if created:
             remove_orphan(portal, deck_id, deck_name)
-        return PublishResult(1, deck_id, created)
+        return PublishResult(1, deck_id, created, reload_pending=reload_pending)
 
     if outcome.partial:
         # The switch said "ok" but took fewer rates than we sent. That is not success: the deck
@@ -78,19 +81,20 @@ def publish(portal, *, deck_name: str, carrier_name: str, trunk_name: str,
                                             f"than sent"))
         console.line(f"{INDENT}{console.dim('the deck was kept so the missing rates can be '
                                             'investigated - nothing was archived')}")
-        return PublishResult(1, deck_id, created, partial=True)
+        return PublishResult(1, deck_id, created, partial=True,
+                             reload_pending=reload_pending)
 
     console.blank()
     console.field("Result", console.green(f"{console.glyphs.ok} done"))
-    return PublishResult(0, deck_id, created)
+    return PublishResult(0, deck_id, created, reload_pending=reload_pending)
 
 
 # --------------------------------------------------------------------------- #
 # deck                                                                         #
 # --------------------------------------------------------------------------- #
 def _reuse_or_create(portal, deck_name: str, carrier_name: str, trunk_name: str,
-                     ask: "Ask", file_count: int) -> tuple[int, bool] | None:
-    """``(deck_id, created)``, or ``None`` when the human aborts on an existing name."""
+                     ask: "Ask", file_count: int) -> tuple[int, bool, bool] | None:
+    """``(deck_id, created, reload_pending)``, or ``None`` when the human aborts."""
     existing = portal.find_deck_id(deck_name)
     if existing is not None:
         console.warn(f"deck '{deck_name}' already exists (id {existing})")
@@ -107,7 +111,7 @@ def _reuse_or_create(portal, deck_name: str, carrier_name: str, trunk_name: str,
         if not reuse:
             return None
         console.field("Deck", console.bold(f"reusing {existing}"))
-        return existing, False
+        return existing, False, False
 
     response = portal.create_rate_deck(
         deck_name,
@@ -118,7 +122,25 @@ def _reuse_or_create(portal, deck_name: str, carrier_name: str, trunk_name: str,
     store_response(response)
     console.ok(f"created deck {deck_id} {console.dim(console.glyphs.dot)} "
                f"{response.get('name', deck_name)}")
-    return deck_id, True
+    pending = reload_not_pushed(response)
+    if pending:
+        warn_reload_pending("deck")
+    return deck_id, True, pending
+
+
+def reload_not_pushed(response: dict) -> bool:
+    """True only when the switch explicitly said it did not push a reload.
+
+    ``reload_pushed`` is how the switch reports whether the change is live. Absent means newer
+    or older API than we know - unknown, not a failure - so only an explicit ``False`` counts.
+    """
+    return response.get("reload_pushed") is False
+
+
+def warn_reload_pending(what: str) -> None:
+    """Say that the change is stored but may not be in effect. Never silently ignore it."""
+    console.warn(f"the switch did not push a reload for this {what} - "
+                 f"the change may not be live yet")
 
 
 def remove_orphan(portal, deck_id: int, deck_name: str) -> None:

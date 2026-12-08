@@ -14,12 +14,18 @@ import re
 import zipfile
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Callable
 
 import pandas as pd
 
+from domain import UnknownLayout
 from ui import console
 
 log = logging.getLogger(__name__)
+
+# ``(what, candidates) -> chosen``: settles an ambiguous zip member or workbook sheet. Supplied by
+# the caller so this module never imports prompting, and stays unit-testable without a terminal.
+Chooser = Callable[[str, list[str]], str]
 
 ARCHIVE_SUFFIXES = (".csv", ".xlsx", ".xls")
 EXCEL_SUFFIXES = (".xlsx", ".xls")
@@ -80,7 +86,7 @@ def _rows_from_csv(raw: bytes) -> list[list[str]]:
     return [[_cell(c) for c in row] for row in csv.reader(io.StringIO(text))]
 
 
-def _rows_from_excel(raw: bytes) -> list[list[str]]:
+def _rows_from_excel(raw: bytes, pick: "Chooser | None" = None) -> list[list[str]]:
     book = pd.read_excel(io.BytesIO(raw), dtype=str, header=None, keep_default_na=False,
                          sheet_name=None)
     if isinstance(book, dict):                      # one frame per sheet
@@ -88,19 +94,19 @@ def _rows_from_excel(raw: bytes) -> list[list[str]]:
         if not sheets:
             return []
         if len(sheets) > 1:
-            picked = max(sheets, key=lambda item: (len(item[1].index), len(item[1].columns)))[0]
-            log.warning("workbook has %d non-empty sheets; reading the largest (%s)",
-                        len(sheets), picked)
-            console.warn(f"workbook has {len(sheets)} non-empty sheets; reading the largest ({picked})")
-        frame = max(sheets, key=lambda item: (len(item[1].index), len(item[1].columns)))[1]
+            chosen = _choose("sheet", [name for name, _ in sheets], pick)
+            return [[_cell(c) for c in row]
+                    for row in book[chosen].itertuples(index=False, name=None)]
+        frame = sheets[0][1]
     else:
         frame = book
     return [[_cell(c) for c in row] for row in frame.itertuples(index=False, name=None)]
 
 
-def _rows_from_bytes(raw: bytes, name: str) -> list[list[str]]:
+def _rows_from_bytes(raw: bytes, name: str,
+                     pick: "Chooser | None" = None) -> list[list[str]]:
     if name.lower().endswith(EXCEL_SUFFIXES):
-        return _rows_from_excel(raw)
+        return _rows_from_excel(raw, pick)
     return _rows_from_csv(raw)
 
 
@@ -111,16 +117,33 @@ def _is_usable_zip_member(name: str) -> bool:
     return path.suffix.lower() in ARCHIVE_SUFFIXES
 
 
-def _rows_from_zip(path: Path) -> list[list[str]]:
-    """Return the rows of the (first) CSV/XLSX member inside a zip."""
+def _rows_from_zip(path: Path, pick: "Chooser | None" = None) -> list[list[str]]:
+    """Return the rows of the CSV/XLSX member inside a zip, asking when there is more than one."""
     with zipfile.ZipFile(path) as zf:
         members = [m for m in zf.namelist() if _is_usable_zip_member(m)]
         if not members:
             raise ValueError(f"{path.name}: no CSV/XLSX file found inside the zip")
-        if len(members) > 1:
-            log.warning("%s: %d files in zip, using %s", path.name, len(members), members[0])
-            console.warn(f"{path.name}: {len(members)} files in zip, using {members[0]}")
-        return _rows_from_bytes(zf.read(members[0]), members[0])
+        chosen = members[0] if len(members) == 1 else _choose("file in the zip", members, pick)
+        return _rows_from_bytes(zf.read(chosen), chosen, pick)
+
+
+def _choose(what: str, candidates: list[str], pick: "Chooser | None") -> str:
+    """Settle an ambiguity: ask the human, or stop rather than guess.
+
+    A zip with several CSVs, or a workbook with several sheets, has no answer the file itself can
+    give. AGENTS.md section 2 says stop and show the human, so a headless run raises with every
+    candidate named instead of picking the first and uploading it to live billing infrastructure.
+    """
+    if pick is None:
+        listed = ", ".join(candidates)
+        raise UnknownLayout(
+            f"more than one {what} to read ({listed}) - "
+            f"choose one, or run interactively to be asked")
+    chosen = str(pick(what, candidates)).strip()
+    if chosen not in candidates:
+        raise UnknownLayout(
+            f"{chosen!r} is not one of the {what}s found ({', '.join(candidates)})")
+    return chosen
 
 
 def _looks_like_header(fields: list[str]) -> bool:
@@ -161,12 +184,17 @@ def _split_header_and_rows(rows: list[list[str]]) -> tuple[list[str], list[list[
     return header, cleaned
 
 
-def read_clean(path: str | Path) -> pd.DataFrame:
-    """Read a carrier rate file into a DataFrame with trimmed string cells and no blank rows."""
+def read_clean(path: str | Path, *, pick: "Chooser | None" = None) -> pd.DataFrame:
+    """Read a carrier rate file into a DataFrame of trimmed strings, with no blank rows.
+
+    ``pick`` settles an ambiguity (several CSVs in a zip, several sheets in a workbook) by asking
+    the human. Without it such a file raises ``UnknownLayout`` naming the candidates, rather than
+    guessing one and uploading it to the switch.
+    """
     path = Path(path)
     if path.suffix.lower() == ".zip":
-        rows = _rows_from_zip(path)
+        rows = _rows_from_zip(path, pick)
     else:
-        rows = _rows_from_bytes(path.read_bytes(), path.name)
+        rows = _rows_from_bytes(path.read_bytes(), path.name, pick)
     header, data = _split_header_and_rows(rows)
     return pd.DataFrame(data, columns=header, dtype=str)

@@ -8,6 +8,7 @@ from typing import Any
 
 import assignments
 import config
+from publish import warn_reload_pending
 from ui import console
 
 
@@ -118,6 +119,8 @@ def report_job(result: dict[str, Any]) -> None:
     if result["status"] == assignments.DONE:
         note = console.dim(" (already assigned)") if result.get("note") else ""
         console.ok(f"deck {deck} assigned to '{trunk}'{note}")
+        if result.get("reload_pushed") is False:
+            warn_reload_pending("assignment")
         return
     retry = console.dim(" (will retry)") if result.get("will_retry") else ""
     console.fail(f"deck {deck} -> '{trunk}': {console.reason(result.get('error'))}{retry}")
@@ -157,7 +160,10 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
             assignments.set_previous_deck(job["id"], previous, conn=conn)
             job = {**job, "previous_deck_id": previous}
             response = portal.assign_rate_deck(job["trunk_id"], job["deck_id"])
-            result.update(status=assignments.DONE, response=response)
+            # The assignment is stored either way, but a missing reload means the switch is
+            # still serving the old rates - recorded so the panel can report it.
+            result.update(status=assignments.DONE, response=response,
+                          reload_pushed=response.get("reload_pushed"))
             assignments.finish(job["id"], assignments.DONE, conn=conn)
     except Exception as exc:  # noqa: BLE001 - a bad job must not stop the others
         retry = job["attempts"] < config.ASSIGN_MAX_ATTEMPTS

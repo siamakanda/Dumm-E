@@ -50,7 +50,7 @@ def convert_files(
         raise ValueError("no input files given")
 
     with console.spinner("reading rate deck(s)"):
-        raw_frames = [_read_one(path) for path in paths]
+        raw_frames = [_read_one(path, ask) for path in paths]
     trunk_config = _billing_config(raw_frames, billing_cycle, ask)
 
     with console.spinner("converting rates"):
@@ -98,12 +98,12 @@ def _preview(frames: list[pd.DataFrame], limit: int = PREVIEW_ROWS) -> list[tupl
 # --------------------------------------------------------------------------- #
 # steps                                                                        #
 # --------------------------------------------------------------------------- #
-def _read_one(path: Path) -> pd.DataFrame:
+def _read_one(path: Path, ask=None) -> pd.DataFrame:
     """Read one carrier file and refuse it when the columns are not a layout we know."""
     if path.suffix.lower() not in INPUT_SUFFIXES:
         raise ValueError(f"{path.name}: unsupported file type (use CSV, XLSX or ZIP)")
     with console.spinner(f"reading {path.name}"):
-        frame = read_clean(path)
+        frame = read_clean(path, pick=_chooser_for(path, ask))
     headers = list(frame.columns)
     missing = missing_required_columns(headers)
     if missing:
@@ -111,6 +111,17 @@ def _read_one(path: Path) -> pd.DataFrame:
         raise UnknownLayout(
             f"{path.name}: cannot map columns {missing} (found: {found}) - the layout is unknown")
     return frame
+
+
+def _chooser_for(path: Path, ask):
+    """A chooser that asks the human, or ``None`` so ``read_clean`` stops instead of guessing."""
+    if ask is None:
+        return None
+
+    def choose(what: str, candidates: list[str]) -> str:
+        return ask_choice(ask, f"{path.name}: which {what}?", candidates)
+
+    return choose
 
 
 def _billing_config(frames: list[pd.DataFrame], billing_cycle, ask) -> dict:

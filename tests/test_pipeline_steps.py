@@ -233,3 +233,47 @@ def test_written_header_is_exactly_the_template(tmp_path):
     from mapper import TEMPLATE_COLUMNS
 
     assert header == ",".join(TEMPLATE_COLUMNS)
+
+
+# --- ambiguity is settled by the human, through the real picker ------------
+
+def test_an_interactive_run_asks_which_file_in_a_zip(tmp_path):
+    """The chooser must be wired to ask_choice, not invented separately."""
+    import zipfile
+
+    archive = tmp_path / "deck.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("first.csv", "Prefix,Inter Rate,Intra Rate\n1201200,0.001,0.001\n")
+        zf.writestr("second.csv", "Prefix,Inter Rate,Intra Rate\n1301300,0.002,0.002\n")
+
+    asked = []
+
+    class Ask:
+        def select(self, question, options, **_kwargs):
+            asked.append((question, list(options)))
+            return "second.csv"
+
+        def __call__(self, _question):
+            return ""
+
+    result = convert_files([archive], billing_cycle="12/6", effective_date="11/1/2026",
+                           ask=Ask(), out_dir=tmp_path / "out")
+
+    assert asked, "the zip ambiguity was never put to the human"
+    assert asked[0][1] == ["first.csv", "second.csv"]
+    written = result.written_paths[0].read_text(encoding="utf-8")
+    assert "1301300" in written          # the file the human chose
+
+
+def test_a_headless_run_stops_on_an_ambiguous_zip(tmp_path):
+    """No ask callback: refuse rather than upload a guess."""
+    import zipfile
+
+    archive = tmp_path / "deck.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("a.csv", "Prefix,Inter Rate,Intra Rate\n1201200,0.001,0.001\n")
+        zf.writestr("b.csv", "Prefix,Inter Rate,Intra Rate\n1301300,0.002,0.002\n")
+
+    with pytest.raises(UnknownLayout, match="a.csv"):
+        convert_files([archive], billing_cycle="12/6", effective_date="11/1/2026",
+                      out_dir=tmp_path / "out")
