@@ -352,6 +352,10 @@ use cron:
 
 - **Nothing is uploaded for an invalid deck** — a validation error stops the run before anything is
   created or uploaded.
+- **The import is verified, not assumed** — the publish step compares the row count we wrote against
+  what the switch says it imported. A switch that silently drops rows reports "success", so a short
+  import fails the run, keeps the deck (it is not empty, and deleting it would destroy the evidence),
+  and leaves the inbox originals in place for a re-run.
 - **You see the actual rows first** — the run summary prints the first five converted rows (prefix,
   destination, rates, init/increment) exactly as they will be uploaded, not just a row count.
 - **Never a duplicate deck** — an existing deck with the same name is found, and you choose reuse or

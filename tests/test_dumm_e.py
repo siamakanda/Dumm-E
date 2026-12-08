@@ -44,6 +44,8 @@ class FakePortal:
         self.deck_ids = {t["id"]: None for t in self.trunks}
         self.existing = None
         self._next_id = 199
+        # Set to a number to simulate a switch that silently imports fewer rates than sent.
+        self.short_import = None
 
     def __enter__(self):
         return self
@@ -80,7 +82,12 @@ class FakePortal:
 
     def upload_rate_deck(self, deck_id, csv_path):
         self.uploaded.append((deck_id, pathlib.Path(csv_path).name))
-        return {"ok": True, "imported": 3, "errors": 0}
+        if self.short_import is not None:
+            return {"ok": True, "imported": self.short_import, "errors": 0}
+        # Echo the real row count so the publish-path count check sees a faithful import.
+        with open(csv_path, encoding="utf-8") as handle:
+            imported = max(0, sum(1 for _ in handle) - 1)
+        return {"ok": True, "imported": imported, "errors": 0}
 
     def delete_rate_deck(self, deck_id):
         self.deleted.append(deck_id)
@@ -1259,3 +1266,24 @@ def test_headless_commands_are_never_blocked_by_setup(argv):
 @pytest.mark.parametrize("argv", [[], ["--trunk", "BTCL TNT TRUNK"], ["deck.csv"]])
 def test_a_real_conversion_run_is_gated(argv):
     assert dumm_e._is_interactive_conversion(dumm_e._parse_args(argv)) is True
+
+
+# --- a partial import must not archive the sources -------------------------
+
+def test_a_partial_import_leaves_the_inbox_original_in_place(fake, tmp_path):
+    """Archiving is what makes a re-run skip a file, so a partial import must not do it.
+
+    Otherwise the source moves to processed/ and the missing rates are never re-sent.
+    """
+    deck = config.INBOX_DIR / "partial.csv"
+    deck.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+                    "1201200,0.001,0.001,12,6\n"
+                    "1201201,0.002,0.002,12,6\n", encoding="utf-8")
+    fake.short_import = 1          # the switch silently takes only one of the two rates
+
+    code = run(["--trunk", "BTCL TNT TRUNK", "--effective-date", "11/14/2026",
+                "--out-dir", str(tmp_path)])
+
+    assert code == 1
+    assert deck.exists(), "a partial import must not archive the source file"
+    assert not (config.PROCESSED_DIR / "partial.csv").exists()

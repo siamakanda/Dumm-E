@@ -14,7 +14,7 @@ import requests
 
 import config
 from prompting import ask_choice
-from ui import console
+from ui import INDENT, console
 
 if TYPE_CHECKING:
     from domain import Conversion
@@ -28,6 +28,21 @@ class PublishResult:
     exit_code: int
     deck_id: int | None = None
     created: bool = False
+    # True when the switch accepted fewer rates than we sent. The deck is deliberately left in
+    # place: it is not empty, and deleting it would destroy the evidence of the partial import.
+    partial: bool = False
+
+
+@dataclass
+class _UploadOutcome:
+    """How the uploads went: hard failures, and files that landed incomplete."""
+
+    failures: int = 0
+    partial: int = 0
+
+    @property
+    def clean(self) -> bool:
+        return self.failures == 0 and self.partial == 0
 
 
 def publish(portal, *, deck_name: str, carrier_name: str, trunk_name: str,
@@ -45,14 +60,24 @@ def publish(portal, *, deck_name: str, carrier_name: str, trunk_name: str,
         return PublishResult(0)
     deck_id, created = target
 
-    failures = _upload_all(portal, deck_id, conversion.written_paths)
-    if failures:
+    outcome = _upload_all(portal, deck_id, conversion.written_paths)
+    if outcome.failures:
         console.blank()
-        console.field("Result", console.red(f"finished with {failures} upload failure"
-                                            f"{'s' * (failures != 1)}"))
+        console.field("Result", console.red(f"finished with {outcome.failures} upload failure"
+                                            f"{'s' * (outcome.failures != 1)}"))
         if created:
             remove_orphan(portal, deck_id, deck_name)
         return PublishResult(1, deck_id, created)
+
+    if outcome.partial:
+        # The switch said "ok" but took fewer rates than we sent. That is not success: the deck
+        # is billed from, and a short deck silently under- or over-charges traffic.
+        console.blank()
+        console.field("Result", console.red(f"{outcome.partial} file(s) imported fewer rates "
+                                            f"than sent"))
+        console.line(f"{INDENT}{console.dim('the deck was kept so the missing rates can be '
+                                            'investigated - nothing was archived')}")
+        return PublishResult(1, deck_id, created, partial=True)
 
     console.blank()
     console.field("Result", console.green(f"{console.glyphs.ok} done"))
@@ -111,24 +136,57 @@ def remove_orphan(portal, deck_id: int, deck_name: str) -> None:
 # --------------------------------------------------------------------------- #
 # upload                                                                       #
 # --------------------------------------------------------------------------- #
-def _upload_all(portal, deck_id: int, paths: list[Path]) -> int:
-    """Upload each file into the deck; return how many failed."""
-    failures = 0
+def _upload_all(portal, deck_id: int, paths: list[Path]) -> _UploadOutcome:
+    """Upload each file, then check the switch took every rate we sent.
+
+    ``errors == 0`` is not proof of a full import: a switch that quietly drops rows reports
+    success. The row count we wrote is compared against ``imported`` and any shortfall is
+    treated as a failure, because a deck is billed from and a short deck bills wrongly.
+    """
+    outcome = _UploadOutcome()
     for path in paths:
+        expected = _count_rows(path)
         with console.spinner(f"uploading {path.name}"):
             result = portal.upload_rate_deck(deck_id, path)
-        if result.get("ok"):
-            imported = result.get("imported", 0)
-            errors = result.get("errors", 0)
-            note = f"{errors} rejected" if errors else ""
-            console.ok(f"{path.name} {console.dim(console.glyphs.dot)} {imported:,} rates")
-            if note:
-                console.warn(f"{path.name} {console.dim(console.glyphs.dot)} {note}")
-        else:
-            failures += 1
+        if not result.get("ok"):
+            outcome.failures += 1
             console.fail(f"FAILED: {result.get('error') or result.get('state') or 'unknown error'}"
                          f" {console.dim(f'({path.name})')}")
-    return failures
+            continue
+        _verify(path, expected, result, outcome)
+    return outcome
+
+
+def _verify(path: Path, expected: int | None, result: dict,
+            outcome: _UploadOutcome) -> None:
+    """Report one successful-looking upload, counting any shortfall as a partial import."""
+    imported = int(result.get("imported") or 0)
+    errors = int(result.get("errors") or 0)
+    if errors:
+        outcome.partial += 1
+        console.warn(f"{path.name} {console.dim(console.glyphs.dot)} "
+                     f"{errors:,} rate(s) rejected by the switch")
+        return
+    if expected is not None and imported != expected:
+        outcome.partial += 1
+        console.warn(f"{path.name} {console.dim(console.glyphs.dot)} "
+                     f"sent {expected:,} rates but the switch imported {imported:,}")
+        return
+    console.ok(f"{path.name} {console.dim(console.glyphs.dot)} {imported:,} rates")
+
+
+def _count_rows(path: Path) -> int | None:
+    """How many data rows the CSV holds, or ``None`` when it cannot be counted.
+
+    Counted from the file we actually wrote rather than from the conversion, so a truncated
+    write is caught too. A count that cannot be read must not raise a false mismatch.
+    """
+    try:
+        with open(path, "rb") as handle:
+            lines = sum(1 for _ in handle)
+    except OSError:
+        return None
+    return max(0, lines - 1) if lines else 0
 
 
 def store_response(response: dict) -> None:

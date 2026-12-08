@@ -42,21 +42,32 @@ class FakePortal:
 
     def upload_rate_deck(self, deck_id, path):
         self.uploaded.append((deck_id, pathlib.Path(path).name))
-        return ({"ok": True, "imported": 7, "errors": 0} if self.upload_ok
-                else {"ok": False, "error": "boom"})
+        if not self.upload_ok:
+            return {"ok": False, "error": "boom"}
+        # Echo the rows actually in the file, so the count check is exercised honestly.
+        return {"ok": True, "imported": _data_rows(path), "errors": 0}
 
     def delete_rate_deck(self, deck_id):
         self.deleted.append(deck_id)
         return self.delete_ok
 
 
-def conversion(tmp_path, names=("a.converted.csv",), **overrides):
+def _data_rows(path):
+    """Data rows in a written CSV (header excluded) - what the fake switch 'imports'."""
+    with open(path, encoding="utf-8") as handle:
+        return max(0, sum(1 for _ in handle) - 1)
+
+
+def conversion(tmp_path, names=("a.converted.csv",), rows=1, **overrides):
+    """A Conversion whose files really contain ``rows`` data rows."""
     paths = []
+    body = "prefix,destination\n" + "1201200,NANPA\n" * rows
     for name in names:
         path = tmp_path / name
-        path.write_text("prefix\n", encoding="utf-8")
+        path.write_text(body, encoding="utf-8")
         paths.append(path)
-    base = dict(written_paths=paths, issues=[], rows=1, merged=False, effective_date="2026-11-14")
+    base = dict(written_paths=paths, issues=[], rows=rows * len(paths), merged=False,
+                effective_date="2026-11-14")
     base.update(overrides)
     return Conversion(**base)
 
@@ -76,7 +87,7 @@ def run(portal, conv, reply="r"):
 def test_creates_the_deck_with_lrn_billing_and_uploads(tmp_path, capsys):
     portal = FakePortal()
 
-    code = run(portal, conversion(tmp_path))
+    code = run(portal, conversion(tmp_path, rows=7))
 
     assert code == 0
     assert portal.created == [{"name": "BTCL TNT 11/14/2026", "description": "BTCL", "lrn": True}]
@@ -256,3 +267,124 @@ def test_existing_deck_uses_selector_when_available(tmp_path):
                         conversion=conversion(tmp_path), ask=_SelectAsk("Abort"))
     assert res_abort.exit_code == 0
     assert portal_abort.uploaded == []
+
+# --- verifying the import actually landed ----------------------------------
+#
+# `errors == 0` alone is not proof of a full import: a switch that quietly drops rows still
+# reports success. A deck is billed from, so a short deck bills wrongly and must not pass.
+
+class ShortPortal(FakePortal):
+    """Reports success but imports fewer rates than were sent."""
+
+    def __init__(self, shortfall=5, errors=0, **kwargs):
+        super().__init__(**kwargs)
+        self.shortfall = shortfall
+        self.errors = errors
+
+    def upload_rate_deck(self, deck_id, path):
+        self.uploaded.append((deck_id, pathlib.Path(path).name))
+        return {"ok": True, "imported": max(0, _data_rows(path) - self.shortfall),
+                "errors": self.errors}
+
+
+def test_a_short_import_is_a_failure_not_a_success(tmp_path, capsys):
+    portal = ShortPortal()
+
+    code = run(portal, conversion(tmp_path, rows=100))
+
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "sent 100 rates but the switch imported 95" in out
+    assert "done" not in out
+
+
+def test_a_short_import_keeps_the_deck_as_evidence(tmp_path, capsys):
+    """The deck is not empty - deleting it would destroy the evidence of a partial import."""
+    portal = ShortPortal()
+
+    run(portal, conversion(tmp_path, rows=50))
+
+    assert portal.deleted == []
+    assert "nothing was archived" in capsys.readouterr().out
+
+
+def test_publish_reports_partial_on_the_result(tmp_path):
+    result = publish(ShortPortal(), deck_name="D", carrier_name="C", trunk_name="T",
+                     conversion=conversion(tmp_path, rows=10), ask=answer("r"))
+
+    assert result.partial is True
+    assert result.exit_code == 1
+    assert result.deck_id == 199
+
+
+def test_rejected_rates_count_as_a_partial_import(tmp_path, capsys):
+    """Even a matching count plus `errors > 0` means rows were dropped."""
+    portal = ShortPortal(shortfall=0, errors=3)
+
+    code = run(portal, conversion(tmp_path, rows=10))
+
+    assert code == 1
+    assert "3 rate(s) rejected" in capsys.readouterr().out
+
+
+def test_an_exact_count_is_still_a_success(tmp_path, capsys):
+    """The check must not fire on a faithful import, or every run would look broken."""
+    code = run(FakePortal(), conversion(tmp_path, rows=250))
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "250 rates" in out
+    assert "done" in out
+
+
+def test_count_rows_matches_the_file(tmp_path):
+    from publish import _count_rows
+
+    assert _count_rows(conversion(tmp_path, rows=42).written_paths[0]) == 42
+
+
+def test_count_rows_of_a_header_only_file_is_zero(tmp_path):
+    from publish import _count_rows
+
+    path = tmp_path / "empty.csv"
+    path.write_text("prefix,destination\n", encoding="utf-8")
+
+    assert _count_rows(path) == 0
+
+
+def test_count_rows_of_a_missing_file_is_none(tmp_path):
+    """An unreadable count must not raise a false mismatch."""
+    from publish import _count_rows
+
+    assert _count_rows(tmp_path / "gone.csv") is None
+
+
+def test_an_unreadable_count_trusts_the_switch(tmp_path, capsys):
+    """If we cannot count the file, do not invent a mismatch from a guess."""
+    class NoCount:
+        def find_deck_id(self, _name):
+            return None
+
+        def create_rate_deck(self, name, **_):
+            return {"id": 199, "name": name, "reload_pushed": True}
+
+        def upload_rate_deck(self, deck_id, path):
+            return {"ok": True, "imported": 1234, "errors": 0}
+
+    conv = conversion(tmp_path, rows=5)
+    conv.written_paths = [tmp_path / "vanished.csv"]      # count will be None
+
+    code = run(NoCount(), conv)
+
+    assert code == 0
+    assert "1,234 rates" in capsys.readouterr().out
+
+
+def test_every_file_is_checked_not_just_the_first(tmp_path, capsys):
+    portal = ShortPortal()
+    conv = conversion(tmp_path, names=("a.converted.csv", "b.converted.csv"), rows=20)
+
+    code = run(portal, conv)
+
+    assert code == 1
+    assert capsys.readouterr().out.count("the switch imported") == 2
