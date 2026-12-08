@@ -180,7 +180,7 @@ def _remember_interval(minutes: int) -> None:
 
 
 def remove() -> None:
-    """Remove the hourly worker from whichever scheduler this host has."""
+    """Remove the worker from whichever scheduler this host has."""
     if backend() == "systemd":
         systemd_timer.remove()
         return

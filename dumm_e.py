@@ -756,7 +756,7 @@ def _check_badge(level: str) -> str:
 
 def _remove_scheduler() -> int:
     scheduler.remove()
-    console.ok("removed the hourly worker")
+    console.ok("removed the worker")
     return 0
 
 
@@ -994,9 +994,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--menu", action="store_true",
                         help="show the interactive control panel")
     parser.add_argument("--install-scheduler", action="store_true",
-                        help="install the hourly worker and exit")
+                        help="install the worker at the configured interval and exit")
     parser.add_argument("--remove-scheduler", action="store_true",
-                        help="remove the hourly worker and exit")
+                        help="remove the worker and exit")
     parser.add_argument("--list-assignments", action="store_true",
                         help="show scheduled assignments and exit")
     parser.add_argument("--cancel-assignment", type=int, metavar="ID",

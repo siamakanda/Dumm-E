@@ -95,7 +95,7 @@ behind a prompt.
   │ Trunk Status                                                        │
   │ Deck History                                            14 created  │
   │ Portal Login                                                        │
-  │ Hourly Worker                                        ✓ ran 45m ago  │
+  │ Worker Settings                                      ✓ ran 45m ago  │
   │ Open Folders                                                        │
   │ Quit                                                                │
   ╰─────────────────────────────────────────────────────────────────────╯
@@ -470,13 +470,14 @@ state.py        last-used choices (data/state.json)
 portal.py     switch portal JSON API client (the only place with endpoints)
 dumm_e.py     the Dumm-E CLI
 run.bat       launcher: double-click (interactive) or --run-scheduled (worker)
-install.bat   install/remove the hourly worker (Windows Task Scheduler)
+install.bat   install/remove the worker (Windows Task Scheduler)
 run.sh        launcher for Linux/macOS (same arguments as run.bat)
-install.sh    install/remove the hourly worker (Linux systemd user timer)
+install.sh    install/remove the worker (Linux systemd user timer)
 inbox\              drop folder for carrier files (git-ignored)
 inbox\converted\    converted / merged decks, ready to upload (git-ignored)
 inbox\processed\    successfully uploaded originals (git-ignored)
 data\               deck_responses.jsonl (git-ignored)
 ```
 
-Switch API facts live in `docs/Learnings.md`; the build spec is in `AGENTS.md`.
+Switch API facts live in `docs/Learnings.md`; the build spec is in `AGENTS.md`; and
+`IMPLEMENTATION_STATUS.md` records what is built, what is left, and what could come next.

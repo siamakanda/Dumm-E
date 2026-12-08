@@ -1,7 +1,7 @@
 # Dumm-E CLI — carrier rate-deck converter (project spec for AI coding tools)
 
 You are helping build **Dumm-E CLI**, a small Python CLI for a VoIP carrier. Read this whole file
-before every task.
+before every task. For what is already built and what remains, see `IMPLEMENTATION_STATUS.md`.
 
 ## 1. What Dumm-E CLI does
 A human updates "the rate deck" on our SBC switch portal

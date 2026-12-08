@@ -1,0 +1,268 @@
+# Dumm-E CLI — Implementation Status
+
+Living record of what is built, what is verified, what is left, and what could come next.
+Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
+
+**Last updated:** 2026-12-09 · branch `cli` · version `2.4.0` · **707 tests passing**
+
+---
+
+## 1. Where it stands
+
+Dumm-E CLI converts a carrier's rate-deck file into the SBC switch's template and uploads it as a
+live rate deck, with a separate scheduled-assignment step. It runs on a Windows terminal and on a
+headless Linux server, with the same code and the same commands.
+
+| | |
+|---|---|
+| Application | 5,468 lines across 24 modules |
+| Tests | 7,286 lines, 707 tests, ~53 s |
+| Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`) |
+| Storage | SQLite queue (`data/dumm_e.db`), JSONL audit logs, `state.json` for last choices |
+| Platforms | Windows (Task Scheduler) and Linux (systemd user timer) |
+
+Nothing in the test suite touches the live portal — `tests/conftest.py` redirects every persistent
+path to a temp directory, so tests cannot pollute real data.
+
+---
+
+## 2. Implemented — by area
+
+### 2.1 Reading carrier files (`cleaner.py`, `inputs.py`)
+
+- **Formats:** CSV, XLSX, ZIP. Legacy `.xls` is **refused at the door** with
+  `unsupported file type (use CSV, XLSX or ZIP)` rather than failing inside pandas (needs `xlrd`,
+  which is not a dependency).
+- **Mess handling:** UTF-8 BOM, UTF-16, `cp1252`, `latin-1`; `#` comment lines — *including a
+  header written as a `#` line* (Fractel); fully blank `,,,` rows; Excel artefacts
+  (`1201200.0` → `1201200`, `1E-05` → `0.00001`); whitespace trimmed everywhere.
+- **Ambiguity is settled, not guessed.** Several CSVs in a zip, or several sheets in a workbook:
+  interactively you pick from a menu; headless raises `UnknownLayout` naming every candidate.
+  Single candidates never prompt, so the common case is unchanged.
+- **Damaged input:** a row wider than the header is an error, not a silent truncation — the tail is
+  how a rate disappears.
+- **Drop folder:** `inbox/` is scanned when no files are named, so a double-click never asks for a
+  path.
+
+### 2.2 Conversion (`mapper.py`, `validator.py`, `dates.py`, `domain.py`)
+
+- Template header enforced exactly, in order; `destination` always the literal `NANPA`.
+- `indeterminate_rate` falls back to `MAX(inter, intra)` compared as `Decimal`, emitting the
+  *original text* of the larger value.
+- Bare 6-digit NPANXX get `1` prepended; every other prefix is left alone for the validator to flag.
+- Rates stay **exact text** end to end — `0.0012` never round-trips through a float.
+- 7 `_check_*` functions emitting **13 distinct issue codes** (11 errors, 2 warnings):
+
+  | level | code | meaning |
+  |---|---|---|
+  | error | `header_mismatch` | output header is not the template |
+  | error | `missing_columns` | a required column is absent |
+  | error | `empty_deck` | no data rows |
+  | error | `bad_prefix` | prefix is not digits |
+  | error | `duplicate_prefix` | the same prefix twice |
+  | error | `bad_rate` | rate is not numeric, or negative |
+  | error | `empty_rate` | a required rate is blank |
+  | error | `bad_int_field` | init/increment is not a positive integer |
+  | error | `bad_connect_fee` | connect fee is not sane |
+  | error | `bad_grace_time` | grace time is not sane |
+  | error | `bad_effective_date` | the date does not parse |
+  | warn | `prefix_length` | digits, but not 7 starting with `1` |
+  | warn | `missing_effective_date` | no date in the file or from the human |
+
+  Errors block the upload; warnings are printed and confirmed interactively.
+- Carrier date formats recognised: ISO, `%m/%d/%Y`, `%m/%d/%y`, `%m/%d/%Y %H:%M`, Fractel's
+  `#`-header UTC form.
+
+### 2.3 Publishing to the switch (`publish.py`, `portal.py`)
+
+- Creates a deck named `[Carrier Trunk] MM/DD/YYYY` with **"Use LRN for billing"** ticked; the raw
+  API response is appended to `data/deck_responses.jsonl`.
+- **Never a duplicate:** an existing deck of the same name is found, and you choose reuse or abort.
+- **Deletes an orphan:** a deck created in this run whose upload failed is removed again, so no
+  empty deck is left billing-adjacent.
+- **Verifies the import.** The row count of the file actually written is compared to the switch's
+  `imported`. `errors == 0` is not proof of a full import, so a shortfall fails the run, keeps the
+  deck (not empty; deleting it would destroy the evidence) and leaves the sources unarchived for a
+  re-run.
+- **Verifies the reload.** An explicit `reload_pushed: false` warns on both deck creation and
+  assignment — the change is stored but may not be live. Absent means unknown, not failure.
+- Sources are archived to `inbox/processed/` only after a fully clean upload.
+
+### 2.4 Scheduled assignment (`scheduling.py`, `assignments.py`, `worker.py`)
+
+- A **separate, explicit step** after upload — never automatic.
+- **Date and time**, both pre-filled (deck's effective date, current clock time) and both validated
+  so a typo re-prompts. The picker speaks **local** time and converts once to the queue's UTC
+  instant; the confirmation shows both zones.
+- `--assign-date` alone still means 00:00 UTC, so existing automation keeps its meaning.
+- Queue in SQLite (WAL, short transactions) so CLI and worker can share it; audit to
+  `data/assignments.jsonl`.
+- Worker retries with exponential backoff (up to 3 attempts), reclaims jobs from a crashed run, and
+  skips a trunk already pointing at the deck.
+- **Rollback.** A completed assignment records the trunk's prior deck; rolling back restores it — or
+  *clears* the field when the trunk had none. `previous_captured` distinguishes "had no deck" from
+  "never looked", which is what makes an old row safe to refuse rather than mis-restore. It
+  refuses when the job never completed, when nothing was captured, or when the trunk has been
+  re-pointed since.
+- **Retry** a failed job from the panel with one action.
+
+### 2.5 Worker supervision (`scheduler.py`, `systemd_timer.py`, `worker_schedule.py`)
+
+- One interface, two backends, chosen by `backend()`: `schtasks` on Windows, a **systemd user timer**
+  on Linux. Nothing else in the codebase branches on OS.
+- **Configurable interval:** `(5, 10, 15, 20, 30, 60, 120)` minutes, translated to
+  `/SC MINUTE /MO 15` or `OnCalendar=*-*-* *:00/15:00` by pure functions. `normalise()` snaps any
+  stray value to an allowed slot, so a hand-edited state file cannot produce a schedule the
+  backends cannot express. Persisted in `state.json`; changing it reinstalls so the change actually
+  takes effect.
+- Reads back **real** health: registered, enabled, last run, last exit code, next run, and the
+  interval actually in force (read from the unit file, not from saved state).
+- Surfaces the logout trap on both platforms: Windows `interactive only`, Linux missing
+  `loginctl enable-linger` — a timer that dies at logout must never look healthy.
+- **`--test-worker` / Worker Settings → Test Worker:** a read-only self-check covering scheduler
+  present, installed, enabled, survives logout, next run, interval matches, queue readable, and a
+  real portal login. Non-zero exit when anything fails, so it doubles as a health probe over SSH.
+
+### 2.6 The interface (`ui.py`, `prompting.py`, `dumm_e.py`, `report.py`)
+
+- Boxed control panel: banner with version and context, a Status panel and an Options panel sharing
+  one width, a full-width selection bar, and a footer advertising only bindings that work
+  (arrows/`j`/`k`, Home/End, 1-9, Enter, `Q`, `H`/`?`).
+- Adds no dependencies: box glyphs, colour and a spinner are hand-rolled, and everything degrades to
+  plain ASCII when the terminal cannot render it, the output is piped, or `NO_COLOR`/`DUMME_PLAIN`
+  is set. Piped runs contain **no** escape codes.
+- Screen clears and repaints per refresh, but pauses first so a run log stays readable. Both are
+  no-ops without a live TTY, so a piped `--menu` never blocks.
+- **The run summary shows the first five converted rows** exactly as they will be uploaded — a row
+  count is not reviewable.
+- **First-run setup.** With credentials missing, the app says so before asking for files or a trunk
+  and offers to sign in on the spot. Scoped to interactive conversion runs only; `--run-scheduled`,
+  `--test-worker`, `--list-assignments` and friends are never blocked behind a prompt.
+- **Failures are visible.** Failed assignments appear in the Status panel with a `[FAIL]` badge, and
+  the menu note leads with them. Previously a job that failed three times showed "Pending none".
+- **Terminology is capitalised** in titles, labels and status values; `▸` prompt questions stay
+  lowercase.
+- **Billing cycle is remembered** — the last answer is listed first and pre-selected, so a repeat run
+  is one Enter. `--billing-cycle` overrides without teaching.
+- `--version` prints one plain line.
+
+### 2.7 Performance and correctness fixes made along the way
+
+| Fix | Why it mattered |
+|---|---|
+| `_migrate` no longer writes `user_version` when already current | 75 ms fsync **per queue read**, against a 0.15 ms SELECT. `connect()` runs on every repaint: 83 ms → 2 ms |
+| Panel snapshot cached for 1 s, invalidated after every action | a burst of repaints cost one read, not one each; a repaint after your click always re-reads |
+| Import count uses `csv.reader`, not newlines | a quoted field may contain a newline (`"NANPA\nNORTH"`); line counting failed a *good* upload |
+| `--assign-date` alone still means 00:00 UTC | an existing script must not silently shift by the machine's offset |
+| Worker logs one timestamped line | `logs/scheduler.log` was a wall of identical banners with no times |
+
+---
+
+## 3. What is left
+
+### 3.1 Known gaps, in priority order
+
+| # | Gap | Impact | Effort |
+|---|---|---|---|
+| 1 | **systemd path unverified on a real host** | The units and `systemctl show` parsing are tested against *mocked* output. If systemd differs on your VPS, the first real `./install.sh` is where it shows | Run `./install.sh` then `./run.sh --test-worker` on the server |
+| 2 | `_deck_records()` re-reads the whole JSONL per repaint | Irrelevant at 20 decks; wasteful at thousands | Small |
+| 3 | `UnknownLayout` messages read like developer prose | `cannot map columns ['rate'] (found: …)` does not tell a non-technical user what to do | Small |
+| 4 | "Choose files to process…" asks you to type a path | A `tkinter` dialog would be one import, no new dependency | Small |
+| 5 | Deck History shows the last 10, no timestamps, no paging | Historical view only | Small |
+
+### 3.2 Deliberately not done
+
+- **`.xls` support** — dropped rather than adding `xlrd`. Every carrier sample is CSV/XLSX/ZIP.
+- **An LLM fallback** for ambiguous layouts. The spec says stop and ask a human; a wrong guess
+  creates a live billing deck.
+- **A web UI.** The terminal panel plus flags was chosen to keep the app small.
+
+### 3.3 Open questions from the spec (`AGENTS.md` §9, still unanswered)
+
+1. **Is the portal restricted by IP?** If so, a VPS worker will fail to log in and the fix is a
+   network/VPN change outside this codebase.
+2. **If the file's date and `--effective-date` disagree, which wins?** Currently the flag wins. This
+   is an assumption, not a decision anyone has confirmed.
+
+---
+
+## 4. What we could do next
+
+Grouped by what they buy you.
+
+### 4.1 Make the server path provable (highest value)
+
+The Linux backend is the one part never exercised against a real scheduler.
+
+- **Verify on the actual VPS**, then close out §3.1 #1.
+- **A `--self-test` that runs end to end** against a scratch deck name and rolls itself back, so a
+  new deployment can be proven without touching BTCL.
+- **Export the run log** (assignments + deck responses) as CSV from the panel, for when someone asks
+  "what changed last Tuesday".
+
+### 4.2 Reduce the chance of a wrong upload
+
+- **Dry-run / preview mode** (`--dry-run`) that converts and validates but stops before creating a
+  deck, for a first look at a new carrier file.
+- **Compare against the trunk's current deck** and show what changes — how many prefixes added,
+  removed, how many rates moved up or down, and the largest move. That turns "13,000 rows" into a
+  reviewable summary and would catch a carrier sending the wrong file.
+- **A per-trunk default billing cycle**, instead of one global remembered value.
+- **Warn when a deck's effective date is in the past** — a frequent cause of a deck that never takes
+  effect.
+
+### 4.3 Operate it with less attention
+
+- **Alerting**: exit codes are already correct, so wiring the worker to email/Slack on a non-zero
+  exit is a small external addition.
+- **A `status --json`** output, for monitoring without parsing the panel.
+- **Automatic cleanup** of decks older than N days, with a dry-run first.
+- **A concurrency guard** so two humans cannot convert for the same trunk at once (the queue is
+  safe; the human workflow is not).
+
+### 4.4 Polish
+
+- The four small items in §3.1.
+- **Colour-blind check**: status already pairs a glyph and a word with colour, so this is a review,
+  not a change.
+- **A `--no-color` documented example** in the README for piping into a file.
+
+### 4.5 Explicitly not recommended
+
+- **Auto-assigning on upload.** The spec requires a separate step, and the two-stage design is what
+  makes rollback meaningful.
+- **Guessing an unknown layout.** Ask, or add an alias deliberately.
+- **Adding a dependency for the UI.** The hand-rolled presentation is why the app runs anywhere
+  Python does.
+
+---
+
+## 5. How to verify the current state
+
+```powershell
+python -m pytest -q                  # 707 passed
+python dumm_e.py --version           # Dumm-E CLI 2.4.0
+python dumm_e.py --test-worker       # read-only health probe
+python dumm_e.py --list-assignments  # the queue as it stands
+```
+
+On the server, after `./install.sh`:
+
+```bash
+./run.sh --test-worker
+journalctl --user -u dumm-e-assignments -f
+tail -f logs/scheduler.log           # one timestamped line per run
+```
+
+---
+
+## 6. Document map
+
+| File | Purpose |
+|---|---|
+| `AGENTS.md` | The product spec and hard rules. **Read before changing behaviour.** |
+| `ARCHITECTURE.md` | Module responsibilities and data flow. |
+| `README.md` | Operator-facing: install, use, safety guarantees. |
+| `IMPLEMENTATION_STATUS.md` | This file: what is built, what is left, what could come next. |
+| `docs/Learnings.md` | Portal API facts gathered empirically. |
+| `~/.removed/plans/` | The three approved plans this work followed. |
