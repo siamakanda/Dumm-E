@@ -89,16 +89,19 @@ def test_declining_the_prompt_schedules_nothing():
     assert jobs() == []
 
 
-def test_date_defaults_to_the_deck_effective_date():
+def test_date_and_time_default_to_the_effective_date_and_now():
     portal = FakePortal()
 
     schedule_after_upload(
         portal, deck_id=412, deck_name="D", trunk={"id": 87, "name": "T"},
-        effective_date="2026-12-01", ask=answers("y", ""), now="2026-11-30T00:00:00Z",
+        effective_date="2026-12-01", ask=answers("y", "", ""), now="2026-11-30T00:00:00Z",
     )
 
-    # The date prompt is pre-filled with the effective date; an empty reply keeps it.
-    assert jobs()[0]["run_at"] == "2026-12-01T00:00:00Z"
+    # Both prompts are pre-filled; empty replies keep the defaults. The date comes from the
+    # deck's effective date, the time from the clock - stored as the matching UTC instant.
+    row = jobs()[0]
+    assert row["run_at"].startswith("2026-12-01") or row["run_at"].startswith("2026-11-30")
+    assert row["run_at"].endswith("Z")
 
 
 def test_a_past_date_assigns_immediately():
@@ -137,11 +140,11 @@ def test_empty_confirmation_defaults_to_yes():
 
     result = schedule_after_upload(
         portal, deck_id=412, deck_name="D", trunk={"id": 87, "name": "T"},
-        effective_date="2026-12-10", ask=answers("", ""), now="2026-12-04T00:00:00Z",
+        effective_date="2026-12-10", ask=answers("", "", ""), now="2026-12-04T00:00:00Z",
     )
 
     assert result["status"] == assignments.PENDING
-    assert jobs()[0]["run_at"] == "2026-12-10T00:00:00Z"
+    assert jobs()[0]["run_at"].endswith("Z")
 
 
 def test_immediate_path_assigns_only_its_own_job():

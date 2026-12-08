@@ -64,6 +64,30 @@ def test_install_registers_the_worker(monkeypatch):
     assert calls[0][-1].endswith("run.bat\" --run-scheduled")
 
 
+def test_install_uses_the_chosen_interval(monkeypatch):
+    """15 minutes must reach schtasks as a minute repeat, not the old hardcoded hourly."""
+    monkeypatch.setattr(scheduler.os, "name", "nt")
+    calls = []
+    monkeypatch.setattr(scheduler, "_run", lambda args: calls.append(args) or _Result(0))
+
+    scheduler.install(15)
+
+    assert "/SC" in calls[0] and calls[0][calls[0].index("/SC") + 1] == "MINUTE"
+    assert calls[0][calls[0].index("/MO") + 1] == "15"
+
+
+def test_install_saves_the_interval_for_the_panel(monkeypatch):
+    monkeypatch.setattr(scheduler.os, "name", "nt")
+    monkeypatch.setattr(scheduler, "_run", lambda _args: _Result(0))
+    saved = []
+    monkeypatch.setattr(scheduler.state, "set_value",
+                        lambda key, value: saved.append((key, value)))
+
+    scheduler.install(30)
+
+    assert saved == [("worker_interval", 30)]
+
+
 def test_install_failure_raises(monkeypatch):
     monkeypatch.setattr(scheduler.os, "name", "nt")
     monkeypatch.setattr(scheduler, "_run", lambda _args: _Result(1, stderr="denied"))
@@ -83,9 +107,11 @@ def test_remove_deletes_the_task(monkeypatch):
 
 
 def test_install_off_windows_raises(monkeypatch):
+    """No systemd and not Windows: say so, and point at cron, instead of crashing."""
     monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: False)
 
-    with pytest.raises(RuntimeError, match="Windows"):
+    with pytest.raises(RuntimeError, match="systemd"):
         scheduler.install()
 
 
@@ -174,13 +200,14 @@ def test_health_reports_not_installed(monkeypatch):
     assert "not installed" in message
 
 
-def test_health_off_windows(monkeypatch):
+def test_health_off_all_schedulers(monkeypatch):
     monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: False)
 
     level, message = scheduler.worker_health(None)
 
     assert level == "unknown"
-    assert "Windows" in message
+    assert "cron" in message
 
 
 @pytest.mark.parametrize("iso,expected", [
@@ -204,3 +231,116 @@ def test_status_command_exits_one_when_unhealthy(monkeypatch):
     fake_status(monkeypatch, code=1)
 
     assert scheduler.main(["status"]) == 1
+
+# --- interval reporting ----------------------------------------------------
+
+REPEAT_OUTPUT = """\
+Schedule Type:                        One Time Only, Hourly
+Start Time:                           12:00:00 AM
+Repeat: Every:                        1 Hour(s), 0 Minute(s)
+Repeat: Until: Time:                  None
+Repeat: Until: Duration:              Disabled
+Repeat: Stop If Still Running:        Disabled
+"""
+
+
+def test_repeat_every_survives_its_own_colon(monkeypatch):
+    """``Repeat: Every:`` contains a colon, so a naive split truncates the key."""
+    monkeypatch.setattr(scheduler.os, "name", "nt")
+    monkeypatch.setattr(scheduler, "_run", lambda _a: _Result(0, stdout=REPEAT_OUTPUT))
+
+    status = scheduler.task_status()
+
+    assert status["interval_minutes"] == 60
+
+
+def test_interval_is_read_for_minute_schedules(monkeypatch):
+    monkeypatch.setattr(scheduler.os, "name", "nt")
+    output = REPEAT_OUTPUT.replace("1 Hour(s), 0 Minute(s)", "0 Hour(s), 15 Minute(s)")
+    monkeypatch.setattr(scheduler, "_run", lambda _a: _Result(0, stdout=output))
+
+    assert scheduler.task_status()["interval_minutes"] == 15
+
+
+def test_interval_is_none_when_schtasks_reports_nothing(monkeypatch):
+    monkeypatch.setattr(scheduler.os, "name", "nt")
+    monkeypatch.setattr(scheduler, "_run", lambda _a: _Result(0, stdout="TaskName: \\x\n"))
+
+    assert scheduler.task_status()["interval_minutes"] is None
+
+
+def test_not_installed_status_carries_every_key(monkeypatch):
+    """Every consumer indexes these keys; a missing one crashes the status panel."""
+    monkeypatch.setattr(scheduler.os, "name", "nt")
+    monkeypatch.setattr(scheduler, "_run", lambda _a: _Result(1))
+
+    status = scheduler.task_status()
+
+    assert set(status) == {"installed", "enabled", "last_run", "last_result",
+                           "next_run", "interactive_only", "interval_minutes"}
+
+
+def test_configured_interval_falls_back_when_state_is_unreadable(monkeypatch):
+    monkeypatch.setattr(scheduler.state, "get", lambda *_a, **_k: (_ for _ in ()).throw(OSError()))
+
+    assert scheduler.configured_interval() == scheduler.worker_schedule.normalise(
+        scheduler.config.WORKER_INTERVAL_MINUTES)
+
+
+def test_save_interval_normalises_before_storing(monkeypatch):
+    saved = []
+    monkeypatch.setattr(scheduler, "_remember_interval", lambda m: saved.append(m))
+
+    assert scheduler.save_interval(13) == 15
+    assert saved == [15]
+
+
+# --- interval CLI ----------------------------------------------------------
+
+def test_status_prints_the_interval(monkeypatch, capsys):
+    monkeypatch.setattr(scheduler, "backend", lambda: "windows")
+    monkeypatch.setattr(scheduler, "task_status", lambda: {
+        "installed": True, "enabled": True, "last_run": "2026-12-08T20:00:00",
+        "last_result": 0, "next_run": "2026-12-08T23:00:00",
+        "interactive_only": False, "interval_minutes": 15})
+
+    assert scheduler.main(["status"]) == 0
+    assert "every 15 minutes" in capsys.readouterr().out
+
+
+def test_install_takes_interval_as_a_separate_argument(monkeypatch):
+    called = []
+    monkeypatch.setattr(scheduler, "install", lambda minutes: called.append(minutes))
+
+    assert scheduler.main(["install", "--interval", "20"]) == 0
+    assert called == [20]
+
+
+def test_install_takes_interval_with_an_equals_sign(monkeypatch):
+    called = []
+    monkeypatch.setattr(scheduler, "install", lambda minutes: called.append(minutes))
+
+    assert scheduler.main(["install", "--interval=30"]) == 0
+    assert called == [30]
+
+
+def test_interval_value_is_not_mistaken_for_the_action(monkeypatch):
+    """``--interval 15`` must not treat "15" as the verb and fall through to usage."""
+    called = []
+    monkeypatch.setattr(scheduler, "install", lambda minutes: called.append(minutes))
+
+    assert scheduler.main(["--interval", "15"]) == 0
+    assert called == [15]
+
+
+def test_remove_ignores_an_interval_flag(monkeypatch):
+    called = []
+    monkeypatch.setattr(scheduler, "remove", lambda: called.append(True))
+
+    assert scheduler.main(["remove", "--interval", "15"]) == 0
+    assert called == [True]
+
+
+def test_unknown_action_prints_usage(capsys):
+    assert scheduler.main(["sideways"]) == 2
+    assert "usage" in capsys.readouterr().out

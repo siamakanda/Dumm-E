@@ -1,5 +1,6 @@
 """The presentation layer: alignment, colour, ASCII fallback and the spinner."""
 import io
+import os
 import pathlib
 import sys
 import time
@@ -8,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
-from ui import ASCII_GLYPHS, UNICODE_GLYPHS, Console, visible_len
+from ui import APP_VERSION, ASCII_GLYPHS, UNICODE_GLYPHS, Console, visible_len
 
 
 class FakeStream(io.StringIO):
@@ -301,14 +302,17 @@ def test_heading_prints_a_title_and_a_rule():
     assert set(lines[1].strip()) == {UNICODE_GLYPHS.h}
 
 
-def test_banner_boxes_the_app_name():
+def test_banner_boxes_the_app_name_and_inlines_the_context():
+    """One row: wordmark and version on the left, the run's context pushed to the right."""
     console, stream = make(unicode=True)
 
     console.banner("carrier rate deck converter")
 
     lines = [line for line in stream.getvalue().splitlines() if line.strip()]
+    assert len(lines) == 2
     assert "Dumm-E CLI" in lines[0]
-    assert "carrier rate deck converter" in lines[1]
+    assert "carrier rate deck converter" in lines[0]
+    assert lines[0].index("Dumm-E CLI") < lines[0].index("carrier rate deck converter")
     assert len({visible_len(line) for line in lines}) == 1
 
 
@@ -329,6 +333,8 @@ def test_banner_without_a_subtitle_is_a_single_row_box():
 
     lines = [line for line in stream.getvalue().splitlines() if line.strip()]
     assert len(lines) == 2
+    assert "Dumm-E CLI" in lines[0]
+    assert f"v{APP_VERSION}" in lines[0]
 
 
 def test_bullet_indents_deeper_than_a_label():
@@ -385,3 +391,146 @@ def test_cursor_ok_requires_tty_and_vt_support(monkeypatch):
 
     console_pipe, _ = make(tty=False)
     assert console_pipe.cursor_ok() is False
+
+
+# --- frames ----------------------------------------------------------------
+
+def test_panel_width_never_exceeds_the_terminal(monkeypatch):
+    """A box one cell too wide pushes the terminal into a wrap and breaks the redraw."""
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *_: os.terminal_size((80, 24)))
+    console, _ = make()
+
+    assert console.panel_width() <= 80 - 2 * len("  ")
+
+
+def test_panel_width_has_a_floor_on_a_tiny_terminal(monkeypatch):
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *_: os.terminal_size((20, 24)))
+    console, _ = make()
+
+    assert console.panel_width() >= 48
+
+
+def test_every_box_line_is_the_same_visible_width():
+    console, stream = make()
+
+    console.panel("Status", ["one", console.dim("two"), ""])
+
+    widths = {visible_len(line) for line in stream.getvalue().splitlines()}
+    assert len(widths) == 1
+
+
+def test_box_top_pushes_the_right_inset_to_the_edge():
+    console, stream = make()
+
+    console.panel("Status", ["row"], right="(0)")
+
+    top = stream.getvalue().splitlines()[0]
+    assert "Status" in top and "(0)" in top
+    assert top.index("(0)") > len(top) // 2
+
+
+def test_box_top_accepts_a_hint_between_title_and_fill():
+    console, stream = make()
+
+    console.line(console.box_top("Options", hint="↑/↓"))
+
+    top = stream.getvalue().splitlines()[0]
+    assert top.index("Options") < top.index("↑/↓")
+
+
+def test_split_content_right_aligns_without_a_border():
+    console, _ = make()
+    width = 40
+
+    row = console.split_content("Alpha", "(3)", width=width)
+
+    assert visible_len(row) == width - 4
+    assert row.startswith("Alpha")
+    assert row.endswith("(3)")
+
+
+def test_clip_visible_is_ansi_aware():
+    """Clipping must count visible cells and close any style it opened."""
+    from ui import clip_visible
+
+    clipped = clip_visible("\033[31mabcdefgh\033[0m", 4)
+
+    assert visible_len(clipped) == 4
+    assert clipped.endswith("\033[0m")
+
+
+def test_clip_visible_leaves_short_text_alone():
+    from ui import clip_visible
+
+    assert clip_visible("abc", 10) == "abc"
+
+
+def test_badge_pairs_a_word_with_the_level_colour():
+    """Colour alone is not a signal; the badge always carries the word too."""
+    console, stream = make(color=True)
+
+    console.line(console.badge("OK", "ok"))
+    console.line(console.badge("FAIL", "fail"))
+
+    text = stream.getvalue()
+    assert "[OK]" in text and "[FAIL]" in text
+    assert "\033[32m" in text and "\033[31m" in text
+
+
+# --- screen refresh --------------------------------------------------------
+
+def test_clear_wipes_a_real_terminal(monkeypatch):
+    monkeypatch.setattr("ui._enable_windows_ansi", lambda: True)
+    console, stream = make(tty=True)
+
+    console.clear()
+
+    assert "\033[2J" in stream.getvalue()
+
+
+def test_clear_is_a_no_op_when_piped(monkeypatch):
+    """A redirected log must never receive a screen-clear sequence."""
+    monkeypatch.setattr("ui._enable_windows_ansi", lambda: True)
+    console, stream = make(tty=False)
+
+    console.clear()
+
+    assert stream.getvalue() == ""
+
+
+def test_clear_is_a_no_op_under_plain_mode(monkeypatch):
+    monkeypatch.setenv("DUMME_PLAIN", "1")
+    monkeypatch.setattr("ui._enable_windows_ansi", lambda: True)
+    stream = FakeStream(tty=True)
+    console = Console(stream)
+    console.configure(unicode=None, color=None)
+
+    console.clear()
+
+    assert stream.getvalue() == ""
+
+
+def test_pause_returns_immediately_when_piped(monkeypatch):
+    """A piped --menu must not block waiting for a keypress nobody will send."""
+    console, stream = make(tty=False)
+
+    console.pause()
+
+    assert stream.getvalue() == ""
+
+
+def test_pause_waits_for_one_key_on_a_terminal(monkeypatch):
+    monkeypatch.setattr("ui._enable_windows_ansi", lambda: True)
+    console, stream = make(tty=True)
+    pressed = []
+
+    def fake_read_key():
+        pressed.append(True)
+        return "ENTER"
+
+    monkeypatch.setattr("prompting._read_key", fake_read_key)
+
+    console.pause()
+
+    assert pressed == [True]
+    assert "press any key" in stream.getvalue()

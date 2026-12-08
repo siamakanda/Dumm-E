@@ -51,13 +51,25 @@ STATE_FILE = Path(os.getenv("STATE_FILE", str(DATA_DIR / "state.json")))
 # Pending assignments and their status live in SQLite; raw responses go to JSONL.
 ASSIGNMENTS_DB = Path(os.getenv("ASSIGNMENTS_DB", str(DATA_DIR / "dumm_e.db")))
 ASSIGNMENTS_AUDIT = DATA_DIR / "assignments.jsonl"
-# Assignments fire at 00:00 UTC on the chosen date.
+# Assignments fire at this hour UTC when no explicit time is chosen.
 ASSIGN_HOUR_UTC = 0
 ASSIGN_MAX_ATTEMPTS = 3
 # A crashed worker's "running" job is reclaimed after this long.
 ASSIGN_STALE_MINUTES = int(os.getenv("ASSIGN_STALE_MINUTES", "30"))
 # Failed jobs retry after 1x, 2x ... this many minutes.
 ASSIGN_RETRY_BASE_MINUTES = int(os.getenv("ASSIGN_RETRY_BASE_MINUTES", "60"))
+
+# ---- worker schedule (step 7, the hourly/daily poll) ---------------------
+# How often the worker wakes to process due assignments. Configurable from the panel; the
+# allowed values are the slots the UI offers, so a hand-edited state file cannot smuggle in
+# an interval the backends cannot express.
+WORKER_INTERVAL_MINUTES = int(os.getenv("WORKER_INTERVAL_MINUTES", "60"))
+WORKER_INTERVAL_SLOTS = (5, 10, 15, 20, 30, 60, 120)
+
+# The one storage contract for queue timestamps: ISO-8601 UTC, second precision, trailing Z.
+# assignments.py writes it, dates.py converts into it, and the SQLite UNIQUE(deck_id,
+# trunk_id, run_at) constraint plus the due-index all depend on this exact shape.
+UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def append_jsonl(path: str | Path, record: dict) -> None:

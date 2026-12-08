@@ -16,6 +16,10 @@ DATE_FORMATS = (
 )
 
 
+# Clock times a human might type at the assignment prompt, tried in order.
+TIME_FORMATS = ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M%p", "%I %p")
+
+
 def to_date(text: object) -> dt.date | None:
     """Parse any known carrier date format, or ``None`` when nothing matches."""
     value = str(text or "").strip()
@@ -63,11 +67,66 @@ def display_date(text: object) -> str:
     return day.strftime(config.DECK_NAME_DATE_FORMAT) if day else str(text or "").strip()
 
 
-def display_utc(text: object) -> str:
-    """An ISO-8601 UTC instant as ``MM/DD/YYYY HH:MM UTC``; passes unknown text through."""
+def require_time(text: object) -> dt.time:
+    """Parse a clock time the way a human types it, or raise the message the prompt shows."""
+    value = " ".join(str(text or "").strip().upper().split())
+    for fmt in TIME_FORMATS:
+        try:
+            return dt.datetime.strptime(value, fmt).time()
+        except ValueError:
+            continue
+    raise ValueError(f"time must look like 22:00 or 10:00 PM (got {text!r})")
+
+
+def to_local_instant(date_text: object, time_text: object) -> str:
+    """A local date + time as the queue's UTC instant (``YYYY-MM-DDTHH:MM:SSZ``).
+
+    The user picks what their wall clock says; the queue stores UTC because that is what
+    ``assignments`` compares against. Converting here - and only here - keeps the storage
+    format, the unique constraint and every existing row untouched.
+    """
+    day = require_date(date_text)
+    clock = require_time(time_text)
+    local = dt.datetime.combine(day, clock).astimezone()
+    return local.astimezone(dt.timezone.utc).strftime(config.UTC_FORMAT)
+
+
+def display_local(text: object) -> str:
+    """A timestamp rendered in the machine's own zone, ``MM/DD/YYYY HH:MM``.
+
+    Accepts a stored UTC instant *and* the naive local time ``schtasks`` reports, so both
+    backends can share one formatter without shifting a local value by the offset twice.
+    """
     value = str(text or "").strip()
+    if not value:
+        return ""
+    moment = _parse_instant(value)
+    if moment is not None:
+        return moment.astimezone().strftime("%m/%d/%Y %H:%M")
     try:
-        moment = dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+        return dt.datetime.fromisoformat(value).strftime("%m/%d/%Y %H:%M")
     except ValueError:
         return value
+
+
+def local_now_text() -> str:
+    """The current local wall-clock time as ``HH:MM``, for pre-filling the time prompt."""
+    return dt.datetime.now().strftime("%H:%M")
+
+
+def _parse_instant(text: object) -> dt.datetime | None:
+    value = str(text or "").strip()
+    if not value:
+        return None
+    try:
+        return dt.datetime.strptime(value, config.UTC_FORMAT).replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        return None
+
+
+def display_utc(text: object) -> str:
+    """An ISO-8601 UTC instant as ``MM/DD/YYYY HH:MM UTC``; passes unknown text through."""
+    moment = _parse_instant(text)
+    if moment is None:
+        return str(text or "").strip()
     return moment.strftime("%m/%d/%Y %H:%M UTC")

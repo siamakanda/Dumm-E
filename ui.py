@@ -19,9 +19,12 @@ from dataclasses import dataclass
 from typing import Iterable
 
 APP_NAME = "Dumm-E CLI"
+APP_VERSION = "2.4.0"
 INDENT = "  "
 LABEL_WIDTH = 13
 RULE_WIDTH = 72
+# Every control-panel box shares one width so the banner, Status and Options line up.
+PANEL_WIDTH = 78
 
 _ANSI = re.compile(r"\033\[[0-9;]*m")
 
@@ -44,19 +47,20 @@ class Glyphs:
     bar: str
     pointer: str
     prompt: str
+    info: str
 
 
 UNICODE_GLYPHS = Glyphs(
     tl="╭", tr="╮", bl="╰", br="╯", h="─", v="│",
     bullet="•", dot="·", ok="✓", warn="⚠", fail="✗",
     frames="⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏",
-    brand="◆", bar="▍", pointer="❯", prompt="▸",
+    brand="◆", bar="▍", pointer="❯", prompt="▸", info="ℹ",
 )
 ASCII_GLYPHS = Glyphs(
     tl="+", tr="+", bl="+", br="+", h="-", v="|",
     bullet="*", dot="-", ok="+", warn="!", fail="x",
     frames="|/-\\",
-    brand="*", bar="|", pointer=">", prompt=">",
+    brand="*", bar="|", pointer=">", prompt=">", info="i",
 )
 
 _PLAIN_ENV = ("DUMME_PLAIN", "NO_COLOR")
@@ -111,6 +115,32 @@ def _enable_windows_ansi() -> bool:
 def visible_len(text: str) -> int:
     """Length as the terminal sees it: colour codes take no space."""
     return len(_ANSI.sub("", text))
+
+
+def clip_visible(text: str, width: int) -> str:
+    """Trim ANSI-aware text to ``width`` visible cells, so a row can never burst a box.
+
+    Cuts on the plain characters and keeps the escape sequences that preceded them, closing
+    with a reset: a half-applied style would bleed into the border drawn right after it.
+    """
+    if width <= 0:
+        return ""
+    if visible_len(text) <= width:
+        return text
+    out, plain, index = [], 0, 0
+    while index < len(text) and plain < width - 1:
+        match = _ANSI.match(text, index)
+        if match:
+            out.append(match.group())
+            index = match.end()
+            continue
+        out.append(text[index])
+        plain += 1
+        index += 1
+    out.append("…")
+    if _ANSI.search(text):
+        out.append("\033[0m")
+    return "".join(out)
 
 
 ERROR_WIDTH = 120
@@ -222,6 +252,38 @@ class Console:
         """A fatal, one-line explanation on stderr."""
         self.line(f"{INDENT}{self.red(self.glyphs.fail)} {self.red(text)}", stream=sys.stderr)
 
+    # ---- screen ----------------------------------------------------------
+    def clear(self) -> None:
+        """Wipe the terminal so the next paint starts at the top.
+
+        A no-op unless a real terminal is attached: piped output and logs must never receive
+        ``\\033[2J``, or every captured run would be full of escape soup.
+        """
+        if not (self.live() and self.cursor_ok()):
+            return
+        out = self.stream()
+        out.write("\033[H\033[2J")
+        out.flush()
+
+    def pause(self, message: str = "press any key to return to the panel") -> None:
+        """Hold the screen so printed output stays readable before the next clear.
+
+        Returns immediately when nobody is watching, so a piped ``--menu`` never blocks.
+        """
+        if not (self.live() and self.cursor_ok()):
+            return
+        out = self.stream()
+        out.write(f"\n{INDENT}{self.dim(message)}")
+        out.flush()
+        try:
+            from prompting import _read_key
+
+            _read_key()
+        except Exception:  # pragma: no cover - a closed terminal is not worth crashing over
+            pass
+        out.write("\r\033[2K\033[1A")
+        out.flush()
+
     # ---- blocks ----------------------------------------------------------
     def heading(self, text: str) -> None:
         """The run title: name, what is happening, and a rule under it."""
@@ -301,25 +363,89 @@ class Console:
         for row in rows:
             self.line(f"{INDENT}{INDENT}{cells(row)}")
 
-    def panel(self, title: str, rows: Iterable[str]) -> None:
+    def panel(self, title: str, rows: Iterable[str], *, right: str = "") -> None:
         """A rounded box with the title set into the top border."""
-        rows = [row for row in rows]
-        g = self.glyphs
-        title_width = visible_len(title)
-        widest = max([visible_len(row) for row in rows] + [title_width + 4])
-        width = widest + 2
-        fill = max(0, width - title_width - 3)
-        self.line(f"{INDENT}{g.tl}{g.h} {self.bold(title)} {g.h * fill}{g.tr}")
+        width = self.panel_width()
+        self.line(self.box_top(title, right=right, width=width))
         for row in rows:
-            padding = " " * (width - 2 - visible_len(row))
-            self.line(f"{INDENT}{g.v} {row}{padding} {g.v}")
-        self.line(f"{INDENT}{g.bl}{g.h * width}{g.br}")
+            self.line(self.box_row(row, width=width))
+        self.line(self.box_bottom(width=width))
+
+    # ---- frames ----------------------------------------------------------
+    def panel_width(self) -> int:
+        """One shared box width, narrow enough to never push the terminal into a wrap."""
+        columns = shutil.get_terminal_size((80, 24)).columns
+        return max(48, min(PANEL_WIDTH, columns - len(INDENT) * 2 - 1))
+
+    def box_top(self, title: str, *, hint: str = "", right: str = "",
+                width: int | None = None) -> str:
+        """``╭─ Title ── hint ──── [ right ] ╮``: every inset sits in the top border."""
+        g = self.glyphs
+        width = width or self.panel_width()
+        inner = width - 2
+        head = f"{g.h} {title} "
+        lead = f"{g.h} {hint} " if hint else ""
+        tail = f" {right} " if right else ""
+        fill = inner - visible_len(head) - visible_len(lead) - visible_len(tail)
+        return f"{INDENT}{g.tl}{head}{lead}{g.h * max(0, fill)}{tail}{g.tr}"
+
+    def box_row(self, content: str = "", *, width: int | None = None) -> str:
+        """One body row, padded so every border lands in the same column."""
+        g = self.glyphs
+        width = width or self.panel_width()
+        inner = max(0, width - 4)
+        body = clip_visible(content, inner)
+        return f"{INDENT}{g.v} {body}{' ' * (inner - visible_len(body))} {g.v}"
+
+    def split_content(self, left: str, right: str, *, width: int | None = None) -> str:
+        """``left`` flush with the inner edge, ``right`` pushed to the far side - no border."""
+        width = width or self.panel_width()
+        inner = max(0, width - 4)
+        room = inner - visible_len(right) - 2
+        if visible_len(left) > room:
+            left = clip_visible(left, max(0, room))
+        gap = inner - visible_len(left) - visible_len(right)
+        return f"{left}{' ' * max(1, gap)}{right}"
+
+    def box_row_split(self, left: str, right: str, *, width: int | None = None) -> str:
+        """``left`` flush with the inner edge, ``right`` pushed to the far side."""
+        return self.box_row(self.split_content(left, right, width=width), width=width)
+
+    def box_bottom(self, *, width: int | None = None) -> str:
+        g = self.glyphs
+        width = width or self.panel_width()
+        return f"{INDENT}{g.bl}{g.h * max(0, width - 2)}{g.br}"
+
+    def boxed(self, title: str, rows: Iterable[str], *, hint: str = "", right: str = "",
+              width: int | None = None) -> list[str]:
+        """The full frame as lines, so callers that redraw (the selector) can reuse it."""
+        width = width or self.panel_width()
+        return ([self.box_top(title, hint=hint, right=right, width=width)]
+                + [self.box_row(row, width=width) for row in rows]
+                + [self.box_bottom(width=width)])
+
+    def highlight(self, content: str, *, width: int | None = None) -> str:
+        """A full-width inverted row: the cursor position must be unmistakable."""
+        g = self.glyphs
+        width = width or self.panel_width()
+        inner = max(0, width - 4)
+        body = clip_visible(content, inner)
+        padded = body + " " * (inner - visible_len(body))
+        return f"{INDENT}{g.v} {self._paint('45;97', padded)} {g.v}"
+
+    def badge(self, text: str, level: str) -> str:
+        """``[OK]`` / ``[WARN]`` / ``[FAIL]`` - colour plus a word, never colour alone."""
+        paint = {"ok": self.green, "warn": self.yellow, "fail": self.red}.get(level, self.dim)
+        return paint(f"[{text}]")
 
     def banner(self, subtitle: str = "") -> None:
-        """The opening banner: the app wordmark in a box, once per run."""
+        """The opening banner: the wordmark and version, with the run's context pushed right."""
         self.blank()
-        rows = [self.dim(subtitle)] if subtitle else []
-        self.panel(f"{self.accent(self.glyphs.brand)} {APP_NAME}", rows)
+        title = f"{self.accent(self.glyphs.brand)} {APP_NAME} {self.dim(f'v{APP_VERSION}')}"
+        right = self.dim(f"[ {subtitle} ]") if subtitle else ""
+        width = self.panel_width()
+        self.line(self.box_top(title, right=right, width=width))
+        self.line(self.box_bottom(width=width))
 
     @contextmanager
     def spinner(self, label: str):

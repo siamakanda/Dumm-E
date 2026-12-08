@@ -1,0 +1,265 @@
+"""The Linux backend: systemd user timer units, and reading real state back from systemd."""
+import datetime as dt
+import pathlib
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+
+import scheduler
+import systemd_timer
+
+
+class _Result:
+    def __init__(self, code=0, stdout="", stderr=""):
+        self.returncode = code
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+@pytest.fixture
+def units(tmp_path, monkeypatch):
+    """Point the unit directory at a temp path so tests never touch ~/.config."""
+    monkeypatch.setattr(systemd_timer, "unit_dir", lambda: tmp_path / "systemd" / "user")
+    monkeypatch.setattr(systemd_timer, "available", lambda: True)
+    return tmp_path / "systemd" / "user"
+
+
+# --- unit contents ----------------------------------------------------------
+
+def test_service_unit_runs_the_worker_absolutely(tmp_path):
+    """Type=oneshot + an absolute ExecStart: systemd has no shell and no cwd of its own."""
+    text = systemd_timer.service_unit(tmp_path)
+
+    assert "Type=oneshot" in text
+    assert f"WorkingDirectory={tmp_path}" in text
+    assert "dumm_e.py --run-scheduled" in text
+    assert str(tmp_path) in text
+
+
+def test_service_unit_uses_the_current_interpreter(tmp_path):
+    """Whatever venv installed the units must be the one the timer runs under."""
+    text = systemd_timer.service_unit(tmp_path)
+
+    assert systemd_timer.python_exe()
+    assert text.count(".py") == 1
+
+
+def test_timer_unit_is_hourly_and_persistent():
+    """Persistent=true means a run missed while the host was down still happens."""
+    text = systemd_timer.timer_unit()
+
+    assert "OnCalendar=hourly" in text
+    assert "Persistent=true" in text
+    assert "WantedBy=timers.target" in text
+
+
+def test_timer_unit_accepts_a_custom_schedule():
+    assert "OnCalendar=*-*-* 03:00:00" in systemd_timer.timer_unit("*-*-* 03:00:00")
+
+
+# --- install / remove -------------------------------------------------------
+
+def test_install_writes_both_units_and_starts_the_timer(tmp_path, units, monkeypatch):
+    calls = []
+    monkeypatch.setattr(systemd_timer, "_systemctl",
+                        lambda *args, check=True: calls.append(args) or _Result(0))
+
+    written = systemd_timer.install(tmp_path)
+
+    assert (units / systemd_timer.SERVICE_FILE).is_file()
+    assert (units / systemd_timer.TIMER_FILE).is_file()
+    assert len(written) == 2
+    assert ("daemon-reload",) in calls
+    assert ("enable", "--now", systemd_timer.TIMER_FILE) in calls
+
+
+def test_install_raises_when_systemctl_fails(tmp_path, units, monkeypatch):
+    def boom(*_args, check=True):
+        raise RuntimeError("Failed to connect to bus")
+
+    monkeypatch.setattr(systemd_timer, "_systemctl", boom)
+
+    with pytest.raises(RuntimeError, match="bus"):
+        systemd_timer.install(tmp_path)
+
+
+def test_install_without_systemd_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(systemd_timer, "available", lambda: False)
+
+    with pytest.raises(RuntimeError, match="systemd"):
+        systemd_timer.install(tmp_path)
+
+
+def test_remove_deletes_both_units(tmp_path, units, monkeypatch):
+    monkeypatch.setattr(systemd_timer, "_systemctl",
+                        lambda *args, check=True: _Result(0))
+    units.mkdir(parents=True)
+    (units / systemd_timer.SERVICE_FILE).write_text("x", encoding="utf-8")
+    (units / systemd_timer.TIMER_FILE).write_text("x", encoding="utf-8")
+
+    systemd_timer.remove()
+
+    assert not (units / systemd_timer.SERVICE_FILE).exists()
+    assert not (units / systemd_timer.TIMER_FILE).exists()
+
+
+def test_remove_tolerates_units_that_were_never_installed(units, monkeypatch):
+    """Removing a worker that is not there is a no-op, not an error the panel must handle."""
+    monkeypatch.setattr(systemd_timer, "_systemctl", lambda *a, check=True: _Result(0))
+
+    systemd_timer.remove()
+
+
+# --- status ----------------------------------------------------------------
+
+SHOW_OUTPUT = """\
+UnitFileState=enabled
+ActiveState=active
+NextElapseUSecRealtime=1765267200000000
+ExecMainStatus=0
+ExecMainExitTimestamp=1765224000000000
+"""
+
+
+def fake_show(monkeypatch, output=SHOW_OUTPUT, linger="Linger=yes", code=0):
+    monkeypatch.setattr(systemd_timer, "available", lambda: True)
+
+    def run(cmd, **_kwargs):
+        if cmd[0] == "loginctl":
+            return _Result(0, stdout=linger + "\n")
+        return _Result(code, stdout=output)
+
+    monkeypatch.setattr(systemd_timer.subprocess, "run", run)
+
+
+def test_task_status_reads_real_systemd_fields(monkeypatch):
+    fake_show(monkeypatch)
+
+    status = systemd_timer.task_status()
+
+    assert status["enabled"] is True
+    assert status["last_result"] == 0
+    assert status["last_run"].startswith("2025-12-08")
+    assert status["next_run"].startswith("2025-12-09")
+    assert status["next_run"] > status["last_run"]
+
+
+def test_task_status_marks_installed_only_when_the_unit_file_exists(monkeypatch, tmp_path):
+    monkeypatch.setattr(systemd_timer, "unit_dir", lambda: tmp_path)
+    fake_show(monkeypatch)
+
+    assert systemd_timer.task_status()["installed"] is False
+
+
+def test_task_status_flags_a_timer_that_will_die_at_logout(monkeypatch):
+    """No lingering: the timer stops when the SSH session ends - exactly like the Windows
+    interactive-only task, and it must not look healthy either."""
+    fake_show(monkeypatch, linger="Linger=no")
+
+    assert systemd_timer.task_status()["interactive_only"] is True
+
+
+def test_task_status_does_not_claim_interactivity_when_it_cannot_tell(monkeypatch):
+    fake_show(monkeypatch, linger="")
+
+    assert systemd_timer.task_status()["interactive_only"] is None
+
+
+def test_task_status_is_none_without_systemd(monkeypatch):
+    monkeypatch.setattr(systemd_timer, "available", lambda: False)
+
+    assert systemd_timer.task_status() is None
+
+
+# --- the epoch parsing systemd actually hands back --------------------------
+
+def test_epoch_parses_seconds():
+    assert systemd_timer._epoch("@1765224000").startswith("2025-12-08")
+
+
+def test_epoch_treats_microseconds_as_microseconds():
+    """systemd reports most timestamp properties in microseconds; reading them as seconds
+    would land the 'last run' in the year 58000."""
+    value = systemd_timer._epoch("@1765224000000000")
+
+    assert value.startswith("2025-12-08")
+
+
+@pytest.mark.parametrize("raw", [None, "", "n/a", "0", "@0", "garbage", "-5"])
+def test_epoch_rejects_anything_that_is_not_a_real_time(raw):
+    assert systemd_timer._epoch(raw) is None
+
+
+def test_first_epoch_falls_back_to_the_monotonic_property():
+    """Newer systemd omits NextElapseUSecRealtime; the monotonic value still answers."""
+    value = systemd_timer._first_epoch("", "@1765224000000000")
+
+    assert value is not None
+
+
+def test_exit_code_reads_a_real_number():
+    assert systemd_timer._exit_code("0") == 0
+    assert systemd_timer._exit_code("1") == 1
+
+
+@pytest.mark.parametrize("raw", [None, "", " "])
+def test_exit_code_is_none_before_the_service_has_ever_run(raw):
+    assert systemd_timer._exit_code(raw) is None
+
+
+# --- backend selection ------------------------------------------------------
+
+def test_backend_is_systemd_on_linux_with_systemctl(monkeypatch):
+    monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: True)
+
+    assert scheduler.backend() == "systemd"
+
+
+def test_backend_is_windows_on_windows(monkeypatch):
+    monkeypatch.setattr(scheduler.os, "name", "nt")
+
+    assert scheduler.backend() == "windows"
+
+
+def test_backend_is_unsupported_without_any_scheduler(monkeypatch):
+    monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: False)
+
+    assert scheduler.backend() == "unsupported"
+
+
+def test_install_delegates_to_systemd_on_linux(monkeypatch, tmp_path):
+    monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: True)
+    monkeypatch.setattr(scheduler, "_remember_interval", lambda _m: None)
+    called = []
+    monkeypatch.setattr(scheduler.systemd_timer, "install",
+                        lambda root, **kwargs: called.append((root, kwargs.get("on_calendar"))))
+
+    scheduler.install(15)
+
+    assert called == [(scheduler.ROOT, "*-*-* *:00/15:00")]
+
+
+def test_remove_delegates_to_systemd_on_linux(monkeypatch):
+    monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: True)
+    called = []
+    monkeypatch.setattr(scheduler.systemd_timer, "remove", lambda: called.append(True))
+
+    scheduler.remove()
+
+    assert called == [True]
+
+
+def test_health_on_a_linux_host_never_mentions_windows(monkeypatch):
+    """The old message was Windows-specific; on Linux the panel must not talk about Windows."""
+    monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: True)
+
+    _level, message = scheduler.worker_health(None)
+
+    assert "Windows" not in message

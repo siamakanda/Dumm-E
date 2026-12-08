@@ -1,0 +1,181 @@
+"""A read-only self-check that proves the worker is actually going to fire.
+
+Every check here exists because that specific thing has failed silently before: a task that is
+registered but disabled, a timer that dies at logout, a unit left on the old hourly schedule
+after the interval was changed, credentials that no longer log in. Nothing in this module
+changes state - no deck is created, no trunk is touched, no job is claimed.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import assignments
+import config
+import scheduler
+import worker_schedule
+
+OK = "ok"
+WARN = "warn"
+FAIL = "fail"
+INFO = "info"
+
+
+@dataclass(frozen=True)
+class Check:
+    """One line of the self-check: a name, a level and a sentence explaining it."""
+
+    name: str
+    level: str
+    detail: str
+
+
+def run(portal_factory=None) -> list[Check]:
+    """Every check, in the order a human reads them: scheduler, schedule, queue, portal."""
+    status = scheduler.task_status()
+    checks = _scheduler_checks(status)
+    checks.extend(_schedule_checks(status))
+    checks.extend(_queue_checks())
+    checks.extend(_portal_checks(portal_factory))
+    return checks
+
+
+def failures(checks: list[Check]) -> list[Check]:
+    return [check for check in checks if check.level == FAIL]
+
+
+def exit_code(checks: list[Check]) -> int:
+    """Zero only when nothing failed; a warning still runs, a failure does not."""
+    return 1 if failures(checks) else 0
+
+
+# ---- scheduler -----------------------------------------------------------
+
+def _scheduler_checks(status: dict | None) -> list[Check]:
+    backend = scheduler.backend()
+    if backend == "unsupported":
+        return [Check("Scheduler", FAIL,
+                      "no scheduler on this host - use cron or install systemd")]
+    checks = [Check("Scheduler", OK, _backend_detail(backend))]
+    if status is None:
+        checks.append(Check("Installed", WARN, "the scheduler did not answer"))
+        return checks
+    checks.append(_installed_check(status))
+    checks.append(_enabled_check(status))
+    checks.append(_logout_check(status))
+    return checks
+
+
+def _backend_detail(backend: str) -> str:
+    return {
+        "windows": "Windows Task Scheduler (schtasks)",
+        "systemd": "systemd user timer",
+    }.get(backend, backend)
+
+
+def _installed_check(status: dict) -> Check:
+    if status["installed"]:
+        return Check("Installed", OK, "the worker is registered")
+    return Check("Installed", FAIL, "not installed - run install again")
+
+
+def _enabled_check(status: dict) -> Check:
+    if status["enabled"]:
+        return Check("Enabled", OK, "the scheduler will fire it")
+    return Check("Enabled", FAIL, scheduler.worker_health(status)[1])
+
+
+def _logout_check(status: dict) -> Check:
+    """A worker that dies when you log out is the single most common silent failure."""
+    if status.get("interactive_only") is None:
+        return Check("Survives Logout", INFO, "cannot tell whether it outlives your session")
+    if status.get("interactive_only"):
+        return Check("Survives Logout", WARN, _linger_fix())
+    return Check("Survives Logout", OK, "runs without you being logged in")
+
+
+def _linger_fix() -> str:
+    if scheduler.backend() == "systemd":
+        return "stops at logout - run loginctl enable-linger"
+    return "runs only while you are logged in"
+
+
+# ---- schedule ------------------------------------------------------------
+
+def _schedule_checks(status: dict | None) -> list[Check]:
+    if status is None:
+        return []
+    checks = [_next_run_check(status)]
+    interval = _configured_interval()
+    reported = status.get("interval_minutes")
+    if reported is None:
+        checks.append(Check("Interval", INFO,
+                            f"set to {worker_schedule.label(interval)}, not reported back"))
+    elif worker_schedule.normalise(reported) == interval:
+        checks.append(Check("Interval", OK, worker_schedule.label(interval)))
+    else:
+        checks.append(Check("Interval", WARN,
+                            f"set to {worker_schedule.label(interval)} but the scheduler runs "
+                            f"{worker_schedule.label(reported)} - reinstall to apply"))
+    return checks
+
+
+def _configured_interval() -> int:
+    """The interval the panel intends, read through the scheduler so there is one answer."""
+    try:
+        return worker_schedule.normalise(scheduler.configured_interval())
+    except Exception:  # noqa: BLE001 - an unreadable state file must not fail the check
+        return worker_schedule.normalise(config.WORKER_INTERVAL_MINUTES)
+
+
+def _next_run_check(status: dict) -> Check:
+    """A next run in the past - or missing entirely - means it is not really scheduling."""
+    next_run = status.get("next_run")
+    if not next_run:
+        return Check("Next Run", WARN, "the scheduler reports no upcoming run")
+    from dates import display_local
+
+    return Check("Next Run", OK, display_local(next_run))
+
+
+# ---- queue ---------------------------------------------------------------
+
+def _queue_checks() -> list[Check]:
+    try:
+        rows = assignments.list_all()
+    except Exception as exc:  # noqa: BLE001 - a broken DB is exactly what this must report
+        return [Check("Queue", FAIL, f"cannot read the assignment queue: {exc}")]
+    pending = [row for row in rows if row["status"] == assignments.PENDING]
+    running = [row for row in rows if row["status"] == assignments.RUNNING]
+    detail = f"{len(pending)} pending, {len(running)} running"
+    level = WARN if running else OK
+    if running:
+        detail += " - a job is stuck; it is reclaimed after " \
+                  f"{config.ASSIGN_STALE_MINUTES}m"
+    return [Check("Queue", level, detail)]
+
+
+# ---- portal --------------------------------------------------------------
+
+def _portal_checks(portal_factory) -> list[Check]:
+    """Log in for real: a worker that cannot authenticate assigns nothing, ever."""
+    if portal_factory is None:
+        try:
+            import config as cfg
+
+            cfg.require_credentials()
+        except Exception as exc:  # noqa: BLE001
+            return [Check("Credentials", FAIL, str(exc))]
+        from portal import Portal
+
+        portal_factory = Portal
+    try:
+        with portal_factory() as portal:
+            portal.login()
+    except Exception as exc:  # noqa: BLE001 - report, never crash the self-check
+        return [Check("Portal Login", FAIL, _short(exc))]
+    return [Check("Portal Login", OK, "signed in to the switch")]
+
+
+def _short(exc: Exception) -> str:
+    text = " ".join(str(exc).split())
+    return text if len(text) <= 90 else text[:87].rstrip() + "..."

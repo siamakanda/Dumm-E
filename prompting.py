@@ -8,7 +8,7 @@ import sys
 from typing import Callable, Sequence
 
 from domain import MissingInput
-from ui import _is_tty, console, visible_len
+from ui import INDENT, _is_tty, console, visible_len
 
 Ask = Callable[[str], str]
 Validate = Callable[[str], object]
@@ -317,21 +317,17 @@ def _clip_plain(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: max(0, limit - 1)].rstrip() + "…"
 
 
-def _format_option(label: str, note: str, active: bool, width: int,
-                   limit: int | None = None) -> str:
-    """One selector row; colour stays outside the padding so the notes column stays true."""
-    content = label + " " * (width - len(label)) if note else label
-    if note:
-        content = f"{content}  {note}"
-    if limit is not None:
-        content = _clip_plain(content, limit)
-    if active:
-        return f"  {console.accent(console.glyphs.pointer)} {console.bold(content)}"
-    return f"    {content}"
+def _option_content(label: str, note: str, inner: int) -> str:
+    """One selector row padded to exactly ``inner`` cells, the note pushed to the right edge."""
+    if not note:
+        return _clip_plain(label, inner)
+    room = max(1, inner - len(note) - 2)
+    text = _clip_plain(label, room)
+    return f"{text}{' ' * max(1, inner - len(text) - len(note))}{note}"
 
 
 def _window_size(total: int) -> int:
-    """How many rows to show at once, leaving room for the header and the lines above."""
+    """How many rows to show at once, leaving room for the box borders and the footer."""
     lines = shutil.get_terminal_size((80, 24)).lines
     return max(1, min(total, max(4, lines - 10)))
 
@@ -345,32 +341,78 @@ def _select_with_keys(
     omit_summary_for: str | None = None,
     notes: Sequence[str] | None = None,
 ) -> str:
-    """Arrow-key selector: one physical line per row, windowed so long lists stay usable."""
+    """Arrow-key selector drawn as a boxed panel, windowed so long lists stay usable.
+
+    The drawn block is tracked by its real line count rather than a formula, so a changing
+    footer can never leave the cursor out of step with what is on screen.
+    """
     out = stream if stream is not None else console.stream()
     get_key = read_key or _read_key
     ansi = _is_tty(out) and console.cursor_ok()
-    selected = 0
-    hint = "↑/↓ · Enter" if console.unicode_ok() else "up/down · Enter"
+    unicode_ok = console.unicode_ok()
+    g = console.glyphs
+    key_hint = "↑/↓ Navigate" if unicode_ok else "up/down Navigate"
     notes = list(notes) if notes else ["" for _ in options]
     # Never trust the caller's lengths: a short notes list used to crash the whole panel.
     notes = (notes + ["" for _ in options])[: len(options)]
-    width = max(len(option) for option in options)
-    # Leave a column spare: writing in the very last cell can wrap on some terminals.
-    limit = max(20, shutil.get_terminal_size((80, 24)).columns - 5)
+    width = console.panel_width()
+    inner = max(0, width - 4)
     window = _window_size(len(options))
     top = 0
+    selected = 0
+    drawn = 0
+    quit_label = next((option for option in options if option.strip().lower() == "quit"), "")
+    footer = _footer_line(key_hint, unicode_ok, help_ok=ansi, quit_ok=bool(quit_label))
 
-    def render() -> None:
+    def rows() -> list[str]:
+        lines = []
+        # Without colour the pointer is the only cue, so it takes a gutter on *every* row -
+        # otherwise the selected row's note sits two columns left of the others.
+        gutter = "" if console.color_ok() else f"{g.pointer} "
+        pad = " " * len(gutter)
         for index in range(top, top + window):
-            out.write(_format_option(options[index], notes[index], index == selected, width,
-                                     limit) + "\n")
+            content = _option_content(options[index], notes[index], inner - len(gutter))
+            if index != selected:
+                lines.append(console.box_row(f"{pad}{content}", width=width))
+            elif console.color_ok():
+                lines.append(console.highlight(content, width=width))
+            else:
+                lines.append(console.box_row(f"{gutter}{content}", width=width))
+        return lines
 
-    def header() -> str:
+    def frame() -> list[str]:
         span = f"{top + 1}-{top + window} of {len(options)}" if window < len(options) else ""
-        return console.menu_header(question, "  ".join(part for part in (span, hint) if part))
+        head = console.box_top(question, hint="", right=span, width=width)
+        lines = [head] + rows() + [console.box_bottom(width=width)]
+        if footer:
+            lines.append(console.dim(footer))
+        return lines
 
-    out.write("\n" + header() + "\n")
-    render()
+    def erase(count: int) -> None:
+        if not ansi:
+            return
+        out.write(f"\033[{count}A")
+        for _ in range(count):
+            out.write("\r\033[2K\n")
+        out.write(f"\033[{count}A")
+
+    def show_help() -> None:
+        """A transient overlay; it is wiped before the panel is redrawn, so the anchor holds."""
+        panel = console.boxed(
+            "keys",
+            [console.dim(line) for line in _help_lines(quit_label, unicode_ok)],
+            width=width,
+        )
+        out.write("".join("\r\033[2K" + line + "\n" for line in panel))
+        out.flush()
+        get_key()
+        if ansi:
+            erase(len(panel))
+
+    out.write("\n")
+    for line in frame():
+        out.write(line + "\n")
+    drawn = len(frame())
     if ansi:
         out.write("\033[?25l")
     out.flush()
@@ -378,8 +420,6 @@ def _select_with_keys(
     try:
         while True:
             key = get_key()
-            prev = selected
-            prev_top = top
             if key in ("UP", "k"):
                 selected = max(0, selected - 1)
             elif key in ("DOWN", "j"):
@@ -388,6 +428,13 @@ def _select_with_keys(
                 selected = 0
             elif key == "END":
                 selected = len(options) - 1
+            elif key in ("q", "Q") and quit_label:
+                selected = options.index(quit_label)
+                break
+            elif key in ("h", "H", "?"):
+                if ansi:
+                    show_help()
+                    continue
             elif len(key) == 1 and key.isdigit() and 1 <= int(key) <= len(options):
                 selected = int(key) - 1
                 break
@@ -401,16 +448,24 @@ def _select_with_keys(
                 out.write("\n")
                 out.flush()
                 raise MissingInput(f"{question} - no input available; pass the matching flag")
+            elif key in ("q", "Q"):
+                out.write("\n")
+                out.flush()
+                raise KeyboardInterrupt
 
             if selected < top:
                 top = selected
             elif selected >= top + window:
                 top = selected - window + 1
 
-            if ansi and (selected != prev or top != prev_top):
-                out.write(f"\033[{window + 1}A")
-                out.write(f"\r\033[2K{header()}\n")
-                render()
+            if ansi:
+                fresh = frame()
+                if len(fresh) < drawn:
+                    erase(drawn - len(fresh))
+                out.write(f"\033[{len(fresh)}A")
+                for line in fresh:
+                    out.write(f"\r\033[2K{line}\n")
+                drawn = len(fresh)
                 out.flush()
     finally:
         if ansi:
@@ -419,18 +474,45 @@ def _select_with_keys(
 
     chosen = options[selected]
     if ansi:
-        total = window + 2
-        out.write(f"\033[{total}A")
-        for _ in range(total):
-            out.write("\r\033[2K\n")
-        out.write(f"\033[{total}A")
+        erase(drawn)
         if chosen != omit_summary_for:
-            head = f"{console.accent(console.glyphs.prompt)} {console.bold(question)}"
+            head = f"{console.accent(g.prompt)} {console.bold(question)}"
             # The summary is one physical line too: size the answer against what is left.
             room = shutil.get_terminal_size((80, 24)).columns - visible_len(head) - 6
             out.write(f"\r{head} {console.dim('›')} {_clip_plain(chosen, max(10, room))}\n")
         out.flush()
     return chosen
+
+
+def _footer_line(key_hint: str, unicode_ok: bool, *, help_ok: bool = True,
+                 quit_ok: bool = True) -> str:
+    """The key bar under the panel - only bindings that actually work are advertised."""
+    parts = [key_hint, "Enter Select", "1-9 Jump"]
+    if quit_ok:
+        parts.append("Q Quit")
+    if help_ok:
+        parts.append("H Help")
+    sep = "  ·  " if unicode_ok else "  |  "
+    return f"{INDENT}{sep.join(parts)}"
+
+
+def _help_lines(quit_label: str, unicode_ok: bool) -> list[str]:
+    """What each key does, stated exactly as the selector implements it."""
+    updown = "↑/↓" if unicode_ok else "up/down"
+    lines = [
+        f"{updown} or j/k    move the cursor",
+        "Home / End    first or last row",
+        "Enter         select the highlighted row",
+        "1-9           jump straight to that row",
+        "H or ?        show this help",
+    ]
+    if quit_label:
+        lines.append(f"Q             choose \"{quit_label}\"")
+    else:
+        lines.append("Q             abort and go back")
+    lines.append("Ctrl-C        abort")
+    return lines
+
 
 
 def _input_with_default(

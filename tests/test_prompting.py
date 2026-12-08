@@ -130,7 +130,7 @@ def test_select_with_keys_default_enter_picks_first(capsys):
 
 
 def test_select_with_keys_aligns_notes_in_one_column():
-    """The notes are a column, not part of the label - they must all start together."""
+    """The notes are a right-hand column, not part of the label - they all end together."""
     import io
 
     stream = io.StringIO()
@@ -146,7 +146,9 @@ def test_select_with_keys_aligns_notes_in_one_column():
     lines = [line for line in stream.getvalue().splitlines()
              if "inbox:" in line or "3 decks" in line]
     assert len(lines) == 2
-    assert lines[0].index("inbox:") == lines[1].index("3 decks")
+    ends = {line.index("inbox:") + len("inbox: 2") if "inbox:" in line
+            else line.index("3 decks") + len("3 decks") for line in lines}
+    assert len(ends) == 1
 
 
 def test_select_with_keys_arrow_navigation():
@@ -161,6 +163,65 @@ def test_select_with_keys_arrow_navigation():
 def test_select_with_keys_number_shortcut():
     assert _select_with_keys("billing cycle", ["12/6", "6/6", "Custom"],
                              read_key=_keys("2")) == "6/6"
+
+
+def test_q_selects_the_quit_row_when_the_menu_has_one():
+    """The footer advertises Q, so Q has to do exactly what clicking Quit does."""
+    import io
+
+    stream = io.StringIO()
+    chosen = _select_with_keys("Options", ["Convert", "Quit"],
+                               read_key=_keys("q"), stream=stream)
+
+    assert chosen == "Quit"
+
+
+def test_q_aborts_a_menu_without_a_quit_row():
+    """Trunk lists have no Quit row, so Q means back out - never a stray keystroke."""
+    import io
+
+    with pytest.raises(KeyboardInterrupt):
+        _select_with_keys("pick a trunk", ["BTCL", "NUSO"],
+                          read_key=_keys("q"), stream=io.StringIO())
+
+
+def test_h_shows_help_then_returns_to_the_same_row():
+    """Help is an overlay: dismissing it must not move the cursor or pick a row."""
+    import io
+
+    stream = io.StringIO()
+    stream.isatty = lambda: False
+    keys = _keys("DOWN", "h", "x", "ENTER")
+
+    chosen = _select_with_keys("Options", ["A", "B", "C"], read_key=keys, stream=stream)
+
+    assert chosen == "B"
+    assert "Enter" in stream.getvalue()
+
+
+def test_footer_only_advertises_bindings_that_work():
+    """No colour, no tty: the help overlay cannot be redrawn, so H is not offered."""
+    from prompting import _footer_line
+
+    assert "H Help" in _footer_line("↑/↓ Navigate", True, help_ok=True)
+    assert "H Help" not in _footer_line("↑/↓ Navigate", True, help_ok=False)
+    assert "Q Quit" not in _footer_line("↑/↓ Navigate", True, quit_ok=False)
+
+
+def test_selector_is_drawn_as_a_closed_box():
+    """Every bordered row shares one width, so the panel reads as a box, not ragged text."""
+    import io
+
+    stream = io.StringIO()
+    _select_with_keys("Options", ["A", "B"], read_key=_keys("ENTER"), stream=stream,
+                      notes=["one", ""])
+
+    bordered = [line for line in stream.getvalue().splitlines()
+                if line.strip().startswith((console.glyphs.tl, console.glyphs.v,
+                                            console.glyphs.bl))]
+    widths = {visible_len(line) for line in bordered}
+    assert len(bordered) == 4
+    assert len(widths) == 1
 
 
 def test_select_with_keys_eof_raises_missing_input():

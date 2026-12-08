@@ -1,14 +1,17 @@
-"""The interactive assignment step: ask for a date and queue the job."""
+"""The interactive assignment step: ask for a date and time, then queue the job."""
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any
 
 import assignments
 import config
-from dates import display_date, display_utc, require_date, utc_midnight
+import scheduler
+import worker_schedule
+from dates import (display_date, display_local, display_utc, local_now_text,
+                   require_date, require_time, to_local_instant, utc_midnight)
 from domain import MissingInput
 from prompting import ask_confirm, ask_prefilled
-from scheduler import installed as scheduler_installed
 from ui import console
 from worker import run_job
 
@@ -22,20 +25,21 @@ def schedule_after_upload(
     effective_date: str | None,
     ask,
     assign_date: str | None = None,
+    assign_time: str | None = None,
     assign_now: bool = False,
     now: str | None = None,
 ) -> dict[str, Any] | None:
     """Ask whether/where to schedule the assignment and persist a pending job."""
     now = now or assignments.now_utc()
     trunk_name = str(trunk.get("name", ""))
-    console.section("Schedule deck assignment")
+    console.section("Schedule Deck Assignment")
     console.field("Deck", console.bold(f"{deck_name or deck_id}"), f"id {deck_id}")
     console.field("Trunk", console.bold(trunk_name))
 
     if not assign_now and assign_date is None:
         try:
             confirmed = ask_confirm(
-                ask, "schedule this deck for a date? (Y/n)", default=True)
+                ask, "schedule this deck for a date and time? (Y/n)", default=True)
         except MissingInput:
             console.field("Assignment", console.dim("skipped - not interactive"))
             return None
@@ -43,13 +47,20 @@ def schedule_after_upload(
             console.field("Assignment", console.dim("skipped"))
             return None
 
-    default = display_date(effective_date) if effective_date else display_date(now[:10])
+    default_date = display_date(effective_date) if effective_date else display_date(now[:10])
     if assign_now and assign_date is None:
-        date_text = default
+        # "assign now" keeps its old contract: start of the effective date, 00:00 UTC.
+        run_at = utc_midnight(default_date)
+    elif assign_date and assign_time is None:
+        # --assign-date on its own is the automation path and still means 00:00 UTC, so an
+        # existing script does not silently shift by the machine's offset.
+        run_at = utc_midnight(assign_date)
     else:
         date_text = assign_date or ask_prefilled(
-            ask, "assignment date", default, validate=require_date)
-    run_at = utc_midnight(date_text)
+            ask, "assignment date", default_date, validate=require_date)
+        time_text = assign_time or ask_prefilled(
+            ask, f"assignment time ({_zone_label()})", local_now_text(), validate=require_time)
+        run_at = to_local_instant(date_text, time_text)
 
     job_id = assignments.schedule(
         deck_id=deck_id,
@@ -58,19 +69,26 @@ def schedule_after_upload(
         trunk_name=trunk_name,
         run_at=run_at,
     )
-    console.ok(f"scheduled deck {deck_id} -> {trunk_name} at {display_utc(run_at)}")
+    console.ok(f"scheduled deck {deck_id} -> {trunk_name} at {display_local(run_at)} "
+               f"({display_utc(run_at)})")
 
     if run_at <= now:
         console.field("When", console.dim("due now - assigning immediately"))
         result = run_job(portal, job_id, now=now)
         return result or {"job_id": job_id, "status": assignments.PENDING}
-    installed = scheduler_installed()
+    installed = scheduler.installed()
+    schedule = worker_schedule.label(scheduler.configured_interval())
     if installed:
-        console.field("Worker", console.dim("hourly - installed"))
+        console.field("Worker", console.dim(f"{schedule} - installed"))
     elif installed is False:
         installer = config.ROOT / "install.bat"
-        console.field("Worker", console.dim("hourly - not installed yet"))
+        console.field("Worker", console.dim(f"{schedule} - not installed yet"))
         console.field("Install", console.dim(f'run "{installer}" once'))
     else:
-        console.field("Worker", console.dim("hourly (run install.bat once)"))
+        console.field("Worker", console.dim(f"{schedule} (install the worker once)"))
     return {"job_id": job_id, "status": assignments.PENDING, "run_at": run_at}
+
+
+def _zone_label() -> str:
+    """Name the zone being spoken, so a local time is never mistaken for UTC."""
+    return dt.datetime.now().astimezone().strftime("%Z") or "local time"

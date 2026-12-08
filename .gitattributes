@@ -1,0 +1,8 @@
+# Shell scripts must keep LF endings and the executable bit, or they fail on a Linux host
+# with a bare "bad interpreter: No such file or directory".
+*.sh            text eol=lf
+*.bat           text eol=crlf
+
+# systemd unit templates, if any are ever checked in as files
+*.service       text eol=lf
+*.timer         text eol=lf
