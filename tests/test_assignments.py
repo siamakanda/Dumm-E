@@ -1,5 +1,6 @@
 """The SQLite assignment queue: scheduling, due selection and atomic claims."""
 import pathlib
+import sqlite3
 import sys
 
 import pytest
@@ -257,3 +258,76 @@ def test_connect_migrates_an_old_schema(tmp_path):
     assert "previous_captured" in columns
     assert "rolled_back_at" in columns
     assert version == 2
+
+
+# --- connect() must not write when the schema is already current -----------
+#
+# connect() runs on every queue read, including every control-panel repaint. Writing
+# PRAGMA user_version is a real transaction with an fsync (~75 ms here against a 0.15 ms
+# SELECT), so an unconditional write made every keypress pay a disk sync.
+
+class _RecordingConnection:
+    """Forwards to a real connection, recording every statement it executes."""
+
+    def __init__(self, conn, log):
+        self._conn = conn
+        self._log = log
+
+    def execute(self, sql, *rest):
+        self._log.append(str(sql))
+        return self._conn.execute(sql, *rest)
+
+    def executescript(self, sql):
+        self._log.append(str(sql))
+        return self._conn.executescript(sql)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
+def test_connect_does_not_rewrite_the_version_when_current(tmp_path, monkeypatch):
+    target = tmp_path / "queue.db"
+    first = assignments.connect(target)
+    try:
+        assert first.execute("PRAGMA user_version").fetchone()[0] == assignments.SCHEMA_VERSION
+    finally:
+        first.close()
+
+    log = []
+    real_connect = sqlite3.connect
+
+    monkeypatch.setattr(sqlite3, "connect",
+                        lambda *a, **k: _RecordingConnection(real_connect(*a, **k), log))
+    second = assignments.connect(target)
+    try:
+        settings = [s for s in log if s.strip().startswith("PRAGMA user_version =")]
+        assert settings == [], f"connect() rewrote the schema version: {settings}"
+    finally:
+        second.close()
+
+
+def test_an_old_schema_is_still_upgraded(tmp_path):
+    """The early return must not skip a database that is genuinely behind."""
+    target = tmp_path / "old.db"
+    raw = sqlite3.connect(target)
+    raw.execute(
+        "CREATE TABLE assignments (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " deck_id INTEGER NOT NULL, deck_name TEXT, trunk_id INTEGER NOT NULL,"
+        " trunk_name TEXT, run_at TEXT NOT NULL, previous_deck_id INTEGER,"
+        " status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,"
+        " last_error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,"
+        " UNIQUE(deck_id, trunk_id, run_at))"
+    )
+    raw.execute("PRAGMA user_version = 1")
+    raw.commit()
+    raw.close()
+
+    conn = assignments.connect(target)
+    try:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(assignments)")}
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        conn.close()
+
+    assert {"previous_captured", "rolled_back_at"} <= columns
+    assert version == assignments.SCHEMA_VERSION

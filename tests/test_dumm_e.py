@@ -1322,3 +1322,105 @@ def test_version_works_without_credentials(monkeypatch, capsys):
 
 def test_version_is_not_treated_as_a_conversion_run():
     assert dumm_e._is_interactive_conversion(dumm_e._parse_args(["--version"])) is False
+
+
+# --- the headless worker logs one timestamped line -------------------------
+#
+# `logs/scheduler.log` is read hours later to answer "when did this run, and did it work". A
+# repeating box banner cannot answer either question.
+
+def _worker_lines(captured):
+    return [line for line in captured.splitlines() if line.strip()]
+
+
+def test_the_worker_run_is_one_timestamped_line(monkeypatch, capsys):
+    monkeypatch.setattr(dumm_e, "Portal", lambda: _NoJobsPortal())
+    monkeypatch.setattr(dumm_e, "run_due", lambda _portal: [])
+
+    code = dumm_e.main(["--run-scheduled"])
+
+    out = capsys.readouterr().out
+    lines = _worker_lines(out)
+    assert code == 0
+    assert len(lines) == 1
+    assert "nothing due" in lines[0]
+    # 2026-12-09 03:00:01 : a date, so a stale log is obvious at a glance.
+    assert lines[0][:4].isdigit() and lines[0][4] == "-"
+    assert lines[0].count(":") >= 2
+
+
+def test_the_worker_does_not_print_a_banner(monkeypatch, capsys):
+    """A box that repeats identically on every run carries no information."""
+    monkeypatch.setattr(dumm_e, "Portal", lambda: _NoJobsPortal())
+    monkeypatch.setattr(dumm_e, "run_due", lambda _portal: [])
+
+    dumm_e.main(["--run-scheduled"])
+
+    out = capsys.readouterr().out
+    assert dumm_e.console.glyphs.tl not in out
+    assert "Dumm-E CLI" not in out
+
+
+def test_the_worker_logs_a_login_failure_on_one_line(monkeypatch, capsys):
+    import config as cfg
+
+    monkeypatch.setattr(cfg, "USERNAME", "")
+    monkeypatch.setattr(cfg, "PASSWORD", "")
+
+    code = dumm_e.main(["--run-scheduled"])
+
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "failed" in out
+    assert "PORTAL_USERNAME" in out
+    assert len(_worker_lines(out)) == 1
+
+
+def test_the_worker_logs_what_it_assigned(monkeypatch, capsys):
+    monkeypatch.setattr(dumm_e, "Portal", lambda: _NoJobsPortal())
+    monkeypatch.setattr(dumm_e, "run_due", lambda _portal: [
+        {"status": assignments.DONE, "deck_id": 7, "trunk_name": "T"},
+    ])
+
+    code = dumm_e.main(["--run-scheduled"])
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "1 assigned" in out
+
+
+def test_the_worker_logs_a_failing_job_with_its_reason(monkeypatch, capsys):
+    monkeypatch.setattr(dumm_e, "Portal", lambda: _NoJobsPortal())
+    monkeypatch.setattr(dumm_e, "run_due", lambda _portal: [
+        {"status": assignments.FAILED, "deck_id": 7, "trunk_name": "T",
+         "error": "trunk 87 is gone"},
+    ])
+
+    code = dumm_e.main(["--run-scheduled"])
+
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "1 failed" in out
+    assert "trunk 87 is gone" in out
+
+
+def test_a_retrying_job_is_reported_as_will_retry(monkeypatch, capsys):
+    monkeypatch.setattr(dumm_e, "Portal", lambda: _NoJobsPortal())
+    monkeypatch.setattr(dumm_e, "run_due", lambda _portal: [
+        {"status": assignments.FAILED, "deck_id": 7, "trunk_name": "T",
+         "error": "timeout", "will_retry": True},
+    ])
+
+    code = dumm_e.main(["--run-scheduled"])
+
+    out = capsys.readouterr().out
+    assert "1 to retry" in out
+    assert code == 0          # a retry is not a terminal failure
+
+
+class _NoJobsPortal:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False

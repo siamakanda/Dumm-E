@@ -20,6 +20,10 @@ FAILED = "failed"
 CANCELLED = "cancelled"
 _UTC_FORMAT = config.UTC_FORMAT
 
+# Bumped whenever _migrate gains a step. Stored in PRAGMA user_version so a database is only
+# touched when it is actually behind - see _migrate for why that matters.
+SCHEMA_VERSION = 2
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS assignments (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,11 +85,20 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
 def _migrate(conn: sqlite3.Connection) -> None:
     """Bring an older database up to the current schema (``PRAGMA user_version``).
 
+    Returns immediately when the database is already current. That early return is load-bearing:
+    writing ``user_version`` is a real transaction with an fsync, and ``connect()`` runs on every
+    queue read - including every control-panel repaint. An unconditional write cost 75 ms per
+    call against a 0.15 ms SELECT, so a migration that "changes" nothing still paid a disk sync
+    on every keypress.
+
     ``previous_captured`` separates two states that look identical in ``previous_deck_id``:
     "the trunk had no deck" (captured, value ``NULL``) and "we never looked" (all rows written
     before this column existed). Rollback must tell them apart - one means clear the field,
     the other means we have nothing to restore.
     """
+    current = conn.execute("PRAGMA user_version").fetchone()[0]
+    if current >= SCHEMA_VERSION:
+        return
     columns = {row[1] for row in conn.execute("PRAGMA table_info(assignments)")}
     if "next_attempt_at" not in columns:
         conn.execute("ALTER TABLE assignments ADD COLUMN next_attempt_at TEXT")
@@ -97,7 +110,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
                      " WHERE previous_deck_id IS NOT NULL")
     if "rolled_back_at" not in columns:
         conn.execute("ALTER TABLE assignments ADD COLUMN rolled_back_at TEXT")
-    conn.execute("PRAGMA user_version = 2")
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def schedule(

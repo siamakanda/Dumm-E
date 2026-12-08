@@ -20,6 +20,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import requests
@@ -100,8 +101,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.menu or _wants_menu(argv):
         return _menu(ask)
 
-    console.banner("scheduled assignments" if args.run_scheduled
-                   else "carrier rate deck converter")
+    if args.run_scheduled:
+        # The worker is headless: its output is a log somebody reads hours later, so every run
+        # gets one timestamped line instead of another banner. Without this, `logs/scheduler.log`
+        # is a wall of identical boxes with no way to tell when anything happened.
+        return _run_scheduled_logged()
+
+    console.banner("carrier rate deck converter")
     try:
         if _needs_setup(args, ask):
             return 2
@@ -200,6 +206,7 @@ def _convert_and_upload(args: argparse.Namespace, ask) -> int:
 
 def _menu(ask) -> int:
     """Interactive control panel: run an action, then come back to a freshly painted screen."""
+    _invalidate_state()
     while True:
         try:
             state_now = _gather_state()
@@ -215,6 +222,9 @@ def _menu(ask) -> int:
             if _run_action(action, ask, state_now):
                 # Hold the screen so a run log is readable before the next clear wipes it.
                 console.pause()
+            # Whatever the action did may have changed the queue or the worker, so the next
+            # paint must re-read rather than show what was true before the user's own click.
+            _invalidate_state()
         except MissingInput as exc:
             console.blank()
             console.error(str(exc))
@@ -229,8 +239,37 @@ def _menu(ask) -> int:
             console.pause()
 
 
+# The snapshot is a couple of hundred milliseconds of real work (a subprocess, a schema check and
+# a queue query). Reusing it for a second keeps a burst of repaints instant without ever showing
+# stale state for longer than a hiccup.
+STATE_TTL_SECONDS = 1.0
+_state_cache: tuple[float, dict] | None = None
+
+
 def _gather_state() -> dict:
-    """One checked snapshot of runtime state, so no hint on screen is hardcoded."""
+    """One checked snapshot of runtime state, so no hint on screen is hardcoded.
+
+    Reused for ``STATE_TTL_SECONDS`` so a burst of repaints costs one read, not one each. The
+    menu loop calls ``_invalidate_state()`` after every action, so a repaint that follows a
+    click always re-reads rather than showing what was true before it.
+    """
+    global _state_cache
+    now = time.monotonic()
+    if _state_cache and now - _state_cache[0] < STATE_TTL_SECONDS:
+        return _state_cache[1]
+    snapshot = _read_state()
+    _state_cache = (now, snapshot)
+    return snapshot
+
+
+def _invalidate_state() -> None:
+    """Forget the cached snapshot, so the next paint reads the truth from scratch."""
+    global _state_cache
+    _state_cache = None
+
+
+def _read_state() -> dict:
+    """The unchecked snapshot: every number here comes from a real source, never a constant."""
     worker = scheduler.task_status()
     level, message = scheduler.worker_health(worker)
     jobs = assignments.list_all()
@@ -812,6 +851,44 @@ def _run_scheduled() -> int:
     with Portal() as portal:
         results = run_due(portal)
     return report_results(results)
+
+
+def _run_scheduled_logged() -> int:
+    """The worker as a log line: ``2026-12-09 03:00:01  ran  1 assigned  exit 0``.
+
+    Deliberately not the interactive presentation. A headless run has no reader at the time it
+    happens; its output is read later to answer "when did this last run, and did it work", so a
+    timestamp and a result on one line beat a box that repeats identically forever.
+    """
+    stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with Portal() as portal:
+            results = run_due(portal)
+    except (MissingInput, ValueError, RuntimeError, sqlite3.Error,
+            requests.RequestException) as exc:
+        console.line(f"{stamp}  failed  {console.reason(exc)}")
+        return 1
+    except KeyboardInterrupt:
+        console.line(f"{stamp}  interrupted")
+        return 130
+    if not results:
+        console.line(f"{stamp}  ran  nothing due")
+        return 0
+    done = sum(1 for result in results if result["status"] == assignments.DONE)
+    retry = sum(1 for result in results if result.get("will_retry"))
+    failed = len(results) - done - retry
+    parts = [f"{done} assigned"]
+    if retry:
+        parts.append(f"{retry} to retry")
+    if failed:
+        parts.append(f"{failed} failed")
+    console.line(f"{stamp}  ran  {', '.join(parts)}")
+    # The per-job detail stays, so a failure is still explainable from the log alone.
+    for result in results:
+        if result["status"] != assignments.DONE:
+            console.line(f"{stamp}    deck {result.get('deck_id')} -> "
+                         f"'{result.get('trunk_name')}': {console.reason(result.get('error'))}")
+    return 1 if failed else 0
 
 
 def _run_and_schedule(portal, trunk: dict, carrier: str, conversion, ask,
