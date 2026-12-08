@@ -5,6 +5,7 @@ or an upload path of its own - the caller passes them in.
 """
 from __future__ import annotations
 
+import csv
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -176,17 +177,24 @@ def _verify(path: Path, expected: int | None, result: dict,
 
 
 def _count_rows(path: Path) -> int | None:
-    """How many data rows the CSV holds, or ``None`` when it cannot be counted.
+    """How many data records the CSV holds, or ``None`` when it cannot be counted.
 
     Counted from the file we actually wrote rather than from the conversion, so a truncated
     write is caught too. A count that cannot be read must not raise a false mismatch.
+
+    Records, not newlines: a quoted field may legally contain a newline (``"NANPA\\nNORTH"``
+    appears in real carrier destination names), which is one record spanning two lines. Counting
+    lines would over-count those and fail a perfectly good upload with a false mismatch.
     """
     try:
-        with open(path, "rb") as handle:
-            lines = sum(1 for _ in handle)
-    except OSError:
+        # newline="" is required: universal-newline translation would split records before
+        # csv.reader ever sees them, reintroducing the very bug this avoids.
+        with open(path, encoding="utf-8", newline="") as handle:
+            records = [row for row in csv.reader(handle) if row]
+    except (OSError, UnicodeDecodeError, csv.Error):
         return None
-    return max(0, lines - 1) if lines else 0
+    # A blank line is not a rate: the cleaner drops fully-blank rows, so the count must too.
+    return max(0, len(records) - 1)      # the header is not a rate
 
 
 def store_response(response: dict) -> None:

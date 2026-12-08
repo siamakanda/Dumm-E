@@ -1,4 +1,5 @@
 """Creating the deck, uploading onto it, and the safety rules around both."""
+import csv
 import json
 import pathlib
 import sys
@@ -9,7 +10,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import config
 from domain import Conversion
-from publish import publish, store_response
+from publish import _count_rows, publish, store_response
 from ui import console
 
 
@@ -53,9 +54,15 @@ class FakePortal:
 
 
 def _data_rows(path):
-    """Data rows in a written CSV (header excluded) - what the fake switch 'imports'."""
-    with open(path, encoding="utf-8") as handle:
-        return max(0, sum(1 for _ in handle) - 1)
+    """Data records in a written CSV (header excluded) - what the fake switch 'imports'.
+
+    Counted with ``csv.reader``, not by newlines, so a test using a quoted newline exercises the
+    real behaviour rather than agreeing with a wrong count on both sides.
+    """
+    import csv
+
+    with open(path, encoding="utf-8", newline="") as handle:
+        return max(0, sum(1 for _ in csv.reader(handle)) - 1)
 
 
 def conversion(tmp_path, names=("a.converted.csv",), rows=1, **overrides):
@@ -388,3 +395,78 @@ def test_every_file_is_checked_not_just_the_first(tmp_path, capsys):
 
     assert code == 1
     assert capsys.readouterr().out.count("the switch imported") == 2
+
+
+# --- counting records, not newlines -----------------------------------------
+#
+# A quoted field may legally contain a newline ("NANPA\nNORTH" appears in real carrier
+# destination names). That is one record spanning two lines, so counting lines over-counts and
+# fails a perfectly good upload with a false mismatch.
+
+@pytest.mark.parametrize("label,body,expected", [
+    ("plain", "prefix,destination\n1201200,NANPA\n1201201,NANPA\n", 2),
+    ("newline in a field", 'prefix,destination\n1201200,"NANPA\nNORTH"\n', 1),
+    ("two rows, one wrapping", 'prefix,destination\n1,a\n2,"b\nc"\n', 2),
+    ("comma in a field", 'prefix,destination\n1201200,"NANPA, NORTH"\n', 1),
+    ("escaped quotes", 'prefix,destination\n1201200,"NANPA ""X"""\n', 1),
+    ("CRLF", "prefix,destination\r\n1201200,NANPA\r\n1201201,NANPA\r\n", 2),
+    ("trailing blank line", "prefix,destination\n1201200,NANPA\n\n", 1),
+    ("header only", "prefix,destination\n", 0),
+    ("empty file", "", 0),
+])
+def test_count_rows_counts_records_not_lines(tmp_path, label, body, expected):
+    path = tmp_path / f"{label.replace(' ', '_')}.csv"
+    path.write_text(body, encoding="utf-8", newline="")
+
+    assert _count_rows(path) == expected
+
+
+def test_count_rows_of_a_malformed_file_stands_down(tmp_path):
+    """A csv.Error must not crash the upload the check exists to protect."""
+    import publish as publish_module
+
+    class Boom:
+        def __init__(self, *_a, **_k):
+            raise csv.Error("nul byte")
+
+    path = _write_csv(tmp_path, "malformed.csv", "prefix\n1\n")
+    original = publish_module.csv.reader
+    publish_module.csv.reader = Boom
+    try:
+        assert _count_rows(path) is None
+    finally:
+        publish_module.csv.reader = original
+
+
+def _write_csv(tmp_path, name, body):
+    path = tmp_path / name
+    path.write_text(body, encoding="utf-8", newline="")
+    return path
+
+
+def _conversion_of(path, rows):
+    return Conversion(written_paths=[path], issues=[], rows=rows, merged=False,
+                      effective_date="2026-11-14")
+
+
+def test_a_quoted_newline_does_not_fail_a_good_upload(tmp_path, capsys):
+    """The regression that matters: a real upload of such a file must pass end to end."""
+    path = _write_csv(tmp_path, "wrapped.converted.csv",
+                      'prefix,destination\n1201200,"NANPA\nNORTH"\n')
+
+    result = publish(FakePortal(), deck_name="D", carrier_name="C", trunk_name="T",
+                     conversion=_conversion_of(path, rows=1), ask=answer("r"))
+
+    assert result.exit_code == 0
+    assert result.partial is False
+    assert "imported fewer rates" not in capsys.readouterr().out
+
+
+def test_a_two_row_file_with_one_wrapping_row_passes(tmp_path):
+    path = _write_csv(tmp_path, "two.converted.csv", 'prefix,destination\n1,a\n2,"b\nc"\n')
+
+    result = publish(FakePortal(), deck_name="D", carrier_name="C", trunk_name="T",
+                     conversion=_conversion_of(path, rows=2), ask=answer("r"))
+
+    assert result.exit_code == 0
+    assert result.partial is False
