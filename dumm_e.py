@@ -31,7 +31,7 @@ import setup_check
 import state
 import worker_check
 import worker_schedule
-from scheduling import schedule_after_upload
+from scheduling import ask_for_instant, schedule_after_upload
 from worker import report_results, report_rollback, rollback_job, run_due
 from dates import display_local, display_utc, require_date, require_time, to_iso
 from domain import (Cancelled, MissingInput, UnknownLayout, build_deck_name,
@@ -40,7 +40,7 @@ from inputs import resolve_inputs, scan_folder
 import assignments
 from pipeline import convert_files
 from portal import Portal
-from prompting import ask_choice, ask_confirm, make_ask as _make_ask
+from prompting import ask_choice, ask_confirm, ask_many, make_ask as _make_ask
 from publish import PublishResult, publish
 from report import print_first_error, print_report
 from trunks import choose_trunk
@@ -63,8 +63,9 @@ MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 
 CONVERT_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Convert inbox files", ("convert", "inbox")),
-    ("Choose files to process...", ("convert", "files")),
+    ("Convert all inbox files", ("convert", "inbox")),
+    ("Choose which inbox files...", ("convert", "select")),
+    ("Choose files from another folder...", ("convert", "files")),
     ("Back", ("back",)),
 )
 
@@ -469,18 +470,41 @@ def _worker_action(verb: str, ask) -> bool:
 
 
 def _convert_menu(ask, state_now: dict) -> bool:
-    """Convert & Upload Ratedeck: the inbox is the default, or point at your own files."""
+    """Convert & Upload Ratedeck: all of the inbox, some of it, or files from elsewhere."""
     labels = [label for label, _ in CONVERT_MENU]
-    notes = [f"Inbox: {state_now['files']} file(s)" if state_now["files"] else "", "", ""]
+    inbox_note = f"Inbox: {state_now['files']} file(s)" if state_now["files"] else ""
+    notes = [inbox_note, inbox_note, "", ""]
     chosen = ask_choice(ask, "Convert & Upload Ratedeck", labels, notes=notes)
     action = {label: action for label, action in CONVERT_MENU}.get(chosen, ("back",))
-    if action[1] == "inbox":
+    verb = action[1] if len(action) > 1 else ""
+    if verb == "inbox":
         _dispatch(_parse_args([]), ask)
         return True
-    if action[1] == "files":
+    if verb == "select":
+        _choose_inbox_files(ask)
+        return True
+    if verb == "files":
         _choose_files(ask)
         return True
     return False
+
+
+def _choose_inbox_files(ask) -> int:
+    """Tick which inbox files to convert. The ones you leave alone stay untouched."""
+    available = scan_folder(Path(config.INBOX_DIR))
+    if not available:
+        console.warn("no rate deck files in the inbox - put some there and try again")
+        return 0
+    console.section("Inbox")
+    labels = [path.name for path in available]
+    chosen = ask_many(ask, "which files?", labels)
+    picked = [path for path in available if path.name in chosen]
+    if not picked:
+        return 0
+    console.section("Selected")
+    for path in picked:
+        console.bullet(path.name)
+    return _dispatch(_parse_args([str(path) for path in picked]), ask)
 
 
 def _trunk_status() -> None:
@@ -646,7 +670,7 @@ def _actions_for(row) -> list[tuple[str, object]]:
     """The menu for one job. ``failed`` jobs can be retried, ``done`` ones reversed."""
     status = row["status"]
     if status in (assignments.PENDING, assignments.RUNNING):
-        return [("Cancel it", _cancel_action)]
+        return [("Change date/time", _reschedule_action), ("Cancel it", _cancel_action)]
     if status == assignments.FAILED:
         return [("Retry it", _retry_action), ("Cancel it", _cancel_action)]
     if _is_rollbackable(row):
@@ -654,6 +678,29 @@ def _actions_for(row) -> list[tuple[str, object]]:
         restore = f"deck #{target}" if target is not None else "no deck"
         return [(f"Roll back to {restore}", _rollback_action)]
     return []
+
+
+def _reschedule_action(row, ask) -> None:
+    """Move a pending job to a new local date and time, then show the queue again."""
+    current = dt.datetime.strptime(str(row["run_at"]), config.UTC_FORMAT).replace(
+        tzinfo=dt.timezone.utc).astimezone()
+    console.section(f"Change assignment {row['id']}")
+    console.field("Deck", console.bold(str(row["deck_name"] or row["deck_id"])))
+    console.field("Trunk", console.bold(str(row["trunk_name"])))
+    console.field("Now due", console.dim(display_local(str(row["run_at"]))))
+
+    run_at = ask_for_instant(
+        ask,
+        current.strftime(config.DECK_NAME_DATE_FORMAT),
+        current.strftime("%H:%M"),
+    )
+    if not ask_confirm(ask, f"move it to {display_local(run_at)}? (y/N)", default=False):
+        return
+    if assignments.reschedule(int(row["id"]), run_at):
+        console.ok(f"assignment {row['id']} now due {display_local(run_at)} "
+                   f"({display_utc(run_at)})")
+    else:
+        console.warn(f"assignment {row['id']} is already finished - it was not changed")
 
 
 def _cancel_action(row, ask) -> None:

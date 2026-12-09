@@ -518,6 +518,167 @@ def _select_with_keys(
     return chosen
 
 
+def _select_many(
+    question: str,
+    options: Sequence[str],
+    *,
+    read_key: Callable[[], str] | None = None,
+    stream=None,
+    notes: Sequence[str] | None = None,
+    preselected: Sequence[int] | None = None,
+) -> list[str]:
+    """Pick any number of rows: SPACE toggles, A/N take all/none, ENTER confirms, ESC backs out.
+
+    Same frame and scrolling as the single selector, with a ``☑``/``☐`` marker and a running
+    count in the title, so what is chosen is visible without remembering which rows were toggled.
+    """
+    out = stream if stream is not None else console.stream()
+    get_key = read_key or _read_key
+    ansi = _is_tty(out) and console.cursor_ok()
+    g = console.glyphs
+    on, off = ("☑", "☐") if console.unicode_ok() else ("[x]", "[ ]")
+    notes = list(notes) if notes else ["" for _ in options]
+    notes = (notes + ["" for _ in options])[: len(options)]
+    width = console.panel_width()
+    inner = max(0, width - 4)
+    window = _window_size(len(options))
+    top = 0
+    selected = 0
+    drawn = 0
+    picked = set(preselected or ())
+
+    def marker(index: int) -> str:
+        return f"{on} " if index in picked else f"{off} "
+
+    def rows() -> list[str]:
+        lines = []
+        coloured = console.color_ok()
+        for index in range(top, top + window):
+            room = inner - len(marker(index)) - (0 if coloured else 2)
+            body = _option_content(options[index], notes[index], room)
+            content = f"{marker(index)}{body}"
+            active = index == selected
+            if active and not coloured:
+                lines.append(console.box_row(f"{g.pointer} {content}", width=width))
+            elif active:
+                lines.append(console.highlight(content, width=width))
+            else:
+                lines.append(console.box_row(f"{'  ' if not coloured else ''}{content}",
+                                             width=width))
+        return lines
+
+    def frame() -> list[str]:
+        span = (f"{top + 1}-{top + window} of {len(options)}"
+                if window < len(options) else "")
+        count = f"{len(picked)} selected" if picked else "none selected"
+        lines = [console.box_top(question, hint="", right=count, width=width)]
+        lines += rows()
+        lines.append(console.box_bottom(width=width))
+        lines.append(console.dim(f"{INDENT}Space toggle  ·  A all  ·  N none  ·  "
+                                 f"Enter confirm  ·  Esc back"))
+        return lines
+
+    def erase(count_: int) -> None:
+        if not ansi:
+            return
+        out.write(f"\033[{count_}A")
+        for _ in range(count_):
+            out.write("\r\033[2K\n")
+        out.write(f"\033[{count_}A")
+
+    out.write("\n")
+    for line in frame():
+        out.write(line + "\n")
+    drawn = len(frame())
+    if ansi:
+        out.write("\033[?25l")
+    out.flush()
+
+    try:
+        while True:
+            key = get_key()
+            if key in ("UP", "k"):
+                selected = max(0, selected - 1)
+            elif key in ("DOWN", "j"):
+                selected = min(len(options) - 1, selected + 1)
+            elif key == "HOME":
+                selected = 0
+            elif key == "END":
+                selected = len(options) - 1
+            elif key == " ":
+                picked.symmetric_difference_update({selected})
+            elif key in ("a", "A"):
+                picked = set(range(len(options)))
+            elif key in ("n", "N"):
+                picked = set()
+            elif key == "ENTER":
+                if picked:
+                    break
+                console.warn("nothing is selected - space toggles a row")
+                continue
+            elif key == "ESC":
+                raise Cancelled
+            elif key == "CTRL_C":
+                raise KeyboardInterrupt
+            elif key == "EOF":
+                raise MissingInput(f"{question} - no input available; pass the matching flag")
+
+            if selected < top:
+                top = selected
+            elif selected >= top + window:
+                top = selected - window + 1
+
+            if ansi:
+                fresh = frame()
+                out.write(f"\033[{drawn}A")
+                for line in fresh:
+                    out.write(f"\r\033[2K{line}\n")
+                drawn = len(fresh)
+                out.flush()
+    finally:
+        if ansi:
+            out.write("\033[?25h")
+            out.flush()
+
+    chosen = [options[index] for index in sorted(picked)]
+    if ansi:
+        erase(drawn)
+        head = f"{console.accent(g.prompt)} {console.bold(question)}"
+        room = shutil.get_terminal_size((80, 24)).columns - visible_len(head) - 6
+        summary = ", ".join(chosen)
+        out.write(f"\r{head} {console.dim('›')} {_clip_plain(summary, max(10, room))}\n")
+        out.flush()
+    return chosen
+
+
+def ask_many(ask, question: str, options: Sequence[str], *,
+             notes: Sequence[str] | None = None,
+             preselected: Sequence[int] | None = None) -> list[str]:
+    """Pick several options, with a numbered fallback for terminals that cannot read keys."""
+    if ask is None:
+        raise MissingInput(f"{question} - pass the matching flag when running non-interactively")
+    _require_tty(question)
+    if _can_read_keys():
+        return _select_many(question, options, notes=notes, preselected=preselected)
+
+    console.section(question)
+    for number, (label, note) in enumerate(zip(options, list(notes or []) + [""] * len(options)),
+                                           start=1):
+        console.item(number, label, note)
+    reply = str(ask("numbers to include, comma separated (blank for all)")).strip()
+    if not reply:
+        return list(options)
+    chosen = []
+    for part in reply.replace(" ", ",").split(","):
+        if part.isdigit() and 1 <= int(part) <= len(options):
+            label = options[int(part) - 1]
+            if label not in chosen:
+                chosen.append(label)
+    if not chosen:
+        raise ValueError(f"no valid row numbers in {reply!r}")
+    return chosen
+
+
 def _footer_line(key_hint: str, unicode_ok: bool, *, help_ok: bool = True,
                  quit_ok: bool = True) -> str:
     """The key bar under the panel - only bindings that actually work are advertised."""
