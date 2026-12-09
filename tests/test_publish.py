@@ -262,6 +262,16 @@ def test_upload_failure_deletes_a_deck_created_this_run(tmp_path, capsys):
     assert "removed the empty deck 199" in capsys.readouterr().out
 
 
+def test_orphan_cleanup_keeps_a_deck_that_already_has_rates(tmp_path, capsys):
+    """A failed-looking upload may have committed rows; never delete that evidence."""
+    portal = FakePortal(upload_ok=False, rate_count=5)
+
+    run(portal, conversion(tmp_path))
+
+    assert portal.deleted == []
+    assert "already holds rates" in capsys.readouterr().out
+
+
 def test_upload_failure_leaves_a_reused_deck_alone(tmp_path):
     portal = FakePortal(existing=42, upload_ok=False)
 

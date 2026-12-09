@@ -123,11 +123,27 @@ def schedule(
     run_at: str,
     previous_deck_id: int | None = None,
     created_at: str | None = None,
+    check_active: bool = False,
     conn: sqlite3.Connection | None = None,
 ) -> int:
-    """Insert a pending assignment; re-scheduling a failed/cancelled one resets it."""
+    """Insert a pending assignment; re-scheduling a failed/cancelled one resets it.
+
+    ``check_active=True`` refuses a second pending/running job for the same deck and trunk. The
+    check is inside the same transaction as the insert, so two schedulers cannot both win.
+    """
     stamp = created_at or now_utc()
     with _session(conn) as active, active:
+        if check_active:
+            blocked = active.execute(
+                "SELECT id, run_at FROM assignments"
+                " WHERE deck_id=? AND trunk_id=? AND status IN (?, ?) AND run_at<>?"
+                " ORDER BY run_at, id LIMIT 1",
+                (deck_id, trunk_id, PENDING, RUNNING, run_at),
+            ).fetchone()
+            if blocked:
+                raise ValueError(
+                    f"deck {deck_id} is already queued for '{trunk_name}' at "
+                    f"{blocked['run_at']} - cancel or reschedule that job first")
         active.execute(
             "INSERT INTO assignments"
             " (deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,"

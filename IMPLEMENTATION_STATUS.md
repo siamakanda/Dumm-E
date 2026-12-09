@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-10 · branch `cli` · version `2.4.0` · **827 tests passing**
+**Last updated:** 2026-12-10 · branch `cli` · version `2.4.0` · **832 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 6,493 lines across 25 modules |
-| Tests | 8,691 lines, 827 tests, ~52 s |
+| Application | 6,522 lines across 25 modules |
+| Tests | 8,743 lines, 832 tests, ~52 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`) |
 | Storage | SQLite queue (`data/dumm_e.db`), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (systemd user timer) |
@@ -286,7 +286,7 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 827 passed
+python -m pytest -q                  # 832 passed
 python dumm_e.py --version           # Dumm-E CLI 2.4.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands

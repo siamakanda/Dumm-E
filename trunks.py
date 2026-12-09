@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import state
 from domain import Cancelled
-from prompting import ask_choice
+from prompting import ask_choice, ask_prefilled
 from ui import console
 
 if TYPE_CHECKING:
@@ -126,7 +126,7 @@ def _filter_query(ask) -> str:
     error from the prompt all mean "no filter" rather than aborting.
     """
     try:
-        return str(ask("filter trunks (Enter for all)")).strip().lower()
+        return str(ask_prefilled(ask, "filter trunks", "")).strip().lower()
     except Cancelled:
         return ""
 

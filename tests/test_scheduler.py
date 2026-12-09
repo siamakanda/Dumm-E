@@ -169,6 +169,18 @@ def test_health_flags_a_disabled_task(monkeypatch):
     assert "disabled" in message
 
 
+def test_health_accepts_a_currently_running_task(monkeypatch):
+    """0x41301 means 'still running', not a failure."""
+    status = fake_status(monkeypatch, LIST_OUTPUT.replace(
+        "Last Result:                          0",
+        "Last Result:                          267009"))
+
+    level, message = scheduler.worker_health(status)
+
+    assert level == "ok"
+    assert "still running" in message
+
+
 def test_health_flags_a_failing_last_run(monkeypatch):
     status = fake_status(monkeypatch, LIST_OUTPUT.replace(
         "Last Result:                          0",

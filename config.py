@@ -81,7 +81,7 @@ def append_jsonl(path: str | Path, record: dict) -> None:
 
 
 def require_credentials() -> None:
-    if not USERNAME or not PASSWORD:
+    if not str(USERNAME).strip() or not str(PASSWORD).strip():
         raise RuntimeError("Set PORTAL_USERNAME and PORTAL_PASSWORD in .env")
 
 

@@ -72,6 +72,7 @@ def schedule_after_upload(
         trunk_id=int(trunk["id"]),
         trunk_name=trunk_name,
         run_at=run_at,
+        check_active=True,
     )
     console.ok(f"scheduled deck {deck_id} -> {trunk_name} at {display_local(run_at)} "
                f"({display_utc(run_at)})")

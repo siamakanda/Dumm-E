@@ -57,6 +57,14 @@ def test_due_returns_only_pending_jobs_at_or_before_now(conn):
     assert [r["id"] for r in rows] == [early, same]
 
 
+def test_schedule_can_refuse_an_active_duplicate_atomically(conn):
+    assignments.schedule(**_job(run_at="2026-12-01T00:00:00Z"), conn=conn)
+
+    with pytest.raises(ValueError, match="already queued"):
+        assignments.schedule(**_job(run_at="2026-12-02T00:00:00Z"),
+                             conn=conn, check_active=True)
+
+
 def test_claim_is_a_single_winner(conn):
     job_id = assignments.schedule(**_job(), conn=conn)
 

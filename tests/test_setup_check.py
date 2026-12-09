@@ -14,6 +14,14 @@ def _by_name(checks):
     return {entry.name: entry for entry in checks}
 
 
+def test_whitespace_only_credentials_are_rejected(monkeypatch):
+    monkeypatch.setattr(config, "USERNAME", "   ")
+    monkeypatch.setattr(config, "PASSWORD", "secret")
+
+    with pytest.raises(RuntimeError, match="PORTAL_USERNAME"):
+        config.require_credentials()
+
+
 def test_a_configured_install_is_all_ok(monkeypatch):
     monkeypatch.setattr(config, "USERNAME", "someone")
     monkeypatch.setattr(config, "PASSWORD", "secret")

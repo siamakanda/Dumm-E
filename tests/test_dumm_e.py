@@ -43,6 +43,7 @@ class FakePortal:
         self.assigned = []
         self.deck_ids = {t["id"]: None for t in self.trunks}
         self.existing = None
+        self.rate_count = 3
         self._next_id = 199
         # Set to a number to simulate a switch that silently imports fewer rates than sent.
         self.short_import = None
@@ -64,7 +65,7 @@ class FakePortal:
         return {**trunk, "rate_deck_id": self.deck_ids.get(trunk_id)}
 
     def get_deck(self, deck_id):
-        return {"id": deck_id, "enabled": True, "rate_count": 3}
+        return {"id": deck_id, "enabled": True, "rate_count": self.rate_count}
 
     def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False, trunk=None):
         self.assigned.append((trunk_id, deck_id))
@@ -163,6 +164,7 @@ def test_upload_failure_is_reported(fake, tmp_path, monkeypatch, capsys):
 
 def test_failed_upload_removes_the_new_empty_deck(fake, tmp_path, monkeypatch, capsys):
     """A deck created in this run must not be left empty on the switch."""
+    fake.rate_count = 0
     monkeypatch.setattr(FakePortal, "upload_rate_deck",
                         lambda self, deck_id, csv_path: {"ok": False, "error": "boom"})
 

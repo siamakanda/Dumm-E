@@ -233,6 +233,8 @@ def worker_health(status: dict | None) -> tuple[str, str]:
                         "format to English (United States)")
     if status["last_run"] is None:
         return "warn", "has not run yet"
+    if status["last_result"] == 267009:          # 0x41301: the task is running right now
+        return "ok", "still running"
     if status["last_result"] not in (0, None):
         return "fail", f"last run failed ({_result_message(status['last_result'], status)})"
     return "ok", f"ran {_ago(status['last_run'])}"

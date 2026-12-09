@@ -182,6 +182,16 @@ def warn_reload_pending(what: str) -> None:
 def remove_orphan(portal, deck_id: int, deck_name: str) -> None:
     """Delete the deck we just created when no file made it onto it."""
     try:
+        deck = portal.get_deck(deck_id)
+        if int(deck.get("rate_count") or 0) > 0:
+            console.warn(f"deck {deck_id} ('{deck_name}') already holds rates - keeping it "
+                         f"for inspection instead of deleting evidence")
+            return
+    except (RuntimeError, requests.RequestException, AttributeError, TypeError, ValueError) as exc:
+        # If we cannot prove it is empty, deleting it could destroy imported rates.
+        console.warn(f"could not verify deck {deck_id} is empty ({exc}) - leaving it in place")
+        return
+    try:
         if portal.delete_rate_deck(deck_id):
             console.ok(f"removed the empty deck {deck_id} ('{deck_name}') - nothing left orphaned")
         else:

@@ -235,6 +235,18 @@ def test_the_trunk_filter_can_be_escaped():
     assert _filter_query(ask) == ""
 
 
+def test_the_trunk_filter_uses_the_key_editor_so_esc_works():
+    """The old plain input() could not distinguish ESC from typed characters."""
+    class Ask:
+        def edit(self, _question, _default):
+            raise Cancelled
+
+        def __call__(self, _question):
+            raise AssertionError("the plain input path should not be used")
+
+    assert _filter_query(Ask()) == ""
+
+
 def test_the_trunk_filter_returns_the_typed_term():
     assert _filter_query(lambda _q: "  BTCL  ") == "btcl"
 
