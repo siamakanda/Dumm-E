@@ -168,6 +168,19 @@ def test_select_with_keys_number_shortcut():
                              read_key=_keys("2")) == "6/6"
 
 
+def test_a_numbered_list_accepts_a_multi_digit_choice():
+    """The trunk picker has 56 rows; typing 34 must reach row 34, not row 3."""
+    import io
+
+    options = [f"trunk {i:02d}" for i in range(56)]
+
+    chosen = _select_with_keys("pick a trunk", options,
+                               read_key=_keys("3", "4", "ENTER"),
+                               stream=io.StringIO(), numbered=True, boxed=False)
+
+    assert chosen == "trunk 33"
+
+
 def test_q_selects_the_quit_row_when_the_menu_has_one():
     """The footer advertises Q, so Q has to do exactly what clicking Quit does."""
     import io
@@ -296,6 +309,36 @@ def test_select_windows_a_long_list(monkeypatch):
     drawn = [line for line in stream.getvalue().splitlines() if "trunk " in line]
     assert len(drawn) < len(options)
     assert "of 56" in stream.getvalue()
+
+
+def test_the_unboxed_picker_still_shows_the_visible_window(monkeypatch):
+    """The trunk list has no border, but the user still needs '1-14 of 56'."""
+    import io
+
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *_: os.terminal_size((80, 24)))
+    options = [f"trunk {i:02d}" for i in range(56)]
+    stream = io.StringIO()
+
+    _select_with_keys("pick a trunk", options, read_key=_keys("ENTER"),
+                      stream=stream, numbered=True, boxed=False)
+
+    out = stream.getvalue()
+    assert "pick a trunk" in out
+    assert "of 56" in out
+
+
+def test_the_unboxed_picker_marks_the_active_row(monkeypatch):
+    """Without a box, a coloured terminal still needs a visible cursor (the old bug)."""
+    monkeypatch.setattr("prompting.console.color_ok", lambda: True)
+    monkeypatch.setattr("prompting.console.unicode_ok", lambda: False)
+    monkeypatch.setattr("prompting.console.cursor_ok", lambda: True)
+    stream = _TtyStream()
+
+    _select_with_keys("pick a trunk", ["one", "two"],
+                      read_key=_keys("DOWN", "ENTER"), stream=stream,
+                      numbered=True, boxed=False)
+
+    assert "> 2. two" in stream.getvalue()
 
 
 class _TtyStream(__import__("io").StringIO):

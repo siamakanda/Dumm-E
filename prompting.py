@@ -409,9 +409,11 @@ def _select_with_keys(
     window = _window_size(len(options))
     top = 0
     selected = 0
+    typed = ""
     drawn = 0
     quit_label = next((option for option in options if option.strip().lower() == "quit"), "")
-    footer = _footer_line(key_hint, unicode_ok, help_ok=ansi, quit_ok=bool(quit_label))
+    footer = _footer_line(key_hint, unicode_ok, help_ok=ansi, quit_ok=bool(quit_label),
+                          numbered=numbered)
 
     def number_gutter(index: int) -> str:
         """`` 12. `` for a numbered list, empty otherwise - padded so columns stay true."""
@@ -420,7 +422,10 @@ def _select_with_keys(
     def wrap(content: str, active: bool) -> str:
         """One finished row: inside the frame, or bare when the caller asked for no box."""
         if not boxed:
-            return f"{INDENT}{content}"
+            # A pointer on the active row is the selection cue when there is no box (and no
+            # reliable colour). Without it the trunk picker looked static on some terminals.
+            marker = f"{g.pointer} " if active else "  "
+            return f"{INDENT}{marker}{content}"
         if active:
             return console.highlight(content, width=width)
         return console.box_row(content, width=width)
@@ -432,15 +437,17 @@ def _select_with_keys(
         coloured = console.color_ok()
         gutter = "" if coloured else f"{g.pointer} "
         pad = " " * len(gutter)
+        gutter_width = 2 if not boxed else len(gutter)
         for index in range(top, top + window):
-            room = inner - len(gutter) - number_width
+            room = inner - gutter_width - number_width
             body = _option_content(options[index], notes[index], room)
             content = f"{number_gutter(index)}{body}"
             active = index == selected
-            if active and not coloured:
-                content = f"{gutter}{content}"
-            elif not active:
-                content = f"{pad}{content}"
+            if boxed:
+                if active and not coloured:
+                    content = f"{gutter}{content}"
+                elif not active:
+                    content = f"{pad}{content}"
             lines.append(wrap(content, active))
         return lines
 
@@ -452,6 +459,8 @@ def _select_with_keys(
             lines.append(console.box_bottom(width=width))
         else:
             head = f"{INDENT}{console.bold(question)}"
+            if span:
+                head = f"{head}  {console.dim(span)}"
             lines = [head] + rows()
         if footer:
             lines.append(console.dim(footer))
@@ -469,7 +478,7 @@ def _select_with_keys(
         """A transient overlay; it is wiped before the panel is redrawn, so the anchor holds."""
         panel = console.boxed(
             "keys",
-            [console.dim(line) for line in _help_lines(quit_label, unicode_ok)],
+            [console.dim(line) for line in _help_lines(quit_label, unicode_ok, numbered=numbered)],
             width=width,
         )
         out.write("".join("\r\033[2K" + line + "\n" for line in panel))
@@ -489,6 +498,8 @@ def _select_with_keys(
     try:
         while True:
             key = get_key()
+            if not (numbered and len(key) == 1 and key.isdigit()):
+                typed = ""
             if key in ("UP", "k"):
                 selected = max(0, selected - 1)
             elif key in ("DOWN", "j"):
@@ -504,6 +515,22 @@ def _select_with_keys(
                 if ansi:
                     show_help()
                     continue
+            elif numbered and len(key) == 1 and key.isdigit():
+                # A numbered list may have more than nine rows: type the whole number, then
+                # Enter. A short numbered list can still jump on one digit immediately.
+                if len(options) <= 9:
+                    selected = int(key) - 1
+                    break
+                typed += key
+                if len(typed) > len(str(len(options))):
+                    typed = key
+                candidate = int(typed)
+                if 1 <= candidate <= len(options):
+                    selected = candidate - 1
+                else:
+                    typed = key
+                    if 1 <= int(key) <= len(options):
+                        selected = int(key) - 1
             elif len(key) == 1 and key.isdigit() and 1 <= int(key) <= len(options):
                 selected = int(key) - 1
                 break
@@ -719,9 +746,10 @@ def ask_many(ask, question: str, options: Sequence[str], *,
 
 
 def _footer_line(key_hint: str, unicode_ok: bool, *, help_ok: bool = True,
-                 quit_ok: bool = True) -> str:
+                 quit_ok: bool = True, numbered: bool = False) -> str:
     """The key bar under the panel - only bindings that actually work are advertised."""
-    parts = [key_hint, "Enter Select", "1-9 Jump", "Esc Back"]
+    jump = "Type number" if numbered else "1-9 Jump"
+    parts = [key_hint, "Enter Select", jump, "Esc Back"]
     if quit_ok:
         # Q only means "quit" where a Quit row exists; elsewhere the same key backs out.
         parts.append("Q Quit")
@@ -731,14 +759,16 @@ def _footer_line(key_hint: str, unicode_ok: bool, *, help_ok: bool = True,
     return f"{INDENT}{sep.join(parts)}"
 
 
-def _help_lines(quit_label: str, unicode_ok: bool) -> list[str]:
+def _help_lines(quit_label: str, unicode_ok: bool, *, numbered: bool = False) -> list[str]:
     """What each key does, stated exactly as the selector implements it."""
     updown = "↑/↓" if unicode_ok else "up/down"
+    jump = ("type a number, then Enter    jump to that row" if numbered
+            else "1-9           jump straight to that row")
     lines = [
         f"{updown} or j/k    move the cursor",
         "Home / End    first or last row",
         "Enter         select the highlighted row",
-        "1-9           jump straight to that row",
+        jump,
         "H or ?        show this help",
     ]
     lines.append("Esc           back, without choosing")
