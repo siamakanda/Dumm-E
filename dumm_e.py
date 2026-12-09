@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import json
 import os
 import shutil
 import sqlite3
@@ -26,6 +25,7 @@ from pathlib import Path
 import requests
 
 import config
+import panel
 import scheduler
 import setup_check
 import state
@@ -38,16 +38,28 @@ from domain import (Cancelled, MissingInput, UnknownLayout, build_deck_name,
                     parse_billing_cycle)
 from inputs import resolve_inputs, scan_folder
 import assignments
-from pipeline import convert_files
 from portal import Portal
 from prompting import ask_choice, ask_confirm, ask_many, make_ask as _make_ask
 from publish import PublishResult, publish
-from report import print_first_error, print_report
 from trunks import choose_trunk
-from ui import APP_NAME, APP_VERSION, INDENT, LABEL_WIDTH, console
-from validator import has_errors
+from ui import APP_NAME, APP_VERSION, INDENT, console
 
 __all__ = ["main", "Portal", "_make_ask"]
+
+
+def convert_files(*args, **kwargs):
+    """Load the pandas-backed pipeline only when a conversion actually starts.
+
+    Keeping this as a thin wrapper preserves the patch point tests use while letting
+    ``--version``, ``--status`` and the queue commands start without importing pandas.
+    """
+    from pipeline import convert_files as _convert_files
+
+    return _convert_files(*args, **kwargs)
+
+
+def _has_errors(issues) -> bool:
+    return any(issue.level == "error" for issue in issues)
 
 
 MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -219,6 +231,8 @@ def _convert_and_upload(args: argparse.Namespace, ask) -> int:
 
 def _dry_run(args: argparse.Namespace, inputs, ask) -> int:
     """Convert, validate and write, then stop before any portal side effect."""
+    from report import print_first_error, print_report
+
     trunk_name = str(args.trunk or "DRY RUN")
     trunk = {"name": trunk_name, "id": None}
     conversion = convert_files(
@@ -230,7 +244,7 @@ def _dry_run(args: argparse.Namespace, inputs, ask) -> int:
         out_dir=args.out_dir,
     )
     print_report(trunk, "", build_deck_name(trunk_name, conversion.effective_date), conversion)
-    if has_errors(conversion.issues) or not conversion.written_paths:
+    if _has_errors(conversion.issues) or not conversion.written_paths:
         print_first_error(conversion.issues)
         return 1
     console.blank()
@@ -336,93 +350,11 @@ def _read_state() -> dict:
     }
 
 
-def _paint_health(level: str, message: str) -> str:
-    """Colour and glyph by health, so a dead worker never looks like a live one."""
-    glyph = {"ok": console.glyphs.ok, "warn": console.glyphs.warn,
-             "fail": console.glyphs.fail}.get(level, console.glyphs.dot)
-    paint = {"ok": console.green, "warn": console.yellow, "fail": console.red}.get(
-        level, console.dim)
-    return paint(f"{glyph} {message}")
-
-
-def _menu_notes(state_now: dict) -> dict[str, str]:
-    """The right-hand column, keyed by action so adding a menu row cannot shift the others."""
-    return {
-        "convert": f"Inbox: {state_now['files']} file(s)" if state_now["files"] else "",
-        "assignments": _assignment_note(state_now),
-        "worker": state_now["worker_text"],
-    }
-
-
-def _assignment_note(state_now: dict) -> str:
-    """Pending count, plus failures first when there are any - they need the human."""
-    failed = state_now.get("failed") or 0
-    pending = state_now.get("pending") or 0
-    parts = []
-    if failed:
-        parts.append(f"{failed} Failed")
-    if pending:
-        parts.append(f"{pending} Pending")
-    return "  ".join(parts)
-
-
-def _paint_status(state_now: dict) -> None:
-    """Live state in a boxed panel: what is waiting, and whether the worker is actually running."""
-    worker = state_now.get("worker")
-    files = state_now["files"]
-    pending = state_now["pending"]
-    level = state_now.get("worker_level", "unknown")
-
-    rows = [
-        _status_row("Inbox", _count_value(files, "file(s)", "empty"), f"({files})"),
-        _status_row("Pending", _count_value(pending, "assignment(s)", "none"), f"({pending})"),
-        _status_row("Worker", _worker_line(level, state_now),
-                    console.badge(_badge_text(level), level)),
-    ]
-    failed = state_now.get("failed") or 0
-    if failed:
-        # A failed assignment is only recoverable if the human knows it happened.
-        rows.append(_status_row("Failed", console.red(f"{failed} assignment(s) need attention"),
-                                console.badge("FAIL", "fail")))
-    if worker and worker.get("next_run"):
-        rows.append(_status_row("Next Run", console.dim(_short_time(worker["next_run"])), ""))
-    last_trunk = state_now.get("last_trunk")
-    rows.append(_status_row("Last Trunk", console.bold(str(last_trunk)) if last_trunk
-                            else console.dim("not chosen yet"), ""))
-    if worker and worker.get("interactive_only"):
-        rows.append("")
-        rows.append(f"{console.cyan(console.glyphs.info)} "
-                    f"{console.dim('Worker only runs while you are logged in')}")
-    console.panel("Status", rows)
-
-
-def _count_value(count: int, noun: str, empty: str) -> str:
-    """``2 file(s)`` in bold, or a dim placeholder when the count is zero."""
-    return console.bold(f"{count} {noun}") if count else console.dim(empty)
-
-
-def _worker_line(level: str, state_now: dict) -> str:
-    """The health sentence with its glyph, coloured by level - the badge carries the verdict."""
-    return _paint_health(level, state_now.get("worker_message") or "unknown")
-
-
-def _status_row(label: str, value, right: str) -> str:
-    """``Label   value`` with the label column aligned and a counter or badge on the right."""
-    head = f"{console.dim(label.ljust(LABEL_WIDTH))}{value}"
-    return console.split_content(head, right) if right else head
-
-
-def _badge_text(level: str) -> str:
-    return {"ok": "OK", "warn": "WARN", "fail": "FAIL"}.get(level, "N/A")
-
-
-def _short_time(iso: str) -> str:
-    """ISO -> ``12/08/2026 22:00`` in this machine's zone, for the Next Run line.
-
-    ``schtasks`` reports local time without a zone marker, systemd reports genuine UTC, and
-    ``display_local`` handles both without applying an offset twice.
-    """
-    return display_local(iso)
+# The panel views live in panel.py; the aliases keep the CLI's existing call sites and tests.
+_paint_health = panel.paint_health
+_menu_notes = panel.menu_notes
+_paint_status = panel.paint_status
+_assignment_note = panel.assignment_note
 
 
 def _run_action(action: tuple[str, ...], ask, state_now: dict) -> bool:
@@ -540,69 +472,16 @@ def _choose_inbox_files(ask) -> int:
 
 
 def _trunk_status() -> None:
-    """What every trunk is assigned right now - and whether that deck still exists.
-
-    A deck can be deleted on the switch while a trunk keeps pointing at its id, so the id
-    alone proves nothing. This cross-checks each trunk against the live deck list.
-    """
-    with Portal() as portal:
-        trunks = [t for t in portal.list_trunks() if t.get("name")]
-        decks = {d["deck_id"]: d.get("status") for d in portal.list_decks()}
-    if not trunks:
-        console.ok("No trunks on the portal")
-        return
-
-    rows = []
-    for trunk in trunks:
-        deck_id = trunk.get("rate_deck_id")
-        if not deck_id:
-            assigned = console.dim("nothing assigned")
-        elif deck_id not in decks:
-            assigned = console.red(f"#{deck_id} deleted")
-        elif decks[deck_id] == "disabled":
-            assigned = console.yellow(f"#{deck_id} disabled")
-        else:
-            assigned = console.green(f"#{deck_id} live")
-        rows.append((_short(trunk["name"], 30), str(trunk.get("tech_prefix") or "-"), assigned))
-
-    console.section("Trunk Status")
-    console.table(("TRUNK", "PREFIX", "ASSIGNED DECK"), rows)
-    broken = sum(1 for trunk in trunks
-                 if trunk.get("rate_deck_id") and trunk["rate_deck_id"] not in decks)
-    if broken:
-        console.warn(f"{broken} trunk(s) point at a deck that no longer exists")
+    """What every trunk is assigned right now - and whether that deck still exists."""
+    panel.trunk_status(Portal)
 
 
 def _deck_records() -> list[dict]:
-    """Every deck the switch ever returned, read back from data/deck_responses.jsonl."""
-    path = Path(config.DECK_RESPONSES)
-    if not path.is_file():
-        return []
-    records = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            records.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return records
+    return panel.deck_records()
 
 
 def _deck_history() -> None:
-    """Recently created decks, newest last, straight from the switch's own responses."""
-    records = _deck_records()[-10:]
-    if not records:
-        console.ok("No Decks Created Yet")
-        return
-    console.section("Deck History")
-    console.table(
-        ("ID", "DECK", "LRN", "CREATED"),
-        ((str(r.get("id", "?")), _short(r.get("name", "?"), 40),
-          "lrn" if r.get("lrn_billing") else "",
-          display_local(r.get("created_at", ""))) for r in records),
-    )
+    panel.deck_history()
 
 
 def _choose_files(ask) -> int:
@@ -626,13 +505,8 @@ def _choose_files(ask) -> int:
 
 
 def _whats_live() -> None:
-    """One screen answering "what is on the switch": our decks, and what each trunk points at.
-
-    These were two menu entries, and neither was self-explanatory alone. Together they are the
-    two halves of one question - what did we upload, and is it actually live on the trunk.
-    """
-    _deck_history()
-    _trunk_status()
+    """One screen answering "what is on the switch": our decks, and what each trunk points at."""
+    panel.whats_live(Portal)
 
 
 def _open_folder(folder) -> int:
@@ -891,29 +765,8 @@ def _list_assignments() -> int:
     return 0
 
 
-def _assignment_cells(row) -> tuple[str, ...]:
-    """One table row, with the status as a colour-coded badge (glyph plus colour)."""
-    status = str(row["status"])
-    g = console.glyphs
-    glyph, colour = {
-        "done": (g.ok, console.green),
-        "pending": (g.dot, console.yellow),
-        "running": (g.pointer, console.cyan),
-        "failed": (g.fail, console.red),
-    }.get(status, (g.dot, console.dim))
-    return (
-        str(row["id"]),
-        display_utc(row["run_at"]),
-        colour(f"{glyph} {status}"),
-        _short(f"{row['deck_name']} #{row['deck_id']}", 36),
-        _short(row["trunk_name"], 24),
-    )
-
-
-def _short(value, width: int) -> str:
-    """Clip a name so a row never wraps."""
-    text = str(value or "")
-    return text if len(text) <= width else text[: width - 3] + "..."
+_assignment_cells = panel.assignment_cells
+_short = panel.short
 
 
 def _cancel_assignment(job_id: int) -> int:
@@ -995,12 +848,14 @@ def _run_scheduled_logged() -> int:
 def _run_and_schedule(portal, trunk: dict, carrier: str, conversion, ask,
                       args) -> PublishResult:
     """Show the run log, create + upload, then offer the separate assignment step."""
+    from report import print_first_error, print_report
+
     deck_name = build_deck_name(str(trunk["name"]), conversion.effective_date)
     print_report(trunk, carrier, deck_name, conversion)
 
     # Gate on errors, not on files. "We wrote something" is not the same claim as "it is valid",
     # and publishing is what makes it live on the switch.
-    if has_errors(conversion.issues) or not conversion.written_paths:
+    if _has_errors(conversion.issues) or not conversion.written_paths:
         print_first_error(conversion.issues)
         return PublishResult(1)
 

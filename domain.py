@@ -9,13 +9,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import pandas as pd
-
 import config
 from dates import to_date
-from mapper import resolve_columns
 
-if TYPE_CHECKING:  # validator imports mapper, so keep this out of the runtime graph
+if TYPE_CHECKING:  # keep pandas and the validator out of the runtime import graph
+    import pandas as pd
     from validator import Issue
 
 
@@ -80,6 +78,8 @@ def parse_billing_cycle(value) -> tuple[int, int]:
 
 def needs_billing_cycle(frame: pd.DataFrame) -> bool:
     """True when the file cannot supply both ``init_duration`` and ``increment`` itself."""
+    from mapper import resolve_columns       # pandas-backed; load only when converting
+
     columns = resolve_columns(list(frame.columns))
     for canonical in ("init_duration", "increment"):
         index = columns.get(canonical)

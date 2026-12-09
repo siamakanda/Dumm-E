@@ -15,7 +15,7 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 6,266 lines across 24 modules |
+| Application | 6,312 lines across 25 modules |
 | Tests | 8,444 lines, 809 tests, ~56 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`) |
 | Storage | SQLite queue (`data/dumm_e.db`), JSONL audit logs, `state.json` for last choices |
@@ -210,7 +210,7 @@ out. None is referenced by any module, test or doc. **Deleted.**
 **4. `data/archive/` holds 430 MB of real carrier decks** (287 files, Nov 4–21), including the
 original BTCL, BLC, Convo, Dial World and Fractel files plus saved `message.eml` sources. This is
 **kept deliberately** — it is historical carrier data, not application state, and deleting it is not
-reversible. Decide separately whether it should be archived elsewhere.
+reversible. It stays in `data/archive/`; `data/` is git-ignored, so it is never committed.
 
 ### 3.3 Deliberately not done
 
