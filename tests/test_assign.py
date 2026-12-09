@@ -149,6 +149,16 @@ def test_assign_now_with_a_future_effective_date_still_assigns_immediately():
     assert jobs()[0]["run_at"] == "2026-12-02T00:00:00Z"
 
 
+def test_the_install_hint_names_install_sh_on_systemd(monkeypatch, capsys):
+    monkeypatch.setattr("scheduling.scheduler.installed", lambda: False)
+    monkeypatch.setattr("scheduling.scheduler.backend", lambda: "systemd")
+    monkeypatch.setattr("scheduling.scheduler.configured_interval", lambda: 60)
+
+    schedule(FakePortal(), now="2026-11-30T00:00:00Z")
+
+    assert "install.sh" in capsys.readouterr().out
+
+
 def test_empty_confirmation_defaults_to_yes():
     portal = FakePortal()
 

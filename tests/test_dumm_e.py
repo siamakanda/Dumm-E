@@ -1237,6 +1237,7 @@ def test_a_done_job_that_was_already_rolled_back_offers_nothing():
     ["--run-scheduled"],
     ["--list-assignments"],
     ["--test-worker"],
+    ["--status"],
     ["--install-scheduler"],
     ["--remove-scheduler"],
     ["--cancel-assignment", "3"],
@@ -1309,6 +1310,31 @@ def test_version_is_one_plain_line_with_no_banner(capsys):
     assert len(out.strip().splitlines()) == 1
     assert "\033[" not in out
     assert dumm_e.console.glyphs.tl not in out
+
+
+def test_status_prints_health_and_next_run(monkeypatch, capsys):
+    monkeypatch.setattr(dumm_e.scheduler, "task_status", lambda: {
+        "installed": True, "enabled": True, "last_run": "2026-12-08T20:00:00",
+        "last_result": 0, "next_run": "2026-12-08T23:00:00",
+        "interactive_only": False, "interval_minutes": 60,
+    })
+    monkeypatch.setattr(dumm_e.scheduler, "worker_health", lambda _status: ("ok", "ran 1h ago"))
+
+    assert dumm_e.main(["--status"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Worker:" in out
+    assert "Next run:" in out
+    assert "Interval:" in out
+
+
+def test_status_returns_nonzero_when_the_worker_is_unhealthy(monkeypatch, capsys):
+    monkeypatch.setattr(dumm_e.scheduler, "task_status", lambda: None)
+    monkeypatch.setattr(dumm_e.scheduler, "worker_health",
+                        lambda _status: ("fail", "worker is down"))
+
+    assert dumm_e.main(["--status"]) == 1
+    assert "worker is down" in capsys.readouterr().out
 
 
 def test_version_works_without_credentials(monkeypatch, capsys):

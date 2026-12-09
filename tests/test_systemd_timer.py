@@ -23,6 +23,7 @@ def units(tmp_path, monkeypatch):
     """Point the unit directory at a temp path so tests never touch ~/.config."""
     monkeypatch.setattr(systemd_timer, "unit_dir", lambda: tmp_path / "systemd" / "user")
     monkeypatch.setattr(systemd_timer, "available", lambda: True)
+    monkeypatch.setattr(systemd_timer, "_user_bus_error", lambda: None)
     return tmp_path / "systemd" / "user"
 
 
@@ -44,6 +45,38 @@ def test_service_unit_uses_the_current_interpreter(tmp_path):
 
     assert systemd_timer.python_exe()
     assert text.count(".py") == 1
+
+
+def test_python_exe_prefers_the_project_venv(tmp_path):
+    venv = tmp_path / ".venv" / "bin" / "python"
+    venv.parent.mkdir(parents=True)
+    venv.write_text("", encoding="utf-8")
+
+    assert systemd_timer.python_exe(tmp_path) == str(venv)
+
+
+def test_service_unit_quotes_paths_with_spaces(tmp_path):
+    root = tmp_path / "with space"
+
+    text = systemd_timer.service_unit(root)
+
+    assert f'WorkingDirectory="{root}"' in text
+    assert f'"{root / "dumm_e.py"}"' in text
+
+
+def test_service_unit_writes_to_the_scheduler_log(tmp_path):
+    text = systemd_timer.service_unit(tmp_path)
+
+    assert "StandardOutput=append:" in text
+    assert "scheduler.log" in text
+
+
+def test_install_creates_the_logs_directory(tmp_path, units, monkeypatch):
+    monkeypatch.setattr(systemd_timer, "_systemctl", lambda *a, check=True: _Result(0))
+
+    systemd_timer.install(tmp_path)
+
+    assert (tmp_path / "logs").is_dir()
 
 
 def test_timer_unit_is_hourly_and_persistent():
@@ -171,6 +204,24 @@ def test_task_status_is_none_without_systemd(monkeypatch):
     monkeypatch.setattr(systemd_timer, "available", lambda: False)
 
     assert systemd_timer.task_status() is None
+
+
+def test_task_status_reports_an_unreachable_user_bus(monkeypatch):
+    monkeypatch.setattr(systemd_timer, "available", lambda: True)
+    monkeypatch.setattr(systemd_timer, "_user_bus_error",
+                        lambda: "cannot reach the systemd user session")
+
+    status = systemd_timer.task_status()
+
+    assert status["error"] == "cannot reach the systemd user session"
+    assert scheduler.worker_health(status)[0] == "fail"
+
+
+def test_install_refuses_when_the_user_bus_is_unreachable(tmp_path, units, monkeypatch):
+    monkeypatch.setattr(systemd_timer, "_user_bus_error", lambda: "bus is down")
+
+    with pytest.raises(RuntimeError, match="bus is down"):
+        systemd_timer.install(tmp_path)
 
 
 # --- the epoch parsing systemd actually hands back --------------------------

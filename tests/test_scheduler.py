@@ -180,6 +180,19 @@ def test_health_flags_a_failing_last_run(monkeypatch):
     assert "code 1" in message
 
 
+def test_a_non_us_timestamp_is_a_locale_warning(monkeypatch):
+    """schtasks is localised; an unparseable date must not look like 'never ran'."""
+    status = fake_status(monkeypatch, LIST_OUTPUT.replace(
+        "Last Run Time:                        12/8/2026 12:00:01 AM",
+        "Last Run Time:                        08.12.2026 00:00:01"))
+
+    level, message = scheduler.worker_health(status)
+
+    assert status["locale_error"] is True
+    assert level == "warn"
+    assert "regional format" in message
+
+
 def test_health_flags_a_task_that_never_ran(monkeypatch):
     status = fake_status(monkeypatch, LIST_OUTPUT.replace(
         "Last Run Time:                        12/8/2026 12:00:01 AM",

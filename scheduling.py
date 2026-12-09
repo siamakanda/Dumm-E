@@ -79,7 +79,8 @@ def schedule_after_upload(
     if installed:
         console.field("Worker", console.dim(f"{schedule} - installed"))
     elif installed is False:
-        installer = config.ROOT / "install.bat"
+        installer = config.ROOT / ("install.sh" if scheduler.backend() == "systemd"
+                                   else "install.bat")
         console.field("Worker", console.dim(f"{schedule} - not installed yet"))
         console.field("Install", console.dim(f'run "{installer}" once'))
     else:

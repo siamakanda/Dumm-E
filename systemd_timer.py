@@ -37,22 +37,56 @@ def available() -> bool:
     return os.name != "nt" and shutil.which("systemctl") is not None
 
 
-def python_exe() -> str:
+def _user_bus_error() -> str | None:
+    """A human message when ``systemctl --user`` cannot reach the user D-Bus."""
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", "show-environment"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"cannot reach the systemd user session: {exc}"
+    if result.returncode == 0:
+        return None
+    detail = (result.stderr or result.stdout or "").strip()
+    return (
+        "cannot reach the systemd user session "
+        f"({detail or 'systemctl --user failed'}); run this from your own login session "
+        "(set XDG_RUNTIME_DIR / DBUS_SESSION_BUS_ADDRESS, or use loginctl enable-linger)"
+    )
+
+
+def python_exe(root: Path | None = None) -> str:
     """The interpreter the worker should run under: the project venv if there is one."""
-    venv = Path(sys.executable).parent / "python"
-    return str(venv if venv.exists() else Path(sys.executable))
+    if root is not None:
+        project_venv = Path(root) / ".venv" / "bin" / "python"
+        if project_venv.exists():
+            return str(project_venv)
+    sibling = Path(sys.executable).parent / "python"
+    return str(sibling if sibling.exists() else Path(sys.executable))
+
+
+def _quote(value: object) -> str:
+    """Quote a systemd path only when it contains whitespace or a quote."""
+    text = str(value)
+    if any(char.isspace() for char in text) or '"' in text:
+        return '"' + text.replace('"', '\\"') + '"'
+    return text
 
 
 def service_unit(root: Path) -> str:
     """The one-shot unit: run the worker once, then exit. The timer drives the schedule."""
+    log = Path(root) / "logs" / "scheduler.log"
     return "\n".join([
         "[Unit]",
         f"Description={DESCRIPTION}",
         "",
         "[Service]",
         "Type=oneshot",
-        f"WorkingDirectory={root}",
-        f"ExecStart={python_exe()} {root / 'dumm_e.py'} --run-scheduled",
+        f"WorkingDirectory={_quote(root)}",
+        f"ExecStart={_quote(python_exe(root))} {_quote(Path(root) / 'dumm_e.py')} --run-scheduled",
+        f"StandardOutput=append:{_quote(log)}",
+        f"StandardError=append:{_quote(log)}",
         "",
     ])
 
@@ -77,6 +111,10 @@ def install(root: Path, *, on_calendar: str = "hourly") -> list[Path]:
     """Write both units, reload systemd, and enable+start the timer. Returns what it wrote."""
     if not available():
         raise RuntimeError("systemd is not available on this host")
+    bus_error = _user_bus_error()
+    if bus_error:
+        raise RuntimeError(bus_error)
+    (Path(root) / "logs").mkdir(parents=True, exist_ok=True)
     target = unit_dir()
     target.mkdir(parents=True, exist_ok=True)
     service = target / SERVICE_FILE
@@ -111,6 +149,14 @@ def task_status() -> dict | None:
     """
     if not available():
         return None
+    installed = (unit_dir() / TIMER_FILE).is_file()
+    bus_error = _user_bus_error()
+    if bus_error:
+        return {
+            "installed": installed, "enabled": False, "last_run": None,
+            "last_result": None, "next_run": None, "interactive_only": None,
+            "interval_minutes": installed_interval(), "error": bus_error,
+        }
     timer = _show(TIMER_FILE, "UnitFileState", "ActiveState", "NextElapseUSecRealtime")
     if timer is None:
         return None

@@ -15,7 +15,7 @@ import worker_check
 def _status(**overrides):
     base = {
         "installed": True, "enabled": True, "last_run": "2026-12-08T20:00:00",
-        "last_result": 0, "next_run": "2026-12-08T23:00:00",
+        "last_result": 0, "next_run": "2099-12-08T23:00:00",
         "interactive_only": False, "interval_minutes": 60,
     }
     base.update(overrides)
@@ -29,6 +29,7 @@ class _Portal:
 
     def __enter__(self):
         self.entered = True
+        self.login()          # mirrors Portal.__enter__, which authenticates
         return self
 
     def __exit__(self, *_exc):
@@ -148,6 +149,16 @@ def test_missing_next_run_warns(healthy):
     assert checks["Next Run"].level == worker_check.WARN
 
 
+def test_next_run_in_the_past_warns(healthy):
+    healthy.setattr(scheduler, "task_status",
+                    lambda: _status(next_run="2000-01-01T00:00:00"))
+
+    checks = _by_name(worker_check.run(portal_factory=_Portal))
+
+    assert checks["Next Run"].level == worker_check.WARN
+    assert "past" in checks["Next Run"].detail
+
+
 def test_interval_mismatch_warns_and_says_reinstall(healthy):
     """A unit left on the old hourly schedule after a change is a silent no-op."""
     healthy.setattr(scheduler, "task_status", lambda: _status(interval_minutes=60))
@@ -226,6 +237,27 @@ def test_portal_login_failure_is_a_failure(healthy):
 
     assert checks["Portal Login"].level == worker_check.FAIL
     assert "401" in checks["Portal Login"].detail
+
+
+def test_portal_login_is_attempted_once(healthy):
+    """Portal.__enter__ already logs in; a second login() was a redundant request."""
+    calls = []
+
+    class P:
+        def __enter__(self):
+            calls.append("enter")
+            self.login()
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def login(self):
+            calls.append("login")
+
+    worker_check.run(portal_factory=P)
+
+    assert calls == ["enter", "login"]
 
 
 def test_missing_credentials_fail_before_dialling_out(healthy, monkeypatch):

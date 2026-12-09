@@ -67,15 +67,29 @@ def task_status() -> dict | None:
     fields = _fields(result.stdout or "")
     state_text = fields.get("Scheduled Task State", "").strip().lower()
     code = fields.get("Last Result", "").strip()
+    last_text = fields.get("Last Run Time", "")
+    next_text = fields.get("Next Run Time", "")
+    last_run = _timestamp(last_text)
+    next_run = _timestamp(next_text)
     return {
         "installed": True,
         "enabled": state_text == "enabled",
-        "last_run": _timestamp(fields.get("Last Run Time", "")),
+        "last_run": last_run,
         "last_result": int(code) if code.lstrip("-").isdigit() else None,
-        "next_run": _timestamp(fields.get("Next Run Time", "")),
+        "next_run": next_run,
         "interactive_only": "interactive" in fields.get("Logon Mode", "").lower(),
         "interval_minutes": _schtasks_interval(fields),
+        # schtasks prints dates in the Windows regional format. We only parse the US/English
+        # one; a non-empty value that did not parse is a locale problem, not "never ran".
+        "locale_error": bool(_real_timestamp_text(last_text) and last_run is None
+                             or _real_timestamp_text(next_text) and next_run is None),
     }
+
+
+def _real_timestamp_text(value: str) -> bool:
+    """True when schtasks printed a timestamp rather than ``N/A``."""
+    text = " ".join(str(value or "").split())
+    return bool(text) and not text.lower().startswith("n/a")
 
 
 def _schtasks_interval(fields: dict[str, str]) -> int | None:
@@ -119,7 +133,12 @@ def _split_field(line: str) -> tuple[str, str, str]:
 
 
 def _timestamp(value: str) -> str | None:
-    """``12/8/2026 12:00:01 AM`` -> ISO, or ``None`` for "N/A"."""
+    """``12/8/2026 12:00:01 AM`` -> ISO, or ``None`` for "N/A" / a non-US locale format.
+
+    ``schtasks /FO LIST`` is localised, including its date format. This parses the English/US
+    format that the worker documents as a requirement; anything else is reported as a locale
+    problem by ``task_status`` rather than silently looking like "never ran".
+    """
     text = " ".join(str(value).split())
     if not text or text.lower().startswith("n/a"):
         return None
@@ -203,10 +222,15 @@ def worker_health(status: dict | None) -> tuple[str, str]:
     """``(level, message)`` where level is ok/warn/fail/unknown - shared by the UI and the CLI."""
     if status is None:
         return "unknown", "no scheduler on this host - run the worker from cron"
+    if status.get("error"):
+        return "fail", status["error"]
     if not status["installed"]:
         return "warn", "not installed - due assignments will not run"
     if not status["enabled"]:
         return "fail", _disabled_message()
+    if status.get("locale_error"):
+        return "warn", ("could not read the scheduler's timestamp - set Windows regional "
+                        "format to English (United States)")
     if status["last_run"] is None:
         return "warn", "has not run yet"
     if status["last_result"] not in (0, None):
@@ -329,16 +353,6 @@ def _positionals(args: list[str]) -> list[str]:
             continue
         out.append(arg)
     return out
-
-
-def _flag_value(args: list[str], flag: str) -> str | None:
-    """Read ``--flag value`` or ``--flag=value`` from an argument list."""
-    for index, arg in enumerate(args):
-        if arg == flag and index + 1 < len(args):
-            return args[index + 1]
-        if arg.startswith(flag + "="):
-            return arg.split("=", 1)[1]
-    return None
 
 
 def _user() -> str:

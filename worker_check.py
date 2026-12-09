@@ -7,6 +7,7 @@ changes state - no deck is created, no trunk is touched, no job is claimed.
 """
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass
 
 import assignments
@@ -132,9 +133,24 @@ def _next_run_check(status: dict) -> Check:
     next_run = status.get("next_run")
     if not next_run:
         return Check("Next Run", WARN, "the scheduler reports no upcoming run")
+    moment = _parse_instant(next_run)
+    if moment is None:
+        return Check("Next Run", WARN, f"could not read the next run ({next_run})")
+    now = dt.datetime.now(moment.tzinfo) if moment.tzinfo else dt.datetime.now()
     from dates import display_local
 
+    if moment < now:
+        return Check("Next Run", WARN,
+                     f"{display_local(next_run)} is in the past - the scheduler is not advancing")
     return Check("Next Run", OK, display_local(next_run))
+
+
+def _parse_instant(text: object) -> dt.datetime | None:
+    """Parse the ISO instant either backend reports, or ``None`` when it is not one."""
+    try:
+        return dt.datetime.fromisoformat(str(text))
+    except (TypeError, ValueError):
+        return None
 
 
 # ---- queue ---------------------------------------------------------------
@@ -169,8 +185,10 @@ def _portal_checks(portal_factory) -> list[Check]:
 
         portal_factory = Portal
     try:
-        with portal_factory() as portal:
-            portal.login()
+        with portal_factory():
+            # Portal.__enter__ performs the login. Calling login() again here sent a second
+            # authentication request for every self-check.
+            pass
     except Exception as exc:  # noqa: BLE001 - report, never crash the self-check
         return [Check("Portal Login", FAIL, _short(exc))]
     return [Check("Portal Login", OK, "signed in to the switch")]

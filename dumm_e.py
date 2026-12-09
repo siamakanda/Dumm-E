@@ -99,6 +99,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{APP_NAME} {APP_VERSION}")
         return 0
 
+    if args.status:
+        # A monitoring probe: plain lines, no banner, no prompt, no portal login.
+        return _status()
+
     ask = _make_ask()
 
     if args.menu or _wants_menu(argv):
@@ -152,7 +156,7 @@ def _is_interactive_conversion(args: argparse.Namespace) -> bool:
     """The one path that cannot work without credentials."""
     return not any((args.install_scheduler, args.remove_scheduler, args.list_assignments,
                     args.cancel_assignment is not None, args.run_scheduled, args.test_worker,
-                    args.version))
+                    args.version, args.status))
 
 
 def _paint_setup() -> None:
@@ -771,6 +775,19 @@ def _set_interval(ask) -> int:
     return 0
 
 
+def _status() -> int:
+    """A plain-language worker probe for scripts and SSH, without the panel or a login."""
+    status = scheduler.task_status()
+    level, message = scheduler.worker_health(status)
+    console.line(f"Worker: {message}")
+    if status:
+        if status.get("next_run"):
+            console.line(f"Next run: {display_local(status['next_run'])}")
+        if status.get("interval_minutes"):
+            console.line(f"Interval: {worker_schedule.label(status['interval_minutes'])}")
+    return 0 if level == "ok" else 1
+
+
 def _test_worker() -> int:
     """The read-only self-check: prove the worker will fire, without touching the switch."""
     checks = []
@@ -1053,6 +1070,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="worker mode: assign every due deck and exit")
     parser.add_argument("--test-worker", action="store_true",
                         help="self-check the worker (scheduler, schedule, queue, login) and exit")
+    parser.add_argument("--status", action="store_true",
+                        help="print worker health and next run, then exit")
     parser.add_argument("--version", action="store_true",
                         help="print the version and exit")
     parser.add_argument("--menu", action="store_true",
