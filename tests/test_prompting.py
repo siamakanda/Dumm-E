@@ -11,7 +11,9 @@ from domain import Cancelled, MissingInput, parse_billing_cycle
 from dates import require_date
 from prompting import (
     _input_with_default,
+    _select_many,
     _select_with_keys,
+    ask_many,
     ask_choice,
     ask_confirm,
     ask_prefilled,
@@ -496,3 +498,100 @@ def test_ask_confirm_handles_yes_no_and_default(reply, default, expected):
 def test_ask_confirm_none_raises_missing_input():
     with pytest.raises(MissingInput, match="pass the matching flag"):
         ask_confirm(None, "proceed?")
+
+
+# --- multi-select picker --------------------------------------------------
+#
+# Choosing "some inbox files" had no UI at all: the inbox flow took everything, and the only way
+# to narrow it was to type a path. Space toggles, Enter confirms, Esc backs out.
+
+def _many(keys, options=("a.csv", "b.csv", "c.csv")):
+    import io
+
+    stream = io.StringIO()
+    chosen = _select_many("which files?", list(options), read_key=_keys(*keys), stream=stream)
+    return chosen, stream.getvalue()
+
+
+def test_space_toggles_a_row():
+    chosen, _ = _many(["DOWN", " ", "ENTER"])
+    assert chosen == ["b.csv"]
+
+
+def test_toggling_twice_removes_it():
+    """Space is a toggle, not a select: the same row twice leaves it out."""
+    chosen, _ = _many([" ", " ", "DOWN", " ", "ENTER"])
+    assert chosen == ["b.csv"]
+
+
+def test_enter_confirms_everything_ticked():
+    chosen, _ = _many([" ", "DOWN", " ", "ENTER"])
+    assert chosen == ["a.csv", "b.csv"]
+
+
+def test_a_selects_all_and_n_selects_none():
+    chosen, _ = _many(["a", "ENTER"])
+    assert chosen == ["a.csv", "b.csv", "c.csv"]
+
+    chosen, _ = _many(["a", "n", " ", "ENTER"])
+    assert chosen == ["a.csv"]
+
+
+def test_confirming_nothing_warns_and_stays(capsys):
+    """An empty selection is not a confirmation - stay put rather than convert nothing."""
+    chosen, _ = _many(["ENTER", " ", "ENTER"])
+
+    assert chosen == ["a.csv"]
+    assert "nothing is selected" in capsys.readouterr().out
+
+
+def test_esc_cancels_the_picker():
+    with pytest.raises(Cancelled):
+        _many(["ESC"])
+
+
+def test_the_picker_shows_a_tick_and_a_count(monkeypatch):
+    """The middle state matters: a ticked box and a running count, before confirming."""
+    import io
+
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr("prompting.console.cursor_ok", lambda: True)
+    stream = Tty()
+
+    _select_many("which files?", ["a.csv", "b.csv"],
+                 read_key=_keys(" ", "ENTER"), stream=stream)
+
+    output = stream.getvalue()
+    assert "1 selected" in output
+    assert "☑" in output or "[x]" in output
+
+
+def test_preselected_rows_start_ticked():
+    import io
+
+    stream = io.StringIO()
+    chosen = _select_many("which?", ["a.csv", "b.csv"], read_key=_keys("ENTER"),
+                          stream=stream, preselected=[1])
+    assert chosen == ["b.csv"]
+
+
+def test_ask_many_falls_back_to_numbers_without_keys(monkeypatch):
+    """No key reading (piped, older terminal): comma-separated numbers still work."""
+    monkeypatch.setattr("prompting._can_read_keys", lambda: False)
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+
+    chosen = ask_many(lambda _q: "1, 3", "which files?", ["a.csv", "b.csv", "c.csv"])
+
+    assert chosen == ["a.csv", "c.csv"]
+
+
+def test_ask_many_blank_means_everything(monkeypatch):
+    monkeypatch.setattr("prompting._can_read_keys", lambda: False)
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+
+    chosen = ask_many(lambda _q: "", "which files?", ["a.csv", "b.csv"])
+
+    assert chosen == ["a.csv", "b.csv"]

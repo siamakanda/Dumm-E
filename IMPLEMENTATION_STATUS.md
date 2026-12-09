@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-09 · branch `cli` · version `2.4.0` · **722 tests passing**
+**Last updated:** 2026-12-09 · branch `cli` · version `2.4.0` · **745 tests passing**
 
 ---
 
@@ -170,8 +170,8 @@ path to a temp directory, so tests cannot pollute real data.
 | 1 | **systemd path unverified on a real host** | The units and `systemctl show` parsing are tested against *mocked* output. If systemd differs on your VPS, the first real `./install.sh` is where it shows | Run `./install.sh` then `./run.sh --test-worker` on the server |
 | 2 | `_deck_records()` re-reads the whole JSONL per repaint | Irrelevant at 20 decks; wasteful at thousands | Small |
 | 3 | `UnknownLayout` messages read like developer prose | `cannot map columns ['rate'] (found: …)` does not tell a non-technical user what to do | Small |
-| 4 | "Choose files to process…" asks you to type a path | A `tkinter` dialog would be one import, no new dependency | Small |
-| 5 | Deck History shows the last 10, no timestamps, no paging | Historical view only | Small |
+| 4 | "Choose files from another folder…" still asks you to type a path | The inbox has a tick-box picker now; a folder outside it does not. A `tkinter` dialog would close the last gap | Small |
+| 5 | What's Live shows only the last 10 decks | Historical view only | Small |
 
 ### 3.2 Findings from the live logs (2026-12-09)
 

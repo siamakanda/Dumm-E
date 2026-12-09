@@ -331,3 +331,61 @@ def test_an_old_schema_is_still_upgraded(tmp_path):
 
     assert {"previous_captured", "rolled_back_at"} <= columns
     assert version == assignments.SCHEMA_VERSION
+
+
+# --- moving a queued job to a new time ------------------------------------
+
+def _pending():
+    return assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+                                run_at="2026-12-01T00:00:00Z")
+
+
+def test_reschedule_moves_a_pending_job():
+    job_id = _pending()
+
+    assert assignments.reschedule(job_id, "2026-12-05T09:30:00Z") is True
+    assert assignments.get(job_id)["run_at"] == "2026-12-05T09:30:00Z"
+
+
+def test_reschedule_clears_a_pending_retry():
+    """A job waiting on a retry stamp must not still wait after being moved."""
+    job_id = _pending()
+    conn = assignments.connect()
+    try:
+        assignments.finish(job_id, assignments.PENDING, conn=conn, error="boom",
+                           next_attempt_at="2026-12-02T00:00:00Z")
+    finally:
+        conn.close()
+
+    assignments.reschedule(job_id, "2026-12-05T09:30:00Z")
+
+    assert assignments.get(job_id)["next_attempt_at"] is None
+
+
+def test_reschedule_refuses_a_completed_job():
+    job_id = _pending()
+    conn = assignments.connect()
+    try:
+        assignments.claim(job_id, "2026-12-01T00:00:00Z", conn=conn)
+        assignments.finish(job_id, assignments.DONE, conn=conn)
+    finally:
+        conn.close()
+
+    assert assignments.reschedule(job_id, "2026-12-05T09:30:00Z") is False
+    assert assignments.get(job_id)["run_at"] == "2026-12-01T00:00:00Z"
+
+
+def test_reschedule_refuses_a_missing_job():
+    assert assignments.reschedule(9999, "2026-12-05T09:30:00Z") is False
+
+
+def test_reschedule_collision_is_a_readable_error():
+    """UNIQUE(deck_id, trunk_id, run_at) must surface as advice, not a traceback."""
+    first = _pending()
+    second = assignments.schedule(deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+                                  run_at="2026-12-05T09:30:00Z")
+
+    with pytest.raises(ValueError, match="already scheduled at that time"):
+        assignments.reschedule(second, "2026-12-01T00:00:00Z")   # onto the first job's time
+    assert assignments.get(second)["run_at"] == "2026-12-05T09:30:00Z"
+    assert assignments.get(first)["run_at"] == "2026-12-01T00:00:00Z"

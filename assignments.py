@@ -180,6 +180,28 @@ def cancel(job_id: int, *, conn: sqlite3.Connection | None = None,
         return cur.rowcount == 1
 
 
+def reschedule(job_id: int, run_at: str, *, conn: sqlite3.Connection | None = None,
+               now: str | None = None) -> bool:
+    """Move a pending job to a new instant; false when it is missing or already finished.
+
+    ``run_at`` must be the queue's UTC format. A collision with another job for the same deck and
+    trunk is reported as a ``ValueError`` rather than letting ``sqlite3.IntegrityError`` escape -
+    ``UNIQUE(deck_id, trunk_id, run_at)`` is the reason, and the caller should not have to know.
+    """
+    stamp = now or now_utc()
+    try:
+        with _session(conn) as active, active:
+            cur = active.execute(
+                "UPDATE assignments SET run_at=?, next_attempt_at=NULL, updated_at=?"
+                " WHERE id=? AND status IN (?, ?)",
+                (run_at, stamp, job_id, PENDING, RUNNING),
+            )
+            return cur.rowcount == 1
+    except sqlite3.IntegrityError as exc:
+        raise ValueError(
+            "another job for this deck and trunk is already scheduled at that time") from exc
+
+
 def due(now: str, *, conn: sqlite3.Connection | None = None) -> list[dict[str, Any]]:
     """Pending assignments whose run time (or retry time) has arrived."""
     with _session(conn) as active:

@@ -53,7 +53,9 @@ sitting and has its own test file.
 | `systemd_timer.py` | The Linux half: generates `dumm-e-assignments.service` (`Type=oneshot`) and `.timer` (`OnCalendar=hourly`, `Persistent=true`), writes them to `~/.config/systemd/user/`, then `systemctl --user daemon-reload` + `enable --now`. Reads state back with `systemctl show --timestamp=unix` (epoch seconds, so nothing depends on locale or timezone) and checks `loginctl Linger` — without lingering a user timer dies at logout, so that is surfaced as `interactive_only`, the same warning the Windows interactive-only task gets. |
 | `pipeline.py` | `convert_files()` — six named steps: read, billing cycle, convert, merge, validate, date, stamp, write. Returns a `Conversion`. No network. The billing cycle is **remembered** across runs in `state.json` (`_ask_billing_cycle` puts the last answer first and pre-selects it, so a repeat run is one Enter); `--billing-cycle` overrides without teaching. |
 | `portal.py` | The only module with portal URLs. Login, list carriers/trunks/decks, find a deck by name, get a deck/trunk, `assign_rate_deck` (PATCH `rate_deck_id`), create a deck (`lrn_billing=true`), upload a CSV via the async import job and poll it, delete a deck (orphan cleanup). |
-| `dumm_e.py` | The Dumm-E CLI: argument parsing (`--version` prints one plain line and exits before any banner or setup prompt), the grouped control panel (Convert & Upload Ratedeck / Scheduled Assignments / Run Due / Deck History / Portal Login / Worker Settings / Open Folders) with submenus, wiring, and the exit code. `_gather_state()` is cached for `STATE_TTL_SECONDS` and invalidated after every action, so a burst of repaints costs one read. `--run-scheduled` takes a separate presentation path (`_run_scheduled_logged`) that writes one timestamped line per run instead of a banner, because a headless worker's output is read hours later. |
+| `dumm_e.py` | The Dumm-E CLI: argument parsing (`--version` prints one plain line and exits before any banner or setup prompt), the control panel (Convert & Upload Ratedeck / What's Live / Scheduled Assignments / Run Due / Worker Settings / Open Folders / Quit) with submenus, wiring, and the exit code. There is **no in-app login**: credentials are edited in `.env` by hand, and `_needs_setup` only explains the file. `menu_items()` drops Open Folders where no file manager exists. `_run_action` catches `Cancelled`, so backing out of any submenu or prompt repaints the panel instead of ending the program. `_gather_state()` is cached for `STATE_TTL_SECONDS` and invalidated after every action, so a burst of repaints costs one read. `--run-scheduled` takes a separate presentation path (`_run_scheduled_logged`) that writes one timestamped line per run instead of a banner, because a headless worker's output is read hours later. |
+| `state.py` | The last-used choices (`last_trunk`, `last_billing_cycle`) in `data/state.json`. A corrupt or unreadable file is ignored rather than fatal - a preference is never worth failing a run over. |
+| `prompting.py` | Every prompt. The key selector and the line editor both raise `domain.Cancelled` on ESC; a blank line does the same where there is no key reading. `_select_many`/`ask_many` is the multi-select used by the inbox picker. `Cancelled` is deliberately not a `ValueError`, so it is never confused with `MissingInput`. |
 
 ## Data flow
 
@@ -62,8 +64,12 @@ sitting and has its own test file.
 2. **Trunk** — `portal.list_carriers()` + `portal.list_trunks()` → numbered menu, or an exact
    case-insensitive `--trunk` match. Ambiguous/absent → show candidates and exit 2.
 3. **Convert** — per file: `read_clean` → layout check → `to_template`. A missing billing cycle
-   prompts for one (`12/6`) and feeds it as the trunk-config default.
-4. **Validate** — errors abort (no file written, nothing uploaded); warnings are printed.
+   prompts for one (remembered from the last run) and feeds it as the trunk-config default.
+   A zip holding several CSVs, or a workbook with several sheets, is settled by asking the human;
+   headless it stops with `UnknownLayout` naming every candidate rather than guessing one.
+4. **Validate** — errors abort (no file written, nothing uploaded); warnings are printed. The
+   check runs **twice** — once before the effective date is stamped and once after — and either
+   pass can stop the run. A `Conversion` therefore never carries both written files and an error.
 5. **Effective date** — first non-empty value from the converted deck; else prompt. Stamped into
    `effective_date` so the file and the deck name agree.
 6. **Merge** — more than one file prompts merge on/off (or `--merge`/`--no-merge`). Distinct prefixes
@@ -71,11 +77,17 @@ sitting and has its own test file.
 7. **Write** — `inbox/converted/<stem>.converted.csv` (or `<stem>_merged.converted.csv`).
 8. **Report** — always printed: trunk, carrier, deck name `[Trunk] MM/DD/YYYY`, LRN, files, rows, issues.
 9. **Publish** — `find_deck_id` (reuse or abort; never a duplicate) → else `create_rate_deck` → append
-   the raw response to `deck_responses.jsonl` → `upload_rate_deck` per file → print imported/errors.
+   the raw response to `deck_responses.jsonl` → `upload_rate_deck` per file → **verify the import**.
    A warning-only deck asks for confirmation first; a validation error stops the run before this step.
    There is no separate dry-run stage. If an upload fails, a deck created **in this run** is deleted so
    it is never left empty on the switch (a reused pre-existing deck is left alone). After a successful
    upload, the run's `inbox/` originals move to `inbox/processed/`.
+
+   The import is verified, not assumed: the record count of the file actually written (via
+   `csv.reader`, so a quoted newline is one record) is compared to the switch's `imported`.
+   `errors == 0` is not proof, so a shortfall fails the run, **keeps** the deck (deleting it would
+   destroy the evidence) and does not archive the sources. A `reload_pushed: false` warns without
+   failing — the change is stored but may not be live.
 10. **Schedule assignment (separate)** — after a successful upload, ask *"schedule this deck for a
     date and time?"*; a yes prompts for a **date** (pre-filled with the deck's effective date) and a
     **local time** (pre-filled with the clock), both validated. `to_local_instant` converts once into
@@ -110,7 +122,7 @@ Details and sample payloads: `docs/Learnings.md`.
 
 | Test file | Covers |
 |---|---|
-| `test_convert.py` | cleaner/mapper/validator end to end on the real fixtures |
+| `test_convert.py` | cleaner/mapper/validator end to end on the real fixtures, ambiguous zip/sheets |
 | `test_dates.py` | every carrier date format, passthrough, `to_iso` errors |
 | `test_ui.py` | alignment, colour on/off, ASCII fallback, panel widths, spinner clear |
 | `test_domain.py` | deck naming, billing cycle, `needs_billing_cycle` |
@@ -125,7 +137,57 @@ Details and sample payloads: `docs/Learnings.md`.
 | `test_pipeline_steps.py` | each named step (read, billing, merge, date, stamp, write) |
 | `test_validator.py` | each `_check_*` rule in isolation |
 | `test_portal.py` | HTTP session mock: pagination, retry, trunk read + `rate_deck_id` PATCH |
-| `test_dumm_e.py` | `Portal` mocked: create/upload/abort, `--no-assign`, `--assign-date`, `--run-scheduled` |
+| `test_dumm_e.py` | `Portal` mocked: create/upload/abort, `--no-assign`, `--assign-date`, `--run-scheduled`, the panel and its actions |
+| `test_setup_check.py` | the cold-start gate: missing credentials, missing inbox, which is a real blocker |
+| `test_rollback.py` | reversing a completed assignment, and every reason it refuses |
+| `test_scheduler.py` | the platform dispatcher, interval building, result-code translation |
+| `test_systemd_timer.py` | the Linux units, `systemctl show` parsing, lingering |
+| `test_worker_schedule.py` | interval → schtasks args / systemd `OnCalendar`, and back |
+| `test_worker_check.py` | the read-only self-check and its verdict |
+| `test_state.py` | the tiny JSON store for last-used choices |
 
-`conftest.py` redirects `DECK_RESPONSES`, `INBOX_DIR`, `CONVERTED_DIR`, `ASSIGNMENTS_DB` and
-`ASSIGNMENTS_AUDIT` into `tmp_path`, so no test touches real data or the network.
+`conftest.py` redirects `DECK_RESPONSES`, `INBOX_DIR`, `CONVERTED_DIR`, `ASSIGNMENTS_DB`,
+`ASSIGNMENTS_AUDIT` and `STATE_FILE` into `tmp_path`, so no test touches real data or the network.
+
+## Worker path
+
+The convert path above is one half. The other half runs headless, and has its own modules:
+
+```
+   scheduler.py  (interval -> schtasks | systemd timer)
+        │
+        ├── worker_schedule.py   pure: minutes -> argv / OnCalendar
+        ├── systemd_timer.py     the Linux backend
+        └── worker_check.py      read-only self-check (--test-worker)
+
+   dumm_e.py --run-scheduled
+        │
+        └── worker.py  run_due() ──> assignments.py (SQLite queue)
+                              │            │
+                              │            └── data/dumm_e.db
+                              └── portal.py (PATCH rate_deck_id)
+                                       │
+                                       └── data/assignments.jsonl (audit)
+
+   setup_check.py  cold-start gate, run before any interactive prompt
+   scheduling.py   the date+time prompt; asks_for_instant() is shared with rescheduling
+```
+
+## Known gaps — NOT COMPLETED
+
+Kept here so this file and `IMPLEMENTATION_STATUS.md` cannot drift apart. **1 is the only item
+that has never been verified against the real thing.**
+
+| # | Gap | What "done" looks like |
+|---|---|---|
+| 1 | **The systemd path has never run on a real host.** Units and `systemctl show` parsing are tested against mocked output only | `./install.sh`, then `./run.sh --test-worker`, on the actual VPS |
+| 2 | `_deck_records()` re-reads the whole `deck_responses.jsonl` on each panel repaint | Irrelevant at 20 decks; wasteful at thousands |
+| 3 | `UnknownLayout` messages read like developer prose (`cannot map columns ['rate'] (found: …)`) | The message names what was expected and what to do |
+| 4 | `--version`, `.xls` and the billing-cycle memory are **done** — see `IMPLEMENTATION_STATUS.md` §2.7 | — |
+
+Two questions from `AGENTS.md` §9 are still open and cannot be answered from the code:
+
+1. Is the portal restricted by IP? If so a VPS worker will fail to log in, and the fix is a network
+   change outside this codebase.
+2. If the file's date and `--effective-date` disagree, which wins? The flag currently wins — an
+   assumption, not a confirmed decision.

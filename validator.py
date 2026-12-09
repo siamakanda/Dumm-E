@@ -118,13 +118,19 @@ def _check_prefixes(df: pd.DataFrame, issues: list[Issue]) -> None:
     is_digits = prefix.str.fullmatch(r"[0-9]+").fillna(False).astype(bool)
     is_npanxx = prefix.str.fullmatch(r"1[0-9]{6}").fillna(False).astype(bool)
     bad_digits = _rows(~is_digits)
-    unusual_length = _rows(is_digits & ~is_npanxx)
+    unusual = is_digits & ~is_npanxx
+    unusual_length = _rows(unusual)
     if bad_digits:
         issues.append(Issue("error", "bad_prefix", "prefix must be digits only", bad_digits))
     if unusual_length:
-        issues.append(Issue("warn", "prefix_length",
-                            "prefix is not 7 digits starting with '1' (NPANXX) - confirm before upload",
-                            unusual_length))
+        # Name the scale and show real values. "not 7 digits" alone left the human to guess
+        # whether one row or ten thousand were wrong, and which shapes they were.
+        examples = ", ".join(str(value) for value in pd.unique(prefix[unusual])[:3])
+        issues.append(Issue(
+            "warn", "prefix_length",
+            f"{len(unusual_length):,} of {len(prefix):,} prefixes are not 7-digit NPANXX "
+            f"(e.g. {examples}) - these upload as-is, so confirm the switch accepts them",
+            unusual_length))
 
     duplicates = prefix.duplicated(keep=False)
     if bool(duplicates.any()):

@@ -208,3 +208,41 @@ def test_validate_runs_the_checks_in_a_stable_order():
 def test_validate_never_raises_on_an_odd_but_shaped_deck():
     frame = deck(good_row(prefix=" 1201200 ", inter=" 0.001 "))
     assert validate(frame) == []
+
+
+# --- the prefix_length warning says how many, and which --------------------
+#
+# Found in a real run: "prefix is not 7 digits starting with '1' (NPANXX) - confirm before upload
+# (rows 0, 793, ...)". It never said whether one row or ten thousand were wrong, nor what the odd
+# values looked like, so it could not be acted on.
+
+def _prefix_warning(*prefixes):
+    hits = [issue for issue in run_check(_check_prefixes, deck(*[good_row(prefix=p) for p in prefixes]))
+            if issue.code == "prefix_length"]
+    return hits[0] if hits else None
+
+
+def test_the_warning_states_how_many_of_how_many():
+    issue = _prefix_warning("1201200", "555", "1201201", "1")
+
+    assert "2 of 4" in issue.message
+
+
+def test_the_warning_shows_example_values():
+    """Real values are the actionable part - a count alone still needs a search."""
+    issue = _prefix_warning("1201200", "555", "1", "1201201")
+
+    assert "555" in issue.message
+
+
+def test_the_warning_says_what_happens_to_them():
+    assert "upload as-is" in _prefix_warning("1201200", "555").message
+
+
+def test_the_warning_stays_a_warning():
+    """Unusual prefix shapes inform; they must never block a valid upload."""
+    assert _prefix_warning("1201200", "555").level == "warn"
+
+
+def test_a_clean_deck_has_no_prefix_warning():
+    assert _prefix_warning("1201200", "1201201") is None

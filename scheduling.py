@@ -56,11 +56,8 @@ def schedule_after_upload(
         # existing script does not silently shift by the machine's offset.
         run_at = utc_midnight(assign_date)
     else:
-        date_text = assign_date or ask_prefilled(
-            ask, "assignment date", default_date, validate=require_date)
-        time_text = assign_time or ask_prefilled(
-            ask, f"assignment time ({_zone_label()})", local_now_text(), validate=require_time)
-        run_at = to_local_instant(date_text, time_text)
+        run_at = ask_for_instant(ask, default_date,
+                                 assign_time or local_now_text(), assign_date)
 
     job_id = assignments.schedule(
         deck_id=deck_id,
@@ -87,6 +84,20 @@ def schedule_after_upload(
     else:
         console.field("Worker", console.dim(f"{schedule} (install the worker once)"))
     return {"job_id": job_id, "status": assignments.PENDING, "run_at": run_at}
+
+
+def ask_for_instant(ask, default_date: str, default_time: str,
+                    date_text: str | None = None) -> str:
+    """Prompt for a local date and time, returning the matching UTC instant.
+
+    Shared by scheduling and rescheduling so the two cannot drift apart: both ask the same two
+    validated questions, both convert exactly once, and both pre-fill what the caller knows.
+    """
+    chosen_date = date_text or ask_prefilled(
+        ask, "assignment date", default_date, validate=require_date)
+    chosen_time = ask_prefilled(
+        ask, f"assignment time ({_zone_label()})", default_time, validate=require_time)
+    return to_local_instant(chosen_date, chosen_time)
 
 
 def _zone_label() -> str:

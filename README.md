@@ -89,40 +89,47 @@ behind a prompt.
   │ Last Trunk   BTCL TNT TRUNK                                         │
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Options ───────────────────────────────────────────────────────────╮
-  │ Convert & Upload Ratedeck                                           │
-  │ Scheduled Assignments                                               │
+  │ Convert & Upload Ratedeck                        Inbox: 2 file(s)   │
+  │ What's Live                                                         │
+  │ Scheduled Assignments                                  1 Pending    │
   │ Run Due Assignments                                                 │
-  │ Trunk Status                                                        │
-  │ Deck History                                            14 created  │
-  │ Portal Login                                                        │
   │ Worker Settings                                      ✓ ran 45m ago  │
   │ Open Folders                                                        │
   │ Quit                                                                │
   ╰─────────────────────────────────────────────────────────────────────╯
-  ↑/↓ Navigate  ·  Enter Select  ·  1-9 Jump  ·  Q Quit  ·  H Help
+  ↑/↓ Navigate  ·  Enter Select  ·  1-9 Jump  ·  Esc Back  ·  Q Quit  ·  H Help
 ```
 
 The selected row is filled edge to edge. Keys: **↑/↓** (or `j`/`k`), **Home/End**, **1-9** to jump,
-**Enter** to pick, **Q** to quit, **H** or **?** for help. Colours and box drawing degrade to plain
-ASCII automatically when the output is piped or `NO_COLOR` is set, so logs stay clean on a server.
+**Enter** to pick, **Esc** to back out of anything, **Q** to quit (or to go back, inside a
+sub-prompt), **H** or **?** for help. Colours and box drawing degrade to plain ASCII when the output
+is piped or `NO_COLOR` is set, so logs stay clean on a server.
+
+**What's Live** answers "what is on the switch" in one screen: the decks this tool created, and what
+each trunk is pointing at right now (including trunks pointing at a deck that was since deleted).
+**Open Folders** only appears where a file manager exists — on a headless server the row is omitted,
+because printing a path you cannot click is not a feature.
 
 The panel is grouped, and each group is its own small menu that drops back to the panel when you
 pick something or hit **Back**:
 
 ```
-  ▍ Convert & Upload Ratedeck                 ↑/↓ · Enter
-  ❯ Convert inbox files                       inbox: 1 file(s)
-    Choose files to process...
-    Back
+  ╭─ Convert & Upload Ratedeck ─────────────────────────────────────────╮
+  │ Convert all inbox files                          Inbox: 2 file(s)   │
+  │ Choose which inbox files...                      Inbox: 2 file(s)   │
+  │ Choose files from another folder...                                 │
+  │ Back                                                                │
+  ╰─────────────────────────────────────────────────────────────────────╯
 ```
 
-**Convert inbox files** (the default) scans `inbox\`, lists what it found, prompts for the trunk,
+**Convert all inbox files** (the default) scans `inbox\`, lists what it found, prompts for the trunk,
 billing cycle, effective date and merge, then converts, creates the rate deck and uploads it.
-**Choose files to process...** does the same for any path you name. Converted files are written to
-`inbox\converted\`. Other groups: **Scheduled Assignments** (view / cancel pending),
-**Worker Settings** (interval, self-check, install / remove),
-**Open Folders** (inbox, converted, processed, logs).
-**Deck History** lists the decks the switch created, read back from `data\deck_responses.jsonl`.
+**Choose which inbox files...** opens a picker where **Space** ticks a row, **A**/**N** take
+all/none, and **Enter** converts only the ticked files — the rest stay in `inbox\`.
+**Choose files from another folder...** does the same for any path you name. Converted files are
+written to `inbox\converted\`. Other groups: **Scheduled Assignments** (view, cancel, retry,
+roll back, or **change the date and time** of a queued job), **Worker Settings** (interval,
+self-check, install / remove), **Open Folders** (inbox, converted, processed, logs).
 
 The **billing cycle is remembered**: the last one you chose is pre-selected and listed first, so a
 repeat run is one Enter. It is saved in `data\state.json`; `--billing-cycle` always overrides it and

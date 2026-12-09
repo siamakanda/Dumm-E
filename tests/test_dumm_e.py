@@ -740,11 +740,13 @@ def test_deck_records_skips_a_corrupt_line(tmp_path, monkeypatch):
     assert [record["id"] for record in dumm_e._deck_records()] == [1, 2]
 
 
-def test_convert_submenu_offers_choose_files():
+def test_convert_submenu_offers_all_and_some():
+    """Taking the whole inbox stays the fast path; picking a subset sits right below it."""
     labels = [label for label, _ in dumm_e.CONVERT_MENU]
 
-    assert labels[0] == "Convert inbox files"
-    assert "Choose files to process..." in labels
+    assert labels[0] == "Convert all inbox files"
+    assert "Choose which inbox files..." in labels
+    assert "Choose files from another folder..." in labels
     assert labels[-1] == "Back"
 
 
@@ -1150,13 +1152,14 @@ def test_retry_puts_a_failed_job_back_in_the_queue():
     assert row["last_error"] is None
 
 
-def test_a_pending_job_offers_only_cancel():
+def test_a_pending_job_offers_reschedule_and_cancel():
+    """A queued job can be moved or dropped - changing its time must not need a re-upload."""
     job_id = assignments.schedule(deck_id=1, deck_name="D", trunk_id=1, trunk_name="T",
                                   run_at="2026-12-01T00:00:00Z")
 
     labels = [label for label, _ in dumm_e._actions_for(assignments.get(job_id))]
 
-    assert labels == ["Cancel it"]
+    assert labels == ["Change date/time", "Cancel it"]
 
 
 def test_a_done_job_with_a_captured_prior_offers_rollback():
