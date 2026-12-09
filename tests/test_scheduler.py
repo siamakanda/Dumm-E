@@ -344,3 +344,83 @@ def test_remove_ignores_an_interval_flag(monkeypatch):
 def test_unknown_action_prints_usage(capsys):
     assert scheduler.main(["sideways"]) == 2
     assert "usage" in capsys.readouterr().out
+
+
+# --- result codes are explained, not printed raw ---------------------------
+#
+# Found in the live log: `last run failed (code -2147020576)`. The machine had rebooted, and an
+# interactive-only task refuses to start when nobody is logged in. A signed integer tells a human
+# nothing about that.
+
+def _status(**overrides):
+    base = {"installed": True, "enabled": True, "last_run": "2026-12-09T20:06:14",
+            "last_result": 0, "next_run": "2026-12-09T21:00:00",
+            "interactive_only": False, "interval_minutes": 60}
+    base.update(overrides)
+    return base
+
+
+def test_the_refusal_code_is_explained(monkeypatch):
+    monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: False)
+
+    level, message = scheduler.worker_health(_status(last_result=-2147020576))
+
+    assert level == "fail"
+    assert "-2147020576" not in message
+    assert "refused" in message
+
+
+def test_the_refusal_explains_the_interactive_only_cause(monkeypatch):
+    monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: False)
+
+    _level, message = scheduler.worker_health(
+        _status(last_result=-2147020576, interactive_only=True))
+
+    assert "only runs while you are logged in" in message
+
+
+def test_a_missing_command_is_explained(monkeypatch):
+    monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: False)
+
+    _level, message = scheduler.worker_health(_status(last_result=-2147024894))
+
+    assert "could not find the command" in message
+    assert "reinstall" in message
+
+
+def test_an_unknown_code_still_names_the_number(monkeypatch):
+    """Never swallow a code we do not recognise - it is the only clue available."""
+    monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: False)
+
+    _level, message = scheduler.worker_health(_status(last_result=-999))
+
+    assert "-999" in message
+
+
+def test_a_successful_run_is_still_ok(monkeypatch):
+    monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: False)
+
+    level, message = scheduler.worker_health(_status(last_result=0))
+
+    assert level == "ok"
+    assert "ran" in message
+
+
+@pytest.mark.parametrize("code,expected", [
+    (267009, "still running"),
+    (267011, "has not run yet"),
+    (267014, "stopped before it finished"),
+    (-2147024891, "denied access"),
+])
+def test_every_known_code_has_a_sentence(code, expected):
+    assert expected in scheduler._result_message(code)
+
+
+def test_the_refusal_sentence_mentions_login_only_when_interactive(monkeypatch):
+    assert "logged in" not in scheduler._result_message(-2147020576, {"interactive_only": False})
+    assert "logged in" in scheduler._result_message(-2147020576, {"interactive_only": True})

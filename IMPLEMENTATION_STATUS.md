@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-09 · branch `cli` · version `2.4.0` · **712 tests passing**
+**Last updated:** 2026-12-09 · branch `cli` · version `2.4.0` · **722 tests passing**
 
 ---
 
@@ -157,6 +157,7 @@ path to a temp directory, so tests cannot pollute real data.
 | Worker logs one timestamped line | `logs/scheduler.log` was a wall of identical banners with no times |
 | Publishing gates on `has_errors`, not `written_paths` | "we wrote something" is not the claim "it is valid"; a Conversion carrying both files and an error would have been published |
 | The pipeline enforces that invariant itself | the second validation (after date stamping) could no longer stop the run; now it can, so no caller has to remember |
+| Task Scheduler result codes are translated | the live log showed `last run failed (code -2147020576)`; the same fact now reads `was refused by Task Scheduler - it only runs while you are logged in` |
 
 ---
 
@@ -172,7 +173,31 @@ path to a temp directory, so tests cannot pollute real data.
 | 4 | "Choose files to process…" asks you to type a path | A `tkinter` dialog would be one import, no new dependency | Small |
 | 5 | Deck History shows the last 10, no timestamps, no paging | Historical view only | Small |
 
-### 3.2 Deliberately not done
+### 3.2 Findings from the live logs (2026-12-09)
+
+Reading `logs/scheduler.log`, `data/assignments.jsonl` and the Task Scheduler state turned up four
+things worth recording.
+
+**1. The worker silently stopped for six hours.** 05:00 → 11:00 with no runs, then
+`Last Result: -2147020576` (`0x800710E0`, "refused"). The task is registered **interactive only**,
+and the machine rebooted at 12:12 — an interactive-only task will not start when nobody is logged
+in. This is the exact failure `--test-worker` warns about, and it now explains itself in the health
+message instead of printing a signed integer.
+
+**2. Deck 243 was queued twice**, 30 minutes apart (rows 9 and 10). The second run was a no-op
+("already assigned"), so the outcome was harmless, but a duplicate schedule path is worth watching.
+
+**3. The old application's data was still on disk.** `dummy.log` (375 lines), `dummy.db`,
+`jobs.jsonl`, `audit.jsonl`, `trunks.csv`, `.portal-write.lock`, `snapshots/` — from the previous
+design that had an email reader and an LLM orchestrator, both of which this spec explicitly rules
+out. None is referenced by any module, test or doc. **Deleted.**
+
+**4. `data/archive/` holds 430 MB of real carrier decks** (287 files, Nov 4–21), including the
+original BTCL, BLC, Convo, Dial World and Fractel files plus saved `message.eml` sources. This is
+**kept deliberately** — it is historical carrier data, not application state, and deleting it is not
+reversible. Decide separately whether it should be archived elsewhere.
+
+### 3.3 Deliberately not done
 
 - **`.xls` support** — dropped rather than adding `xlrd`. Every carrier sample is CSV/XLSX/ZIP.
 - **An LLM fallback** for ambiguous layouts. The spec says stop and ask a human; a wrong guess

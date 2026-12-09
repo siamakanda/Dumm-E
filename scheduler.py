@@ -210,8 +210,36 @@ def worker_health(status: dict | None) -> tuple[str, str]:
     if status["last_run"] is None:
         return "warn", "has not run yet"
     if status["last_result"] not in (0, None):
-        return "fail", f"last run failed (code {status['last_result']})"
+        return "fail", f"last run failed ({_result_message(status['last_result'], status)})"
     return "ok", f"ran {_ago(status['last_run'])}"
+
+
+# Task Scheduler reports a run's outcome as an HRESULT. Printing the raw signed integer (-2147020576)
+# tells a human nothing, so the ones we actually see are spelled out.
+_RESULT_MEANINGS = {
+    267009: "still running",                       # 0x41301
+    267011: "has not run yet",                     # 0x41303
+    267014: "was stopped before it finished",      # 0x41306
+    -2147020576: "was refused by Task Scheduler",  # 0x800710E0
+    -2147024894: "could not find the command",     # 0x80070002 - run.bat moved or deleted
+    -2147024891: "was denied access",              # 0x80070005
+}
+
+
+def _result_message(code: int, status: dict | None = None) -> str:
+    """A readable sentence for a Task Scheduler result code, plus the likely cause.
+
+    The refusal code is the one that matters in practice: an interactive-only task refuses to
+    start when nobody is logged in, which looks like a silent failure in the log.
+    """
+    meaning = _RESULT_MEANINGS.get(code)
+    if meaning is None:
+        return f"code {code}"
+    if code == -2147020576 and (status or {}).get("interactive_only"):
+        return f"{meaning} - it only runs while you are logged in"
+    if code == -2147024894:
+        return f"{meaning} - run.bat is missing; reinstall the worker"
+    return meaning
 
 
 def _disabled_message() -> str:
