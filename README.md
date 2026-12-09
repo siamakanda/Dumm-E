@@ -421,7 +421,9 @@ use cron:
   `inbox\processed\`, so the next run does not re-process them.
 - **Assignment is a separate, explicit step** — it never runs automatically on upload. The worker
   verifies the deck is enabled and has rates, skips a trunk that already points at it, retries failed
-  PATCHes up to three times, and keeps the previous deck id for rollback.
+  PATCHes up to three times, and keeps the previous deck id for rollback. Only one job can run per
+  trunk at a time, the same deck cannot be queued twice on one trunk, and a running job cannot be
+  cancelled or rescheduled underneath the worker.
 - **A completed assignment can be reversed** — **Scheduled Assignments → Roll back** puts the trunk
   on the deck it had before, or clears it if it had none. It refuses if anything changed since.
 - **Errors are readable** — a rejected login or a failed portal call prints a one-line message, not a

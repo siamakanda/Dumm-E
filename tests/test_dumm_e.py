@@ -1031,6 +1031,18 @@ def test_successful_upload_archives_the_inbox_original(fake, tmp_path):
     assert not deck.exists()
     assert (config.PROCESSED_DIR / "dropped.csv").exists()
 
+
+def test_archive_failure_is_a_warning_not_a_crash(monkeypatch, capsys):
+    source = config.INBOX_DIR / "rates.csv"
+    source.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(dumm_e.shutil, "move",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("locked")))
+
+    dumm_e._archive_sources([source])
+
+    assert source.exists()
+    assert "could not archive" in capsys.readouterr().out
+
 # --- status panel -----------------------------------------------------------
 
 def _status_state(**overrides):
@@ -1316,6 +1328,23 @@ def test_a_partial_import_leaves_the_inbox_original_in_place(fake, tmp_path):
     assert not (config.PROCESSED_DIR / "partial.csv").exists()
 
 
+def test_scheduling_failure_still_archives_the_source(fake, monkeypatch, capsys):
+    """The deck is uploaded; a duplicate/queue error must not lose the inbox original."""
+    deck = config.INBOX_DIR / "rates.csv"
+    deck.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+                    "1201200,0.001,0.001,12,6\n", encoding="utf-8")
+    monkeypatch.setattr(dumm_e, "_needs_setup", lambda _args: False)
+    monkeypatch.setattr(dumm_e, "schedule_after_upload",
+                        lambda *a, **k: (_ for _ in ()).throw(ValueError("already queued")))
+
+    code = run(["--trunk", "BTCL TNT TRUNK", "--effective-date", "12/31/2026"])
+
+    assert code == 0
+    assert not deck.exists()
+    assert (config.PROCESSED_DIR / "rates.csv").exists()
+    assert "not scheduled" in capsys.readouterr().out
+
+
 def test_cancelled_assignment_prompt_still_archives_the_source(fake, monkeypatch, capsys):
     """Backing out of the optional assignment step must not leave an uploaded file in the inbox."""
     deck = config.INBOX_DIR / "rates.csv"
@@ -1367,6 +1396,14 @@ def test_status_prints_health_and_next_run(monkeypatch, capsys):
     assert "Worker:" in out
     assert "Next run:" in out
     assert "Interval:" in out
+
+
+def test_status_check_failure_is_reported(monkeypatch, capsys):
+    monkeypatch.setattr(dumm_e.scheduler, "task_status",
+                        lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    assert dumm_e.main(["--status"]) == 1
+    assert "boom" in capsys.readouterr().out
 
 
 def test_status_returns_nonzero_when_the_worker_is_unhealthy(monkeypatch, capsys):

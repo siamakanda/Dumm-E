@@ -227,17 +227,31 @@ class Portal:
     def upload_rate_deck(self, deck_id: int, csv_path) -> dict:
         """Upload a converted CSV via the async import job; poll until done."""
         path = Path(csv_path)
-        try:
+        upload_url = self._url(f"rate-decks/{deck_id}/rates/import")
+
+        def post_once():
             with open(path, "rb") as handle:
-                response = self.session.post(
-                    self._url(f"rate-decks/{deck_id}/rates/import"),
+                return self.session.post(
+                    upload_url,
                     files={"file": (path.name, handle, "text/csv")},
                     timeout=300,
                 )
+
+        try:
+            response = post_once()
         except requests.RequestException as exc:
             return {"ok": False, "deck_id": deck_id, "error": str(exc)}
 
-        url = getattr(response, "url", self._url(f"rate-decks/{deck_id}/rates/import"))
+        if response.status_code == 401:
+            # The session expired before the import was accepted. A 401 was not applied, so
+            # re-authenticate and replay the multipart POST exactly once.
+            try:
+                self.login()
+                response = post_once()
+            except (requests.RequestException, RuntimeError) as exc:
+                return {"ok": False, "deck_id": deck_id, "error": str(exc)}
+
+        url = getattr(response, "url", upload_url)
         if response.status_code != 202:
             return {"ok": False, "url": url, "deck_id": deck_id, "error": response.text[:300]}
         try:

@@ -69,6 +69,70 @@ def test_claim_is_a_single_winner(conn):
     assert row["attempts"] == 1
 
 
+def test_claim_refuses_a_second_job_for_the_same_trunk(conn):
+    """Two workers must not PATCH the same trunk concurrently."""
+    first = assignments.schedule(**_job(deck_id=1), conn=conn)
+    second = assignments.schedule(**_job(deck_id=2), conn=conn)
+
+    assert assignments.claim(first, "2026-12-02T00:00:00Z", conn=conn,
+                             trunk_id=87) is True
+    assert assignments.claim(second, "2026-12-02T00:00:00Z", conn=conn,
+                             trunk_id=87) is False
+    assert assignments.get(second, conn=conn)["status"] == assignments.PENDING
+
+
+def test_claim_allows_a_different_trunk(conn):
+    first = assignments.schedule(**_job(deck_id=1), conn=conn)
+    second = assignments.schedule(**_job(deck_id=2, trunk_id=88), conn=conn)
+
+    assert assignments.claim(first, "2026-12-02T00:00:00Z", conn=conn,
+                             trunk_id=87) is True
+    assert assignments.claim(second, "2026-12-02T00:00:00Z", conn=conn,
+                             trunk_id=88) is True
+
+
+def test_set_previous_deck_refuses_a_stale_attempt(conn):
+    job_id = assignments.schedule(**_job(), conn=conn)
+    assignments.claim(job_id, "2026-12-02T00:00:00Z", conn=conn, trunk_id=87)
+
+    assert assignments.set_previous_deck(job_id, 100, conn=conn, attempts=1) is True
+    assert assignments.set_previous_deck(job_id, 200, conn=conn, attempts=2) is False
+    assert assignments.get(job_id, conn=conn)["previous_deck_id"] == 100
+
+
+def test_mark_rolled_back_only_stamps_once(conn):
+    job_id = assignments.schedule(**_job(), conn=conn)
+
+    assert assignments.mark_rolled_back(job_id, conn=conn,
+                                        now="2026-12-02T00:00:00Z") is True
+    assert assignments.mark_rolled_back(job_id, conn=conn,
+                                        now="2026-12-02T00:01:00Z") is False
+
+
+def test_still_claimed_matches_the_attempt(conn):
+    job_id = assignments.schedule(**_job(), conn=conn)
+    assignments.claim(job_id, "2026-12-02T00:00:00Z", conn=conn, trunk_id=87)
+
+    assert assignments.still_claimed(job_id, 1, conn=conn) is True
+    assert assignments.still_claimed(job_id, 2, conn=conn) is False
+
+
+def test_finish_refuses_a_stale_attempt(conn):
+    """A slow worker must not overwrite a job another worker reclaimed and claimed."""
+    job_id = assignments.schedule(**_job(), conn=conn)
+    assert assignments.claim(job_id, "2026-12-02T00:00:00Z", conn=conn,
+                             trunk_id=87) is True
+    conn.execute("UPDATE assignments SET status=? WHERE id=?", (assignments.PENDING, job_id))
+    conn.commit()
+    assert assignments.claim(job_id, "2026-12-02T00:01:00Z", conn=conn,
+                             trunk_id=87) is True
+
+    assert assignments.finish(job_id, assignments.DONE, conn=conn, attempts=1) is False
+    row = assignments.get(job_id, conn=conn)
+    assert row["status"] == assignments.RUNNING and row["attempts"] == 2
+    assert assignments.finish(job_id, assignments.DONE, conn=conn, attempts=2) is True
+
+
 def test_finish_records_status_and_error(conn):
     job_id = assignments.schedule(**_job(), conn=conn)
     assignments.claim(job_id, "2026-12-02T00:00:00Z", conn=conn)
@@ -387,6 +451,15 @@ def test_reschedule_refuses_a_completed_job():
 
     assert assignments.reschedule(job_id, "2026-12-05T09:30:00Z") is False
     assert assignments.get(job_id)["run_at"] == "2026-12-01T00:00:00Z"
+
+
+def test_reschedule_refuses_a_running_job(conn):
+    """A running worker may already be PATCHing; moving its time would be a lie."""
+    job_id = assignments.schedule(**_job(), conn=conn)
+    assignments.claim(job_id, "2026-12-01T00:00:00Z", conn=conn, trunk_id=87)
+
+    assert assignments.reschedule(job_id, "2026-12-05T09:30:00Z", conn=conn) is False
+    assert assignments.get(job_id, conn=conn)["status"] == assignments.RUNNING
 
 
 def test_reschedule_refuses_a_missing_job():

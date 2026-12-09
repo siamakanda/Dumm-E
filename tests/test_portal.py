@@ -383,6 +383,38 @@ def test_upload_post_is_attempted_once(monkeypatch, tmp_path):
     assert len(calls) == 1
 
 
+def test_upload_reauthenticates_once_on_401(monkeypatch, tmp_path):
+    """An expired cookie means the import was not accepted, so replaying it is safe."""
+    csv_file = tmp_path / "rates.csv"
+    csv_file.write_text("prefix\n1201200\n", encoding="utf-8")
+    portal = Portal()
+    calls, logins = [], []
+    responses = iter([
+        _JsonResponse({"detail": "expired"}, status=401),
+        _JsonResponse({"id": "job1"}, status=202),
+    ])
+
+    def fake_post(*args, **kwargs):
+        calls.append(True)
+        return next(responses)
+
+    monkeypatch.setattr(portal.session, "post", fake_post)
+    monkeypatch.setattr(portal, "login", lambda: logins.append(True) or {})
+    monkeypatch.setattr(
+        portal, "_request",
+        lambda *a, **k: _JsonResponse({"state": "done",
+                                       "result": {"imported": 1, "errors": 0}}),
+    )
+    try:
+        result = portal.upload_rate_deck(199, csv_file)
+    finally:
+        portal.session.close()
+
+    assert result["ok"] is True
+    assert len(calls) == 2
+    assert logins == [True]
+
+
 def test_upload_reports_an_errors_file(monkeypatch, tmp_path):
     csv_file = tmp_path / "rates.csv"
     csv_file.write_text("prefix\n1201200\n", encoding="utf-8")

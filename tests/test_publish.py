@@ -145,6 +145,16 @@ def test_store_response_records_when_the_deck_was_created():
     assert len(record["created_at"]) == 20
 
 
+def test_store_response_survives_an_unwritable_audit_log(monkeypatch, capsys):
+    """The deck exists on the switch; a local disk error must not crash the run."""
+    monkeypatch.setattr(config, "append_jsonl",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+
+    store_response({"id": 1})
+
+    assert "could not record" in capsys.readouterr().out
+
+
 def test_every_file_is_uploaded_in_order(tmp_path):
     portal = FakePortal()
 

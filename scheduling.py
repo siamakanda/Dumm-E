@@ -60,6 +60,12 @@ def schedule_after_upload(
         run_at = ask_for_instant(ask, default_date,
                                  assign_time or local_now_text(), assign_date)
 
+    active = assignments.active_for(deck_id, int(trunk["id"]))
+    if active:
+        raise ValueError(
+            f"deck {deck_id} is already queued for '{trunk_name}' at "
+            f"{display_utc(active['run_at'])} - cancel or reschedule that job first")
+
     job_id = assignments.schedule(
         deck_id=deck_id,
         deck_name=deck_name,
@@ -73,6 +79,8 @@ def schedule_after_upload(
     if run_at <= now:
         console.field("When", console.dim("due now - assigning immediately"))
         result = run_job(portal, job_id, now=now)
+        if result and result.get("note"):
+            console.field("When", console.dim(result["note"]))
         return result or {"job_id": job_id, "status": assignments.PENDING}
     installed = scheduler.installed()
     schedule = worker_schedule.label(scheduler.configured_interval())

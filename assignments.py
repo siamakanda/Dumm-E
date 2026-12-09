@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS assignments (
     UNIQUE(deck_id, trunk_id, run_at)
 );
 CREATE INDEX IF NOT EXISTS idx_assignments_due ON assignments(status, run_at);
+CREATE INDEX IF NOT EXISTS idx_assignments_trunk ON assignments(status, trunk_id);
 """
 
 
@@ -150,6 +151,19 @@ def schedule(
         return int(row["id"])
 
 
+def active_for(deck_id: int, trunk_id: int, *, conn: sqlite3.Connection | None = None
+               ) -> dict[str, Any] | None:
+    """The pending/running job for this deck and trunk, if one exists."""
+    with _session(conn) as active:
+        row = active.execute(
+            "SELECT * FROM assignments"
+            " WHERE deck_id=? AND trunk_id=? AND status IN (?, ?)"
+            " ORDER BY run_at, id LIMIT 1",
+            (deck_id, trunk_id, PENDING, RUNNING),
+        ).fetchone()
+        return dict(row) if row else None
+
+
 def list_all(
     *,
     status: str | None = None,
@@ -187,7 +201,7 @@ def cancel(job_id: int, *, conn: sqlite3.Connection | None = None,
 
 def reschedule(job_id: int, run_at: str, *, conn: sqlite3.Connection | None = None,
                now: str | None = None) -> bool:
-    """Move a pending job to a new instant; false when it is missing or already finished.
+    """Move a pending job to a new instant; false when it is missing or already started.
 
     ``run_at`` must be the queue's UTC format. A collision with another job for the same deck and
     trunk is reported as a ``ValueError`` rather than letting ``sqlite3.IntegrityError`` escape -
@@ -198,8 +212,8 @@ def reschedule(job_id: int, run_at: str, *, conn: sqlite3.Connection | None = No
         with _session(conn) as active, active:
             cur = active.execute(
                 "UPDATE assignments SET run_at=?, next_attempt_at=NULL, updated_at=?"
-                " WHERE id=? AND status IN (?, ?)",
-                (run_at, stamp, job_id, PENDING, RUNNING),
+                " WHERE id=? AND status=?",
+                (run_at, stamp, job_id, PENDING),
             )
             return cur.rowcount == 1
     except sqlite3.IntegrityError as exc:
@@ -247,41 +261,78 @@ def reclaim_stale(
 
 
 def set_previous_deck(job_id: int, previous_deck_id: int | None, *,
-                      conn: sqlite3.Connection, now: str | None = None) -> None:
+                      conn: sqlite3.Connection, now: str | None = None,
+                      attempts: int | None = None) -> bool:
     """Record the trunk's real prior deck at assignment time, for rollback.
 
     ``previous_captured=1`` is what makes a ``NULL`` meaningful: it means the trunk genuinely
-    had no deck, so a rollback should clear the field rather than shrug.
+    had no deck, so a rollback should clear the field rather than shrug. When ``attempts`` is
+    supplied, only this running attempt may write it.
     """
     stamp = now or now_utc()
     with conn:
-        conn.execute(
-            "UPDATE assignments SET previous_deck_id=?, previous_captured=1, updated_at=?"
-            " WHERE id=?",
-            (previous_deck_id, stamp, job_id),
-        )
+        if attempts is None:
+            cur = conn.execute(
+                "UPDATE assignments SET previous_deck_id=?, previous_captured=1, updated_at=?"
+                " WHERE id=?",
+                (previous_deck_id, stamp, job_id),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE assignments SET previous_deck_id=?, previous_captured=1, updated_at=?"
+                " WHERE id=? AND status=? AND attempts=?",
+                (previous_deck_id, stamp, job_id, RUNNING, attempts),
+            )
+        return cur.rowcount == 1
 
 
 def mark_rolled_back(job_id: int, *, conn: sqlite3.Connection,
-                     now: str | None = None) -> None:
-    """Stamp a job as reversed so the UI can show it and a second rollback is refused."""
+                     now: str | None = None) -> bool:
+    """Stamp a job as reversed; false when another process already stamped it."""
     stamp = now or now_utc()
     with conn:
-        conn.execute(
-            "UPDATE assignments SET rolled_back_at=?, updated_at=? WHERE id=?",
+        cur = conn.execute(
+            "UPDATE assignments SET rolled_back_at=?, updated_at=?"
+            " WHERE id=? AND rolled_back_at IS NULL",
             (stamp, stamp, job_id),
         )
-
-
-def claim(job_id: int, now: str, *, conn: sqlite3.Connection) -> bool:
-    """Atomically take a pending job; false when another process already took it."""
-    with conn:
-        cur = conn.execute(
-            "UPDATE assignments SET status=?, attempts=attempts+1, updated_at=?"
-            " WHERE id=? AND status=?",
-            (RUNNING, now, job_id, PENDING),
-        )
         return cur.rowcount == 1
+
+
+def claim(job_id: int, now: str, *, conn: sqlite3.Connection,
+          trunk_id: int | None = None) -> bool:
+    """Atomically take a pending job; false when another process already took it.
+
+    When ``trunk_id`` is supplied, also refuse if another job for the same trunk is already
+    running. The claim and the check are one UPDATE, so two processes cannot both win.
+    """
+    with conn:
+        if trunk_id is None:
+            cur = conn.execute(
+                "UPDATE assignments SET status=?, attempts=attempts+1, updated_at=?"
+                " WHERE id=? AND status=?",
+                (RUNNING, now, job_id, PENDING),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE assignments SET status=?, attempts=attempts+1, updated_at=?"
+                " WHERE id=? AND status=?"
+                " AND NOT EXISTS ("
+                "   SELECT 1 FROM assignments AS other"
+                "   WHERE other.trunk_id=? AND other.status=? AND other.id<>?"
+                " )",
+                (RUNNING, now, job_id, PENDING, trunk_id, RUNNING, job_id),
+            )
+        return cur.rowcount == 1
+
+
+def still_claimed(job_id: int, attempts: int, *, conn: sqlite3.Connection) -> bool:
+    """True while this exact running attempt still owns the job."""
+    row = conn.execute(
+        "SELECT 1 FROM assignments WHERE id=? AND status=? AND attempts=?",
+        (job_id, RUNNING, attempts),
+    ).fetchone()
+    return row is not None
 
 
 def finish(
@@ -292,15 +343,28 @@ def finish(
     conn: sqlite3.Connection,
     now: str | None = None,
     next_attempt_at: str | None = None,
-) -> None:
-    """Move a job to a terminal (or retry) state; ``next_attempt_at`` delays a retry."""
+    attempts: int | None = None,
+) -> bool:
+    """Move a job to a terminal (or retry) state; ``next_attempt_at`` delays a retry.
+
+    When ``attempts`` is supplied, the update only applies if the row is still the same running
+    attempt. That stops a slow worker from overwriting a job another worker reclaimed and ran.
+    """
     stamp = now or now_utc()
     with conn:
-        conn.execute(
-            "UPDATE assignments SET status=?, last_error=?, next_attempt_at=?,"
-            " updated_at=? WHERE id=?",
-            (status, error, next_attempt_at, stamp, job_id),
-        )
+        if attempts is None:
+            cur = conn.execute(
+                "UPDATE assignments SET status=?, last_error=?, next_attempt_at=?,"
+                " updated_at=? WHERE id=?",
+                (status, error, next_attempt_at, stamp, job_id),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE assignments SET status=?, last_error=?, next_attempt_at=?,"
+                " updated_at=? WHERE id=? AND status=? AND attempts=?",
+                (status, error, next_attempt_at, stamp, job_id, RUNNING, attempts),
+            )
+        return cur.rowcount == 1
 
 
 def get(job_id: int, *, conn: sqlite3.Connection | None = None) -> dict[str, Any] | None:

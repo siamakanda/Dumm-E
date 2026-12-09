@@ -20,7 +20,15 @@ def run_job(portal, job_id: int, *, now: str | None = None) -> dict[str, Any] | 
         job = assignments.get(job_id, conn=conn)
         if not job or job["status"] != assignments.PENDING:
             return None
-        if not assignments.claim(job_id, now, conn=conn):
+        if not assignments.claim(job_id, now, conn=conn, trunk_id=job["trunk_id"]):
+            current = assignments.get(job_id, conn=conn)
+            if current and current["status"] == assignments.PENDING:
+                return {
+                    "job_id": job_id, "deck_id": job["deck_id"],
+                    "deck_name": job["deck_name"], "trunk_id": job["trunk_id"],
+                    "trunk_name": job["trunk_name"], "status": assignments.PENDING,
+                    "note": "another assignment is running on this trunk; it will run next time",
+                }
             return None
         result = _run_one(portal, job, conn, now)
         report_job(result)
@@ -37,7 +45,8 @@ def run_due(portal, *, now: str | None = None) -> list[dict[str, Any]]:
     try:
         assignments.reclaim_stale(now, stale_after_minutes=config.ASSIGN_STALE_MINUTES, conn=conn)
         for job in assignments.due(now, conn=conn):
-            if not assignments.claim(job["id"], now, conn=conn):
+            if not assignments.claim(job["id"], now, conn=conn,
+                                     trunk_id=job["trunk_id"]):
                 continue
             results.append(_run_one(portal, job, conn, now))
     finally:
@@ -78,7 +87,8 @@ def rollback_job(portal, job_id: int, *, now: str | None = None) -> dict[str, An
                                     f"(now {shown}) - rolling back would overwrite that")
 
         response = portal.assign_rate_deck(job["trunk_id"], target)
-        assignments.mark_rolled_back(job_id, conn=conn, now=now)
+        if not assignments.mark_rolled_back(job_id, conn=conn, now=now):
+            return _refused(job_id, "already rolled back")
         result = {
             "job_id": job_id, "deck_id": job["deck_id"], "trunk_id": job["trunk_id"],
             "trunk_name": job["trunk_name"], "restored_deck_id": target,
@@ -97,12 +107,15 @@ def _refused(job_id: int, reason: str) -> dict[str, Any]:
 
 
 def _audit_rollback(result: dict[str, Any]) -> None:
-    config.append_jsonl(config.ASSIGNMENTS_AUDIT, {
-        "id": result["job_id"], "deck_id": result["deck_id"],
-        "trunk_id": result["trunk_id"], "trunk_name": result["trunk_name"],
-        "status": "rolled_back", "restored_deck_id": result["restored_deck_id"],
-        "response": result.get("response"),
-    })
+    try:
+        config.append_jsonl(config.ASSIGNMENTS_AUDIT, {
+            "id": result["job_id"], "deck_id": result["deck_id"],
+            "trunk_id": result["trunk_id"], "trunk_name": result["trunk_name"],
+            "status": "rolled_back", "restored_deck_id": result["restored_deck_id"],
+            "response": result.get("response"),
+        })
+    except OSError as exc:
+        console.warn(f"could not write the rollback audit: {exc}")
 
 
 def report_rollback(result: dict[str, Any]) -> None:
@@ -156,17 +169,40 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
         previous = trunk.get("rate_deck_id")
         if previous == job["deck_id"]:
             result.update(status=assignments.DONE, note="already assigned")
-            assignments.finish(job["id"], assignments.DONE, conn=conn)
+            done = assignments.finish(job["id"], assignments.DONE, conn=conn, now=now,
+                                      attempts=job["attempts"])
+            if not done:
+                result.update(status=assignments.FAILED,
+                              error="the job was reclaimed by another worker before it finished",
+                              will_retry=False)
         else:
+            if not assignments.still_claimed(job["id"], job["attempts"], conn=conn):
+                result.update(status=assignments.FAILED,
+                              error="the job was reclaimed by another worker before it ran",
+                              will_retry=False)
+                _audit(job, result)
+                return result
             _require_deck(portal.get_deck(job["deck_id"]))
-            assignments.set_previous_deck(job["id"], previous, conn=conn)
+            captured = assignments.set_previous_deck(job["id"], previous, conn=conn,
+                                                     now=now, attempts=job["attempts"])
+            if not captured:
+                result.update(status=assignments.FAILED,
+                              error="the job was reclaimed by another worker before it ran",
+                              will_retry=False)
+                _audit(job, result)
+                return result
             job = {**job, "previous_deck_id": previous}
             response = portal.assign_rate_deck(job["trunk_id"], job["deck_id"])
             # The assignment is stored either way, but a missing reload means the switch is
             # still serving the old rates - recorded so the panel can report it.
             result.update(status=assignments.DONE, response=response,
                           reload_pushed=response.get("reload_pushed"))
-            assignments.finish(job["id"], assignments.DONE, conn=conn)
+            done = assignments.finish(job["id"], assignments.DONE, conn=conn, now=now,
+                                      attempts=job["attempts"])
+            if not done:
+                result.update(status=assignments.FAILED,
+                              error="the job was reclaimed by another worker before it finished",
+                              will_retry=False)
     except Exception as exc:  # noqa: BLE001 - a bad job must not stop the others
         retry = job["attempts"] < config.ASSIGN_MAX_ATTEMPTS
         next_attempt_at = None
@@ -174,9 +210,10 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
             minutes = config.ASSIGN_RETRY_BASE_MINUTES * (2 ** (job["attempts"] - 1))
             next_attempt_at = assignments.add_minutes(now, minutes)
         status = assignments.PENDING if retry else assignments.FAILED
-        assignments.finish(job["id"], status, error=str(exc), conn=conn,
-                           next_attempt_at=next_attempt_at)
-        result.update(status=assignments.FAILED, error=str(exc), will_retry=retry)
+        recorded = assignments.finish(job["id"], status, error=str(exc), conn=conn,
+                                      next_attempt_at=next_attempt_at, now=now,
+                                      attempts=job["attempts"])
+        result.update(status=assignments.FAILED, error=str(exc), will_retry=retry and recorded)
     _audit(job, result)
     return result
 
@@ -197,4 +234,7 @@ def _audit(job: dict, result: dict) -> None:
         record["error"] = result["error"]
     if result.get("response") is not None:
         record["response"] = result["response"]
-    config.append_jsonl(config.ASSIGNMENTS_AUDIT, record)
+    try:
+        config.append_jsonl(config.ASSIGNMENTS_AUDIT, record)
+    except OSError as exc:
+        console.warn(f"could not write the assignment audit: {exc}")

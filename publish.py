@@ -45,6 +45,7 @@ class _UploadOutcome:
 
     failures: int = 0
     partial: int = 0
+    landed: int = 0
     imported_rows: int = 0
 
     @property
@@ -72,13 +73,13 @@ def publish(portal, *, deck_name: str, carrier_name: str, trunk_name: str,
         console.blank()
         console.field("Result", console.red(f"finished with {outcome.failures} upload failure"
                                             f"{'s' * (outcome.failures != 1)}"))
-        if created and outcome.imported_rows == 0:
+        if created and outcome.landed == 0:
             remove_orphan(portal, deck_id, deck_name)
         elif created:
             # Earlier files landed. Deleting the deck would destroy their rates and the evidence
             # of the partial upload, exactly as the partial-import path deliberately avoids.
-            console.warn(f"deck {deck_id} was kept - {outcome.imported_rows:,} rate(s) from the "
-                         f"successful file(s) already landed")
+            console.warn(f"deck {deck_id} was kept - {outcome.landed} file(s) already landed "
+                         f"({outcome.imported_rows:,} rate(s) reported)")
         return PublishResult(1, deck_id, created, partial=outcome.imported_rows > 0,
                              reload_pending=reload_pending)
 
@@ -211,6 +212,7 @@ def _upload_all(portal, deck_id: int, paths: list[Path]) -> _UploadOutcome:
             console.fail(f"FAILED: {result.get('error') or result.get('state') or 'unknown error'}"
                          f" {console.dim(f'({path.name})')}")
             continue
+        outcome.landed += 1
         outcome.imported_rows += int(result.get("imported") or 0)
         _verify(path, expected, result, outcome)
     return outcome
@@ -260,4 +262,9 @@ def store_response(response: dict) -> None:
     """Append the switch's deck-creation response to the audit log, stamped with local time."""
     record = dict(response)
     record.setdefault("created_at", dt.datetime.now(dt.timezone.utc).strftime(config.UTC_FORMAT))
-    config.append_jsonl(config.DECK_RESPONSES, record)
+    try:
+        config.append_jsonl(config.DECK_RESPONSES, record)
+    except OSError as exc:
+        # The deck already exists on the switch; losing the local audit line must not crash
+        # the run and leave it half-created.
+        console.warn(f"could not record the deck response: {exc}")

@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         console.blank()
         console.error("cancelled")
         return 130
-    except (MissingInput, UnknownLayout, ValueError, FileNotFoundError,
+    except (MissingInput, UnknownLayout, ValueError, OSError,
             RuntimeError, sqlite3.Error, requests.RequestException) as exc:
         console.blank()
         console.error(str(exc))
@@ -296,7 +296,7 @@ def _menu(ask) -> int:
         except KeyboardInterrupt:
             console.blank()
             return 130
-        except (UnknownLayout, ValueError, FileNotFoundError,
+        except (UnknownLayout, ValueError, OSError,
                 RuntimeError, sqlite3.Error, requests.RequestException) as exc:
             console.blank()
             console.error(str(exc))
@@ -518,8 +518,12 @@ def _open_folder(folder) -> int:
     target.mkdir(parents=True, exist_ok=True)
     opener = "explorer" if os.name == "nt" else "xdg-open"
     if shutil.which(opener):
-        subprocess.run([opener, str(target)], check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            subprocess.run([opener, str(target)], check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            console.warn(f"could not open {target}: {exc}")
+            console.field("Folder", str(target))
     else:
         console.field("Folder", str(target))
     return 0
@@ -564,7 +568,10 @@ def _assignment_actions(row, ask) -> None:
     actions = _actions_for(row)
     if not actions:
         console.blank()
-        console.field("Job", console.dim(f"#{row['id']} needs no action"))
+        if row["status"] == assignments.RUNNING:
+            console.field("Job", console.dim(f"#{row['id']} is running - wait for it to finish"))
+        else:
+            console.field("Job", console.dim(f"#{row['id']} needs no action"))
         return
     chosen = ask_choice(ask, f"job #{row['id']} - what now?", [label for label, _ in actions])
     action = dict(actions).get(chosen)
@@ -674,7 +681,11 @@ def _set_interval(ask) -> int:
 
 def _status() -> int:
     """A plain-language worker probe for scripts and SSH, without the panel or a login."""
-    status = scheduler.task_status()
+    try:
+        status = scheduler.task_status()
+    except Exception as exc:  # noqa: BLE001 - a probe must never traceback
+        console.fail(f"status check failed: {console.reason(exc)}")
+        return 1
     level, message = scheduler.worker_health(status)
     console.line(f"Worker: {message}")
     if status:
@@ -774,7 +785,7 @@ def _cancel_assignment(job_id: int) -> int:
     if assignments.cancel(job_id):
         console.ok(f"cancelled assignment {job_id}")
         return 0
-    console.error(f"assignment {job_id} not found or already finished")
+    console.error(f"assignment {job_id} not found, running, or already finished")
     return 1
 
 
@@ -818,7 +829,7 @@ def _run_scheduled_logged() -> int:
     try:
         with Portal() as portal:
             results = run_due(portal)
-    except (MissingInput, ValueError, RuntimeError, sqlite3.Error,
+    except (MissingInput, ValueError, OSError, RuntimeError, sqlite3.Error,
             requests.RequestException) as exc:
         console.line(f"{stamp}  failed  {console.reason(exc)}")
         return 1
@@ -891,6 +902,9 @@ def _run_and_schedule(portal, trunk: dict, carrier: str, conversion, ask,
         # The upload already succeeded. Backing out of the optional assignment step must not
         # abort the run before _convert_and_upload archives the inbox originals.
         console.field("Assignment", console.dim("skipped"))
+    except (ValueError, RuntimeError, sqlite3.Error, requests.RequestException) as exc:
+        # The deck is already uploaded; a scheduling problem must not lose the source file.
+        console.warn(f"the assignment was not scheduled: {console.reason(exc)}")
     return result
 
 
@@ -925,7 +939,11 @@ def _archive_sources(paths: list[Path]) -> None:
         if dest.exists():
             stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
             dest = target / f"{source.stem}_{stamp}{source.suffix}"
-        shutil.move(str(source), str(dest))
+        try:
+            shutil.move(str(source), str(dest))
+        except OSError as exc:
+            console.warn(f"could not archive {source.name}: {exc}")
+            continue
         moved.append(dest.name)
     if moved:
         console.field("Archived", f"{len(moved)} file(s) -> {target.name}{os.sep}")

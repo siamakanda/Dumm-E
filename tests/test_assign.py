@@ -3,11 +3,13 @@ import json
 import pathlib
 import sys
 
+import pytest
+
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import assignments
 from scheduling import schedule_after_upload
-from worker import report_results, run_due
+from worker import _run_one, report_results, run_due
 import config
 from ui import console
 
@@ -147,6 +149,56 @@ def test_assign_now_with_a_future_effective_date_still_assigns_immediately():
 
     assert result["status"] == assignments.DONE
     assert jobs()[0]["run_at"] == "2026-12-02T00:00:00Z"
+
+
+def test_a_reclaimed_job_is_not_patched_by_the_stale_worker():
+    """A slow worker waking after a reclaim must not PATCH over the newer attempt."""
+    portal = FakePortal()
+    job_id = assignments.schedule(deck_id=412, deck_name="D", trunk_id=87,
+                                  trunk_name="T", run_at="2026-01-01T00:00:00Z")
+    conn = assignments.connect()
+    try:
+        stale = assignments.get(job_id, conn=conn)          # attempts 0
+        assert assignments.claim(job_id, "2026-01-01T00:00:00Z", conn=conn,
+                                 trunk_id=87)
+        conn.execute("UPDATE assignments SET status=? WHERE id=?",
+                     (assignments.PENDING, job_id))
+        conn.commit()
+        assert assignments.claim(job_id, "2026-01-01T00:01:00Z", conn=conn,
+                                 trunk_id=87)
+        result = _run_one(portal, stale, conn, "2026-01-01T00:02:00Z")
+    finally:
+        conn.close()
+
+    assert result["status"] == assignments.FAILED
+    assert "reclaimed" in result["error"]
+    assert portal.assigned == []
+
+
+def test_an_immediate_assignment_waits_when_the_trunk_is_busy():
+    portal = FakePortal()
+    busy = assignments.schedule(deck_id=300, deck_name="busy", trunk_id=87,
+                                trunk_name="T", run_at="2026-01-01T00:00:00Z")
+    conn = assignments.connect()
+    try:
+        assert assignments.claim(busy, "2026-01-01T00:00:00Z", conn=conn, trunk_id=87)
+    finally:
+        conn.close()
+
+    result = schedule(portal, date="12/01/2026", now="2026-12-02T00:00:00Z")
+
+    assert result["status"] == assignments.PENDING
+    assert "another assignment" in result["note"]
+    assert portal.assigned == []
+
+
+def test_the_same_deck_cannot_be_queued_twice_on_one_trunk():
+    """Deck 243 was queued twice 30 minutes apart; a second active job is now refused."""
+    portal = FakePortal()
+    schedule(portal, date="12/01/2026", now="2026-11-30T00:00:00Z")
+
+    with pytest.raises(ValueError, match="already queued"):
+        schedule(portal, date="12/02/2026", now="2026-11-30T00:00:00Z")
 
 
 def test_the_install_hint_names_install_sh_on_systemd(monkeypatch, capsys):

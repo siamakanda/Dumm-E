@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-09 · branch `cli` · version `2.4.0` · **809 tests passing**
+**Last updated:** 2026-12-10 · branch `cli` · version `2.4.0` · **827 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 6,312 lines across 25 modules |
-| Tests | 8,444 lines, 809 tests, ~56 s |
+| Application | 6,493 lines across 25 modules |
+| Tests | 8,691 lines, 827 tests, ~52 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`) |
 | Storage | SQLite queue (`data/dumm_e.db`), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (systemd user timer) |
@@ -104,7 +104,10 @@ path to a temp directory, so tests cannot pollute real data.
 - Queue in SQLite (WAL, short transactions) so CLI and worker can share it; audit to
   `data/assignments.jsonl`.
 - Worker retries with exponential backoff (up to 3 attempts), reclaims jobs from a crashed run, and
-  skips a trunk already pointing at the deck.
+  skips a trunk already pointing at the deck. A claim is guarded per trunk, so two workers cannot
+  PATCH one trunk concurrently; a stale worker cannot overwrite a reclaimed attempt.
+- The same deck cannot be queued twice on one trunk while a job is active; a running job cannot be
+  cancelled or rescheduled. Audit writes and source archiving are warnings, not run-killers.
 - **Rollback.** A completed assignment records the trunk's prior deck; rolling back restores it — or
   *clears* the field when the trunk had none. `previous_captured` distinguishes "had no deck" from
   "never looked", which is what makes an old row safe to refuse rather than mis-restore. It
@@ -283,7 +286,7 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 809 passed
+python -m pytest -q                  # 827 passed
 python dumm_e.py --version           # Dumm-E CLI 2.4.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
