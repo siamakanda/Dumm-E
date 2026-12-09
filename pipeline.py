@@ -15,7 +15,7 @@ import pandas as pd
 import config
 import state
 from cleaner import read_clean
-from dates import display_date, require_date, to_iso
+from dates import display_date, require_date, to_date, to_iso
 from domain import (
     Conversion,
     MissingInput,
@@ -58,13 +58,19 @@ def convert_files(
         frames = [to_template(frame, trunk_config) for frame in raw_frames]
     frames, merged = _merge_if_needed(frames, merge, ask)
 
-    issues = _validate_all(frames)
-    if has_errors(issues):
-        return Conversion(issues=issues, rows=_count(frames), merged=merged)
+    first_issues = _validate_all(frames)
+    # The date is resolved and stamped below, so a bad or missing carrier date is not fatal
+    # yet. Every other error still stops the run before anything is written.
+    blocking = [issue for issue in first_issues
+                if issue.level == "error" and issue.code != "bad_effective_date"]
+    if blocking:
+        return Conversion(issues=first_issues, rows=_count(frames), merged=merged)
 
+    partial_date_warnings = [issue for issue in first_issues
+                             if issue.code == "partial_effective_date"]
     resolved = _resolve_effective_date(frames, effective_date, ask)
     frames = _stamp(frames, resolved)
-    issues = _validate_all(frames)
+    issues = partial_date_warnings + _validate_all(frames)
 
     # Stamping the date can invalidate a deck that validated cleanly a moment ago, so the
     # second pass must be able to stop too. Without this, a Conversion could carry both written
@@ -198,19 +204,91 @@ def _merge_if_needed(frames: list[pd.DataFrame], merge: bool | None, ask) -> tup
 
 
 def _resolve_effective_date(frames: list[pd.DataFrame], effective_date, ask) -> str:
-    """The flag wins, then the carrier's own date, then the human."""
+    """The flag wins after confirmation, then the carrier's own date, then the human."""
+    valid, invalid = _effective_dates(frames)
+
     if effective_date:
-        return to_iso(effective_date)
+        chosen = to_iso(effective_date)
+        if invalid:
+            console.warn(f"the carrier file has an unparseable effective date "
+                         f"({invalid[0]!r}) - using {chosen}")
+        differing = [date for date in valid if date != chosen]
+        if differing:
+            try:
+                confirmed = ask_confirm(
+                    ask,
+                    f"the file says effective date {', '.join(differing)} but "
+                    f"--effective-date is {chosen}; use {chosen}? (y/N)",
+                    default=False,
+                )
+            except MissingInput:
+                raise ValueError(
+                    f"the file's effective date ({', '.join(differing)}) differs from "
+                    f"--effective-date {chosen}; confirm interactively or remove the flag")
+            if not confirmed:
+                raise ValueError(
+                    f"aborted: --effective-date {chosen} was not confirmed against "
+                    f"the file's date {', '.join(differing)}")
+        return chosen
+
+    if invalid:
+        console.warn(f"the carrier file has an unparseable effective date "
+                     f"({invalid[0]!r}) - it cannot be used")
+        if len(valid) > 1:
+            return _choose_date(ask, valid)
+        default = valid[0] if valid else dt.date.today().strftime(config.EFFECTIVE_DATE_FORMAT)
+        return _ask_for_date(ask, default)
+
+    if len(valid) > 1:
+        return _choose_date(ask, valid)
+    if len(valid) == 1:
+        return valid[0]
+    return _ask_for_date(ask, dt.date.today().strftime(config.DECK_NAME_DATE_FORMAT))
+
+
+def _effective_dates(frames: list[pd.DataFrame]) -> tuple[list[str], list[str]]:
+    """Every distinct valid date (ISO) and every non-empty unusable value in the frames."""
+    valid: set[str] = set()
+    invalid: list[str] = []
     for frame in frames:
         if "effective_date" not in frame.columns:
             continue
         for value in frame["effective_date"]:
             text = str(value).strip()
-            if text:
-                return text
-    default = dt.date.today().strftime(config.DECK_NAME_DATE_FORMAT)
-    return to_iso(ask_prefilled(
-        ask, "effective date", default, validate=require_date))
+            if not text:
+                continue
+            day = to_date(text)
+            if day is None:
+                if text not in invalid:
+                    invalid.append(text)
+            else:
+                valid.add(day.strftime(config.EFFECTIVE_DATE_FORMAT))
+    return sorted(valid), invalid
+
+
+def _choose_date(ask, dates: list[str]) -> str:
+    """A file/merge with several dates needs a human choice, not row 0 silently winning."""
+    if ask is None:
+        raise MissingInput(
+            f"the file contains several effective dates ({', '.join(dates)}) - "
+            "pass --effective-date")
+    chosen = ask_choice(
+        ask,
+        f"which effective date? ({', '.join(dates)})",
+        dates,
+        custom_label="Other",
+        custom_default=dates[0],
+        validate=require_date,
+    )
+    return to_iso(chosen)
+
+
+def _ask_for_date(ask, default: str) -> str:
+    """Ask for a date, pre-filled with the best value the file or the clock offers."""
+    if ask is None:
+        raise MissingInput("effective date - pass --effective-date")
+    shown = display_date(default) if to_date(default) else str(default)
+    return to_iso(ask_prefilled(ask, "effective date", shown, validate=require_date))
 
 
 def _stamp(frames: list[pd.DataFrame], effective_date: str) -> list[pd.DataFrame]:

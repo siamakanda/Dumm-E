@@ -27,6 +27,20 @@ def no_ask(question):
     raise AssertionError(f"unexpected prompt: {question}")
 
 
+def confirm_yes(question):
+    """Confirm the flag-vs-file prompt, but refuse any other unexpected prompt."""
+    if "--effective-date" in question and "use " in question:
+        return "y"
+    raise AssertionError(f"unexpected prompt: {question}")
+
+
+def dated(tmp_path, name, prefix, date):
+    path = tmp_path / name
+    path.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+                    f"{prefix},0.001,0.001,12,6,{date}\n", encoding="utf-8")
+    return path
+
+
 def frame(*prefixes):
     return pd.DataFrame({
         "prefix": list(prefixes), "destination": ["NANPA"] * len(prefixes),
@@ -143,11 +157,93 @@ def test_merge_prompt_answers(reply, expected):
 
 # --- effective date --------------------------------------------------------
 
-def test_flag_wins_over_the_file_date(tmp_path):
-    result = convert_files([BLC], ask=no_ask, out_dir=tmp_path, billing_cycle="12/6",
+def test_flag_wins_over_the_file_date_after_confirmation(tmp_path):
+    result = convert_files([BLC], ask=confirm_yes, out_dir=tmp_path, billing_cycle="12/6",
                            effective_date="12/25/2026")
 
     assert result.effective_date == "2026-12-25"
+
+
+def test_a_rejected_flag_confirmation_aborts(tmp_path):
+    with pytest.raises(ValueError, match="not confirmed"):
+        convert_files([BLC], ask=lambda _q: "n", out_dir=tmp_path, billing_cycle="12/6",
+                      effective_date="12/25/2026")
+
+
+def test_flag_disagreement_headless_is_a_clear_error(tmp_path):
+    with pytest.raises(ValueError, match="differs from --effective-date"):
+        convert_files([BLC], ask=None, out_dir=tmp_path, billing_cycle="12/6",
+                      effective_date="12/25/2026")
+
+
+def test_flag_and_file_date_agree_without_a_prompt(tmp_path):
+    result = convert_files([BLC], ask=no_ask, out_dir=tmp_path, billing_cycle="12/6",
+                           effective_date="11/2/2026")
+
+    assert result.effective_date == "2026-11-02"
+
+
+def test_several_dates_stop_when_headless(tmp_path):
+    first = dated(tmp_path, "a.csv", "1201200", "11/1/2026")
+    second = dated(tmp_path, "b.csv", "1201201", "11/2/2026")
+
+    with pytest.raises(MissingInput, match="several effective dates"):
+        convert_files([first, second], ask=None, out_dir=tmp_path, merge=False)
+
+
+def test_several_dates_are_put_to_the_human(tmp_path):
+    first = dated(tmp_path, "a.csv", "1201200", "11/1/2026")
+    second = dated(tmp_path, "b.csv", "1201201", "11/2/2026")
+
+    result = convert_files([first, second], ask=lambda _q: "1", out_dir=tmp_path, merge=False)
+
+    assert result.effective_date == "2026-11-01"
+
+
+def test_several_dates_with_a_flag_require_confirmation(tmp_path):
+    first = dated(tmp_path, "a.csv", "1201200", "11/1/2026")
+    second = dated(tmp_path, "b.csv", "1201201", "11/2/2026")
+
+    result = convert_files([first, second], ask=confirm_yes, out_dir=tmp_path, merge=False,
+                           effective_date="12/25/2026")
+
+    assert result.effective_date == "2026-12-25"
+
+
+def test_unparseable_carrier_date_is_prompted(tmp_path):
+    source = dated(tmp_path, "tbd.csv", "1201200", "TBD")
+
+    result = convert_files([source], ask=lambda _q: "11/14/2026", out_dir=tmp_path)
+
+    assert result.effective_date == "2026-11-14"
+
+
+def test_unparseable_carrier_date_uses_the_flag(tmp_path):
+    source = dated(tmp_path, "tbd.csv", "1201200", "TBD")
+
+    result = convert_files([source], ask=no_ask, out_dir=tmp_path,
+                           effective_date="12/25/2026")
+
+    assert result.effective_date == "2026-12-25"
+
+
+def test_unparseable_carrier_date_needs_a_flag_when_headless(tmp_path):
+    source = dated(tmp_path, "tbd.csv", "1201200", "TBD")
+
+    with pytest.raises(MissingInput):
+        convert_files([source], ask=None, out_dir=tmp_path)
+
+
+def test_partially_blank_dates_are_warned_and_resolved(tmp_path):
+    source = tmp_path / "partial.csv"
+    source.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+                      "1201200,0.001,0.001,12,6,11/1/2026\n"
+                      "1201201,0.002,0.002,12,6,\n", encoding="utf-8")
+
+    result = convert_files([source], ask=no_ask, out_dir=tmp_path)
+
+    assert result.effective_date == "2026-11-01"
+    assert any(issue.code == "partial_effective_date" for issue in result.issues)
 
 
 def test_file_date_is_used_when_no_flag_is_given(tmp_path):

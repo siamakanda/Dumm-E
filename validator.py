@@ -192,12 +192,36 @@ def _check_effective_date(df: pd.DataFrame, issues: list[Issue]) -> None:
     if "effective_date" not in df.columns:
         return
     values = _text(df["effective_date"])
-    if bool(values.eq("").all()):
+    empty = values.eq("")
+    if bool(empty.all()):
         issues.append(Issue("warn", "missing_effective_date",
                             "no effective date in the deck - set one before uploading"))
+    elif bool(empty.any()):
+        issues.append(Issue(
+            "warn", "partial_effective_date",
+            "some rows have no effective date - the resolved date will be stamped onto every row",
+            _rows(empty)))
     bad_values = {value for value in pd.unique(values) if value and not _parses_date(value)}
     if bad_values:
         issues.append(Issue("error", "bad_effective_date",
                             f"effective_date must match {config.EFFECTIVE_DATE_FORMAT}",
                             _rows(values.isin(bad_values))))
+
+    today = _dt.date.today()
+    past_values: set[str] = set()
+    for value in pd.unique(values):
+        if not value:
+            continue
+        try:
+            day = _dt.datetime.strptime(value, config.EFFECTIVE_DATE_FORMAT).date()
+        except ValueError:
+            continue
+        if day < today:
+            past_values.add(value)
+    if past_values:
+        example = sorted(past_values)[0]
+        issues.append(Issue(
+            "warn", "past_effective_date",
+            f"effective date is in the past (e.g. {example}) - the deck may never take effect",
+            _rows(values.isin(past_values))))
 

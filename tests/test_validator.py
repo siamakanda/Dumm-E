@@ -21,7 +21,7 @@ from validator import (
 
 
 def good_row(prefix="1201200", inter="0.001", intra="0.001", ind="0.001",
-             fee="0", duration="12", inc="6", grace="", date="2026-11-01"):
+             fee="0", duration="12", inc="6", grace="", date="2099-11-01"):
     return [prefix, "NANPA", inter, intra, ind, fee, duration, inc, grace, date]
 
 
@@ -164,13 +164,29 @@ def test_grace_time_rejects_non_whole_values(value):
 # --- effective date -------------------------------------------------------
 
 def test_effective_date_accepts_iso():
-    assert run_check(_check_effective_date, deck(good_row(date="2026-11-01"))) == []
+    assert run_check(_check_effective_date, deck(good_row(date="2099-11-01"))) == []
 
 
 def test_effective_date_warns_when_entirely_blank():
     issues = run_check(_check_effective_date, deck(good_row(date="")))
 
     assert codes(issues) == ["missing_effective_date"]
+    assert issues[0].level == "warn"
+
+
+def test_effective_date_warns_when_partially_blank():
+    issues = run_check(_check_effective_date,
+                       deck(good_row(prefix="1201200", date="2099-11-01"),
+                            good_row(prefix="1201201", date="")))
+
+    assert "partial_effective_date" in codes(issues)
+    assert issues[0].level == "warn"
+
+
+def test_effective_date_warns_when_in_the_past():
+    issues = run_check(_check_effective_date, deck(good_row(date="2000-01-01")))
+
+    assert "past_effective_date" in codes(issues)
     assert issues[0].level == "warn"
 
 

@@ -179,7 +179,7 @@ def test_failed_upload_keeps_an_existing_deck(fake, tmp_path, answer, monkeypatc
     monkeypatch.setattr(FakePortal, "upload_rate_deck",
                         lambda self, deck_id, csv_path: {"ok": False, "error": "boom"})
 
-    run(base_args(tmp_path))
+    run(base_args(tmp_path, "--effective-date", "12/31/2026"))
 
     assert fake.deleted == []
     assert "FAILED: boom" in capsys.readouterr().out
@@ -217,7 +217,7 @@ def test_existing_deck_reuse_does_not_create_another(fake, tmp_path, answer):
     fake.existing = 42
     answer("r")
 
-    code = run(base_args(tmp_path))
+    code = run(base_args(tmp_path, "--effective-date", "12/31/2026"))
 
     assert code == 0
     assert fake.created == []                 # never a duplicate deck
@@ -228,7 +228,7 @@ def test_existing_deck_abort_writes_nothing(fake, tmp_path, answer):
     fake.existing = 42
     answer("a")
 
-    code = run(base_args(tmp_path))
+    code = run(base_args(tmp_path, "--effective-date", "12/31/2026"))
 
     assert code == 0
     assert fake.created == [] and fake.uploaded == []
@@ -331,7 +331,7 @@ def test_empty_drop_folder_explains_what_to_do(fake, capsys):
 def test_trunk_menu_selection(fake, tmp_path, answer, capsys):
     answer("2")
 
-    code = run([str(ANI), "--billing-cycle", "12/6", "--effective-date", "11/14/2026",
+    code = run([str(ANI), "--billing-cycle", "12/6", "--effective-date", "12/31/2026",
                 "--out-dir", str(tmp_path)])
 
     assert code == 0

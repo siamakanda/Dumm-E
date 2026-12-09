@@ -178,7 +178,7 @@ def make_template(rows):
 
 
 def good_row(prefix, inter="0.001", intra="0.001", ind="0.001", init="0", duration="12", inc="6",
-             grace="", date="2026-11-01"):
+             grace="", date="2099-11-01"):
     return [prefix, "NANPA", inter, intra, ind, init, duration, inc, grace, date]
 
 

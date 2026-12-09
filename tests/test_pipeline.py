@@ -35,6 +35,13 @@ def no_ask(question):
     raise AssertionError(f"unexpected prompt: {question}")
 
 
+def confirm_yes(question):
+    """Confirm the flag-vs-file prompt, but refuse any other unexpected prompt."""
+    if "--effective-date" in question and "use " in question:
+        return "y"
+    raise AssertionError(f"unexpected prompt: {question}")
+
+
 # --- deck name & billing cycle ---------------------------------------------
 
 def test_build_deck_name_strips_trunk_and_formats_date():
@@ -75,7 +82,7 @@ def test_needs_billing_cycle_detects_missing_columns(tmp_path):
 
 def test_all_fixtures_convert_and_write(tmp_path):
     for path in ALL_FIXTURES:
-        result = convert_files([path], ask=no_ask, out_dir=tmp_path,
+        result = convert_files([path], ask=confirm_yes, out_dir=tmp_path,
                                billing_cycle="12/6", effective_date="11/1/2026")
         assert result.written_paths, path.name
         assert not any(issue.level == "error" for issue in result.issues), path.name
@@ -272,16 +279,16 @@ BARE = BLC
 
 
 def test_the_chosen_billing_cycle_is_saved(tmp_path):
-    convert_files([BARE], ask=RecordingAsk("6/6"), effective_date="11/1/2026", out_dir=tmp_path)
+    convert_files([BARE], ask=RecordingAsk("6/6"), effective_date="11/2/2026", out_dir=tmp_path)
 
     assert state.get("billing_cycle") == "6/6"
 
 
 def test_a_repeat_run_prefills_the_remembered_cycle(tmp_path):
-    convert_files([BARE], ask=RecordingAsk("6/6"), effective_date="11/1/2026", out_dir=tmp_path)
+    convert_files([BARE], ask=RecordingAsk("6/6"), effective_date="11/2/2026", out_dir=tmp_path)
     ask = RecordingAsk("6/6")
 
-    convert_files([BARE], ask=ask, effective_date="11/1/2026", out_dir=tmp_path)
+    convert_files([BARE], ask=ask, effective_date="11/2/2026", out_dir=tmp_path)
 
     offered = ask.questions[0]
     assert offered["options"][0] == "6/6"
@@ -292,7 +299,7 @@ def test_the_remembered_cycle_leads_the_list_once(tmp_path):
     state.set_value("billing_cycle", "12/6")
     ask = RecordingAsk("12/6")
 
-    convert_files([BARE], ask=ask, effective_date="11/1/2026", out_dir=tmp_path)
+    convert_files([BARE], ask=ask, effective_date="11/2/2026", out_dir=tmp_path)
 
     options = ask.questions[0]["options"]
     assert options.count("12/6") == 1
@@ -304,7 +311,7 @@ def test_a_remembered_custom_cycle_is_offered_too(tmp_path):
     state.set_value("billing_cycle", "1/1")
     ask = RecordingAsk("1/1")
 
-    convert_files([BARE], ask=ask, effective_date="11/1/2026", out_dir=tmp_path)
+    convert_files([BARE], ask=ask, effective_date="11/2/2026", out_dir=tmp_path)
 
     assert ask.questions[0]["options"][0] == "1/1"
 
@@ -313,7 +320,7 @@ def test_a_corrupt_remembered_cycle_is_ignored(tmp_path):
     state.set_value("billing_cycle", "rubbish")
     ask = RecordingAsk("12/6")
 
-    convert_files([BARE], ask=ask, effective_date="11/1/2026", out_dir=tmp_path)
+    convert_files([BARE], ask=ask, effective_date="11/2/2026", out_dir=tmp_path)
 
     assert "rubbish" not in ask.questions[0]["options"]
     assert ask.questions[0]["custom_default"] == "12/6"
@@ -323,7 +330,7 @@ def test_an_explicit_flag_is_not_replaced_by_the_remembered_value(tmp_path):
     """--billing-cycle must win, or automation would silently drift."""
     state.set_value("billing_cycle", "12/6")
 
-    result = convert_files([BARE], billing_cycle="1/1", effective_date="11/1/2026",
+    result = convert_files([BARE], billing_cycle="1/1", effective_date="11/2/2026",
                            out_dir=tmp_path)
 
     written = pd.read_csv(result.written_paths[0], dtype=str)
