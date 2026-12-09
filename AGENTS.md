@@ -1,4 +1,4 @@
-# Dumm-E CLI — carrier rate-deck converter (project spec for AI coding tools)
+# Dumm-E CLI — carrier rate-deck converter (project spec for coding tools)
 
 You are helping build **Dumm-E CLI**, a small Python CLI for a VoIP carrier. Read this whole file
 before every task. For what is already built and what remains, see `IMPLEMENTATION_STATUS.md`.
@@ -132,7 +132,7 @@ Python 3.11+, type hints, small functions, `pandas` (all `dtype=str`), `pytest` 
 gets tests using fixtures; no test may hit the live portal (mock it). Keep dependencies minimal and
 listed in `requirements.txt` (all offline except `portal.py`).
 
-## 8. How to work (for the AI tool)
+## 8. How to work (for the tool)
 1. Restate the acceptance criteria. 2. Write/extend tests first. 3. Implement. 4. Run `pytest`, fix,
 repeat. 5. Summarize what changed and what is still uncertain. Do not add features beyond section 1.
 If a requirement conflicts with this file, **ask** instead of choosing.

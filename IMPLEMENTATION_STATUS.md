@@ -311,4 +311,4 @@ tail -f logs/scheduler.log           # one timestamped line per run
 | `README.md` | Operator-facing: install, use, safety guarantees. |
 | `IMPLEMENTATION_STATUS.md` | This file: what is built, what is left, what could come next. |
 | `docs/Learnings.md` | Portal API facts gathered empirically. |
-| `~/.removed/plans/` | The three approved plans this work followed. |
+
