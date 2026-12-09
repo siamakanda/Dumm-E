@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
-from domain import MissingInput, parse_billing_cycle
+from domain import Cancelled, MissingInput, parse_billing_cycle
 from dates import require_date
 from prompting import (
     _input_with_default,
@@ -176,11 +176,11 @@ def test_q_selects_the_quit_row_when_the_menu_has_one():
     assert chosen == "Quit"
 
 
-def test_q_aborts_a_menu_without_a_quit_row():
-    """Trunk lists have no Quit row, so Q means back out - never a stray keystroke."""
+def test_q_backs_out_of_a_menu_without_a_quit_row():
+    """Trunk lists have no Quit row, so Q means back out - it must never kill the app."""
     import io
 
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(Cancelled):
         _select_with_keys("pick a trunk", ["BTCL", "NUSO"],
                           read_key=_keys("q"), stream=io.StringIO())
 

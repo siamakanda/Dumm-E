@@ -43,13 +43,19 @@ def blocking(checks: list[Setup] | None = None) -> bool:
 
 
 def _credentials() -> Setup:
+    """Where the credentials stand, and what to edit when they are missing.
+
+    The message names the exact file: there is no in-app login, so the fix is an edit, and the
+    detail has to carry the path or it is not actionable.
+    """
     if not missing_credentials():
         return Setup("Portal login", OK, f"credentials found for {config.USERNAME}")
     env = Path(config.ENV_FILE)
     if not env.is_file():
         return Setup("Portal login", FAIL,
-                     "no .env file - copy .env.example or sign in from the panel")
-    return Setup("Portal login", FAIL, "PORTAL_USERNAME / PORTAL_PASSWORD are blank in .env")
+                     f"no .env file - copy {env.with_name('.env.example')} to {env.name}")
+    return Setup("Portal login", FAIL,
+                 f"PORTAL_USERNAME / PORTAL_PASSWORD are blank in {env} - edit it and set both")
 
 
 def _inbox() -> Setup:

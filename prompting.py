@@ -1,13 +1,12 @@
 """Interactive prompting: one place that decides what "no human available" means."""
 from __future__ import annotations
 
-import getpass
 import os
 import shutil
 import sys
 from typing import Callable, Sequence
 
-from domain import MissingInput
+from domain import Cancelled, MissingInput
 from ui import INDENT, _is_tty, console, visible_len
 
 Ask = Callable[[str], str]
@@ -42,6 +41,8 @@ class InteractiveAsk:
         custom_default: str | None = None,
         validate: Validate | None = None,
         notes: Sequence[str] | None = None,
+        numbered: bool = False,
+        boxed: bool = True,
     ) -> str:
         _require_tty(question)
         if _can_read_keys():
@@ -55,6 +56,8 @@ class InteractiveAsk:
                     question, menu,
                     omit_summary_for=custom_label if has_custom else None,
                     notes=menu_notes or None,
+                    numbered=numbered,
+                    boxed=boxed,
                 )
                 if has_custom and chosen == custom_label:
                     return _prompt_until_valid(
@@ -103,16 +106,6 @@ def ask_confirm(ask, question: str, *, default: bool = False) -> bool:
     return answer in ("y", "yes")
 
 
-def ask_secret(ask, question: str) -> str:
-    """Read a secret without echoing it when a real terminal is attached."""
-    if sys.stdin and sys.stdin.isatty():
-        try:
-            return getpass.getpass(f"{console.lead(question)} ")
-        except EOFError:
-            raise MissingInput(f"{question} - no input available")
-    return str(ask_required(ask, question)).strip()
-
-
 def ask_choice(
     ask,
     question: str,
@@ -122,6 +115,8 @@ def ask_choice(
     custom_default: str | None = None,
     validate: Validate | None = None,
     notes: Sequence[str] | None = None,
+    numbered: bool = False,
+    boxed: bool = True,
 ) -> str:
     """Select from preset options (with optional custom input), or raise when non-interactive."""
     if ask is None:
@@ -135,6 +130,8 @@ def ask_choice(
             custom_default=custom_default,
             validate=validate,
             notes=notes,
+            numbered=numbered,
+            boxed=boxed,
         )
     return _ask_numbered_choice(
         ask,
@@ -216,6 +213,9 @@ def _ask_numbered_choice(
     prefill = custom_default
     while True:
         reply = str(ask(question)).strip()
+        if not reply:
+            # With no key reading there is no ESC, so a blank line is the only way back.
+            raise Cancelled
         value = reply
         if reply.isdigit() and 1 <= int(reply) <= len(menu):
             value = menu[int(reply) - 1]
@@ -340,8 +340,15 @@ def _select_with_keys(
     stream=None,
     omit_summary_for: str | None = None,
     notes: Sequence[str] | None = None,
+    numbered: bool = False,
+    boxed: bool = True,
+    width: int | None = None,
 ) -> str:
-    """Arrow-key selector drawn as a boxed panel, windowed so long lists stay usable.
+    """Arrow-key selector drawn as a panel, windowed so long lists stay usable.
+
+    ``numbered`` prefixes each row with its 1-based position so the 1-9 jump is visible rather
+    than hidden behind the footer. ``boxed=False`` drops the border for a list whose rows need
+    every column, which is what the trunk picker uses - the numbers keep the alignment readable.
 
     The drawn block is tracked by its real line count rather than a formula, so a changing
     footer can never leave the cursor out of step with what is on screen.
@@ -355,8 +362,11 @@ def _select_with_keys(
     notes = list(notes) if notes else ["" for _ in options]
     # Never trust the caller's lengths: a short notes list used to crash the whole panel.
     notes = (notes + ["" for _ in options])[: len(options)]
-    width = console.panel_width()
-    inner = max(0, width - 4)
+    width = width or console.panel_width()
+    # A boxed row spends four cells on border and padding; an unboxed one spends none.
+    chrome = 4 if boxed else 0
+    number_width = len(str(len(options))) + 2 if numbered else 0
+    inner = max(0, width - chrome)
     window = _window_size(len(options))
     top = 0
     selected = 0
@@ -364,26 +374,46 @@ def _select_with_keys(
     quit_label = next((option for option in options if option.strip().lower() == "quit"), "")
     footer = _footer_line(key_hint, unicode_ok, help_ok=ansi, quit_ok=bool(quit_label))
 
+    def number_gutter(index: int) -> str:
+        """`` 12. `` for a numbered list, empty otherwise - padded so columns stay true."""
+        return f"{index + 1:>{number_width - 2}}. " if numbered else ""
+
+    def wrap(content: str, active: bool) -> str:
+        """One finished row: inside the frame, or bare when the caller asked for no box."""
+        if not boxed:
+            return f"{INDENT}{content}"
+        if active:
+            return console.highlight(content, width=width)
+        return console.box_row(content, width=width)
+
     def rows() -> list[str]:
         lines = []
         # Without colour the pointer is the only cue, so it takes a gutter on *every* row -
         # otherwise the selected row's note sits two columns left of the others.
-        gutter = "" if console.color_ok() else f"{g.pointer} "
+        coloured = console.color_ok()
+        gutter = "" if coloured else f"{g.pointer} "
         pad = " " * len(gutter)
         for index in range(top, top + window):
-            content = _option_content(options[index], notes[index], inner - len(gutter))
-            if index != selected:
-                lines.append(console.box_row(f"{pad}{content}", width=width))
-            elif console.color_ok():
-                lines.append(console.highlight(content, width=width))
-            else:
-                lines.append(console.box_row(f"{gutter}{content}", width=width))
+            room = inner - len(gutter) - number_width
+            body = _option_content(options[index], notes[index], room)
+            content = f"{number_gutter(index)}{body}"
+            active = index == selected
+            if active and not coloured:
+                content = f"{gutter}{content}"
+            elif not active:
+                content = f"{pad}{content}"
+            lines.append(wrap(content, active))
         return lines
 
     def frame() -> list[str]:
         span = f"{top + 1}-{top + window} of {len(options)}" if window < len(options) else ""
-        head = console.box_top(question, hint="", right=span, width=width)
-        lines = [head] + rows() + [console.box_bottom(width=width)]
+        if boxed:
+            lines = [console.box_top(question, hint="", right=span, width=width)]
+            lines += rows()
+            lines.append(console.box_bottom(width=width))
+        else:
+            head = f"{INDENT}{console.bold(question)}"
+            lines = [head] + rows()
         if footer:
             lines.append(console.dim(footer))
         return lines
@@ -440,6 +470,10 @@ def _select_with_keys(
                 break
             elif key == "ENTER":
                 break
+            elif key == "ESC":
+                out.write("\n")
+                out.flush()
+                raise Cancelled
             elif key == "CTRL_C":
                 out.write("\n")
                 out.flush()
@@ -451,7 +485,7 @@ def _select_with_keys(
             elif key in ("q", "Q"):
                 out.write("\n")
                 out.flush()
-                raise KeyboardInterrupt
+                raise Cancelled
 
             if selected < top:
                 top = selected
@@ -487,8 +521,9 @@ def _select_with_keys(
 def _footer_line(key_hint: str, unicode_ok: bool, *, help_ok: bool = True,
                  quit_ok: bool = True) -> str:
     """The key bar under the panel - only bindings that actually work are advertised."""
-    parts = [key_hint, "Enter Select", "1-9 Jump"]
+    parts = [key_hint, "Enter Select", "1-9 Jump", "Esc Back"]
     if quit_ok:
+        # Q only means "quit" where a Quit row exists; elsewhere the same key backs out.
         parts.append("Q Quit")
     if help_ok:
         parts.append("H Help")
@@ -506,11 +541,12 @@ def _help_lines(quit_label: str, unicode_ok: bool) -> list[str]:
         "1-9           jump straight to that row",
         "H or ?        show this help",
     ]
+    lines.append("Esc           back, without choosing")
     if quit_label:
         lines.append(f"Q             choose \"{quit_label}\"")
     else:
-        lines.append("Q             abort and go back")
-    lines.append("Ctrl-C        abort")
+        lines.append("Q             back, without choosing")
+    lines.append("Ctrl-C        abandon the whole run")
     return lines
 
 
@@ -559,6 +595,10 @@ def _input_with_default(
         elif key == "CTRL_U":
             buf.clear()
             cursor = 0
+        elif key == "ESC":
+            out.write("\n")
+            out.flush()
+            raise Cancelled
         elif key == "CTRL_C":
             out.write("\n")
             out.flush()

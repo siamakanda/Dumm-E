@@ -6,7 +6,9 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
-from trunks import choose_trunk
+from domain import Cancelled
+from prompting import _select_with_keys
+from trunks import _describe, _filter_query, _pick_from_menu, choose_trunk
 from ui import console
 
 CARRIERS = [{"id": 1, "name": "BTCL"}, {"id": 2, "name": "Instacall"}]
@@ -183,3 +185,73 @@ def test_a_filter_matching_nothing_warns_and_shows_all(capsys):
 
     assert trunk["id"] == 100
     assert "no trunk matches 'zzz'" in capsys.readouterr().out
+
+
+# --- the trunk picker shows the whole name, and can be backed out of ------
+
+LONG_TRUNKS = [
+    {"id": 1, "carrier_id": 1, "name": "Connexum TRANSFER ONLY CONV TRAFFIC", "tech_prefix": "8686"},
+    {"id": 2, "carrier_id": 2, "name": "Ringer CONV 45 NO TRACEBACK POTENTIAL CLIENT",
+     "tech_prefix": ""},
+]
+
+
+def test_trunk_labels_are_not_clipped_to_34_chars():
+    """A fixed 34-char cut hid exactly the words that tell two trunks apart."""
+    carriers = {1: "Connexum", 2: "Ringer"}
+
+    labels = [_describe(t, carriers, {})[0] for t in LONG_TRUNKS]
+
+    # The separator glyph depends on the terminal, so assert on the words, not the punctuation.
+    assert "Connexum TRANSFER ONLY CONV TRAFFIC" in labels[0]
+    assert labels[0].startswith("Connexum")
+    assert "..." not in labels[0]
+    assert "Ringer CONV 45 NO TRACEBACK POTENTIAL CLIENT" in labels[1]
+
+
+def test_the_picker_numbers_every_row_and_drops_the_box():
+    import io
+
+    carriers = {1: "Connexum", 2: "Ringer"}
+    options = [f"{label}  ({note})"
+               for label, note in (_describe(t, carriers, {}) for t in LONG_TRUNKS)]
+    stream = io.StringIO()
+
+    _select_with_keys("pick a trunk", options, read_key=lambda: "ENTER",
+                      stream=stream, numbered=True, boxed=False)
+
+    rows = [line for line in stream.getvalue().replace("\r\033[2K", "").splitlines()
+            if line.strip()]
+    assert any("1." in row and "Connexum" in row for row in rows)
+    assert any("2." in row and "Ringer" in row for row in rows)
+    assert not any("╭" in row for row in rows), "the box should be gone"
+
+
+def test_the_trunk_filter_can_be_escaped():
+    """Filtering is optional, so backing out must not cancel the whole run."""
+    def ask(_question):
+        raise Cancelled
+
+    assert _filter_query(ask) == ""
+
+
+def test_the_trunk_filter_returns_the_typed_term():
+    assert _filter_query(lambda _q: "  BTCL  ") == "btcl"
+
+
+def test_the_trunk_picker_asks_for_no_box(monkeypatch):
+    """The caller must pass numbered=True, boxed=False - assert it reaches the selector."""
+    seen = {}
+
+    class Ask:
+        def select(self, _question, options, **kwargs):
+            seen.update(kwargs)
+            return options[0]
+
+        def __call__(self, _question):
+            return ""
+
+    _pick_from_menu(LONG_TRUNKS, {1: "Connexum", 2: "Ringer"}, {}, Ask())
+
+    assert seen.get("numbered") is True
+    assert seen.get("boxed") is False

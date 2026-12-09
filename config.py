@@ -85,23 +85,3 @@ def require_credentials() -> None:
         raise RuntimeError("Set PORTAL_USERNAME and PORTAL_PASSWORD in .env")
 
 
-def save_credentials(username: str, password: str) -> None:
-    """Persist portal credentials to .env, keeping any other lines, and update this process."""
-    global USERNAME, PASSWORD
-    values = {"PORTAL_USERNAME": username, "PORTAL_PASSWORD": password}
-    lines = []
-    if Path(ENV_FILE).exists():
-        lines = Path(ENV_FILE).read_text(encoding="utf-8").splitlines()
-    kept, seen = [], set()
-    for line in lines:
-        key = line.split("=", 1)[0].strip()
-        if key in values:
-            kept.append(f"{key}={values[key]}")
-            seen.add(key)
-        else:
-            kept.append(line)
-    for key, value in values.items():
-        if key not in seen:
-            kept.append(f"{key}={value}")
-    Path(ENV_FILE).write_text("\n".join(kept) + "\n", encoding="utf-8")
-    USERNAME, PASSWORD = username, password

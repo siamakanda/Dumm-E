@@ -27,6 +27,15 @@ class MissingInput(ValueError):
     """A human decision is needed but no interactive prompt is available."""
 
 
+class Cancelled(Exception):
+    """The human backed out of a prompt - ESC, or choosing Back.
+
+    Deliberately *not* a ``ValueError``: ``MissingInput`` already means "there is nobody to ask",
+    and these must never be caught by the same handler. A cancel is a normal way to use a menu,
+    so it unwinds to the nearest menu instead of being reported as an error.
+    """
+
+
 @dataclass
 class Conversion:
     """Everything the CLI needs to describe and publish a converted deck."""

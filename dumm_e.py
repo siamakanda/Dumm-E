@@ -34,12 +34,13 @@ import worker_schedule
 from scheduling import schedule_after_upload
 from worker import report_results, report_rollback, rollback_job, run_due
 from dates import display_local, display_utc, require_date, require_time, to_iso
-from domain import MissingInput, UnknownLayout, build_deck_name, parse_billing_cycle
+from domain import (Cancelled, MissingInput, UnknownLayout, build_deck_name,
+                    parse_billing_cycle)
 from inputs import resolve_inputs, scan_folder
 import assignments
 from pipeline import convert_files
 from portal import Portal
-from prompting import ask_choice, ask_confirm, ask_secret, make_ask as _make_ask
+from prompting import ask_choice, ask_confirm, make_ask as _make_ask
 from publish import PublishResult, publish
 from report import print_first_error, print_report
 from trunks import choose_trunk
@@ -51,15 +52,15 @@ __all__ = ["main", "Portal", "_make_ask"]
 
 MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Convert & Upload Ratedeck", ("convert",)),
+    # One screen for "what is on the switch": the decks we created and what each trunk points at.
+    ("What's Live", ("live",)),
     ("Scheduled Assignments", ("assignments",)),
     ("Run Due Assignments", ("run_due",)),
-    ("Trunk Status", ("trunks",)),
-    ("Deck History", ("history",)),
-    ("Portal Login", ("login",)),
     ("Worker Settings", ("worker",)),
     ("Open Folders", ("folders",)),
     ("Quit", ("quit",)),
 )
+
 
 CONVERT_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Convert inbox files", ("convert", "inbox")),
@@ -110,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
 
     console.banner("carrier rate deck converter")
     try:
-        if _needs_setup(args, ask):
+        if _needs_setup(args):
             return 2
         return _dispatch(args, ask)
     except (MissingInput, UnknownLayout, ValueError, FileNotFoundError,
@@ -124,21 +125,19 @@ def main(argv: list[str] | None = None) -> int:
         return 130
 
 
-def _needs_setup(args: argparse.Namespace, ask) -> bool:
-    """Explain a missing portal login up front, and offer to fix it right there.
+def _needs_setup(args: argparse.Namespace) -> bool:
+    """Explain a missing portal login up front, and name the file to fix.
 
-    Only interactive conversion runs are gated: the worker, the queue commands and ``--menu``
-    all report their own errors and must not be blocked behind a prompt nobody is watching.
+    Credentials live in ``.env`` and are edited by hand - there is deliberately no prompt that
+    collects them, because a mistyped password would overwrite a working one. Only interactive
+    conversion runs are gated: the worker and the queue commands report their own errors and must
+    not be blocked by advice nobody is watching.
     """
     if not _is_interactive_conversion(args) or not setup_check.missing_credentials():
         return False
     _paint_setup()
-    try:
-        if ask_confirm(ask, "sign in to the portal now? (Y/n)", default=True):
-            _setup_login(ask)
-            return setup_check.missing_credentials()
-    except MissingInput:
-        return True
+    console.blank()
+    console.line(f"{INDENT}{console.dim('edit the file above, set both values, then run again')}")
     return True
 
 
@@ -205,6 +204,18 @@ def _convert_and_upload(args: argparse.Namespace, ask) -> int:
     return result.exit_code
 
 
+def menu_items() -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The panel rows for this host - Open Folders only where a file manager exists."""
+    if _open_folder_available():
+        return MENU
+    return tuple(item for item in MENU if item[1][0] != "folders")
+
+
+def _open_folder_available() -> bool:
+    """True when there is something that can actually open a folder."""
+    return bool(shutil.which("explorer" if os.name == "nt" else "xdg-open"))
+
+
 def _menu(ask) -> int:
     """Interactive control panel: run an action, then come back to a freshly painted screen."""
     _invalidate_state()
@@ -214,10 +225,11 @@ def _menu(ask) -> int:
             console.clear()
             console.banner("control panel")
             _paint_status(state_now)
-            labels = [label for label, _ in MENU]
-            notes = [_menu_notes(state_now).get(action[0], "") for _, action in MENU]
+            items = menu_items()
+            labels = [label for label, _ in items]
+            notes = [_menu_notes(state_now).get(action[0], "") for _, action in items]
             chosen = ask_choice(ask, "Options", labels, notes=notes)
-            action = {label: action for label, action in MENU}.get(chosen, ("quit",))
+            action = {label: action for label, action in items}.get(chosen, ("quit",))
             if action[0] == "quit":
                 return 0
             if _run_action(action, ask, state_now):
@@ -230,6 +242,9 @@ def _menu(ask) -> int:
             console.blank()
             console.error(str(exc))
             return 2
+        except Cancelled:
+            # ESC at the top level is a normal way to leave; nothing to report.
+            return 0
         except KeyboardInterrupt:
             console.blank()
             return 130
@@ -302,7 +317,6 @@ def _menu_notes(state_now: dict) -> dict[str, str]:
     return {
         "convert": f"Inbox: {state_now['files']} file(s)" if state_now["files"] else "",
         "assignments": _assignment_note(state_now),
-        "history": f"{state_now['decks']} Created" if state_now["decks"] else "",
         "worker": state_now["worker_text"],
     }
 
@@ -379,7 +393,19 @@ def _short_time(iso: str) -> str:
 
 
 def _run_action(action: tuple[str, ...], ask, state_now: dict) -> bool:
-    """Dispatch one panel action; returns True when it printed something worth reading."""
+    """Dispatch one panel action; returns True when it printed something worth reading.
+
+    ``Cancelled`` anywhere inside is caught here and reported as "nothing happened", so backing
+    out of a submenu or a prompt returns to the panel instead of ending the program.
+    """
+    try:
+        return _dispatch_action(action, ask, state_now)
+    except Cancelled:
+        return False
+
+
+def _dispatch_action(action: tuple[str, ...], ask, state_now: dict) -> bool:
+    """The action table behind ``_run_action``."""
     name = action[0]
     if name == "convert":
         return _convert_menu(ask, state_now)
@@ -388,14 +414,8 @@ def _run_action(action: tuple[str, ...], ask, state_now: dict) -> bool:
     if name == "run_due":
         _run_due_now(ask)
         return True
-    if name == "trunks":
-        _trunk_status()
-        return True
-    if name == "history":
-        _deck_history()
-        return True
-    if name == "login":
-        _setup_login(ask)
+    if name == "live":
+        _whats_live()
         return True
     if name == "worker":
         return _submenu(ask, "Worker Settings", WORKER_MENU)
@@ -548,35 +568,14 @@ def _choose_files(ask) -> int:
     return _dispatch(_parse_args([str(file) for file in files]), ask)
 
 
-def _setup_login(ask) -> int:
-    """Save portal credentials to .env and test the login. Bad input re-asks, never aborts."""
-    console.section("Portal login")
-    username = _ask_until(ask, "portal username", _clean, default=config.USERNAME)
-    password = _ask_until(ask, "portal password", _clean, secret=True)
-    config.save_credentials(username, password)
-    console.ok(f"saved credentials to {config.ENV_FILE}")
-    with Portal() as portal:
-        portal.login()
-    console.ok("the login works")
-    return 0
+def _whats_live() -> None:
+    """One screen answering "what is on the switch": our decks, and what each trunk points at.
 
-
-def _clean(value: str) -> str:
-    return str(value).strip()
-
-
-def _ask_until(ask, question: str, transform, *, default: str = "", secret: bool = False) -> str:
-    """Ask until the answer is non-empty; a blank answer falls back to ``default`` when set."""
-    while True:
-        if secret:
-            answer = ask_secret(ask, question)
-        else:
-            label = f"{question} [{default}]" if default else question
-            answer = str(ask(label))
-        value = transform(answer) or default
-        if value:
-            return value
-        console.warn(f"{question} can't be blank - try again")
+    These were two menu entries, and neither was self-explanatory alone. Together they are the
+    two halves of one question - what did we upload, and is it actually live on the trunk.
+    """
+    _deck_history()
+    _trunk_status()
 
 
 def _open_folder(folder) -> int:

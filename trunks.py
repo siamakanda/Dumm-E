@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import state
+from domain import Cancelled
 from prompting import ask_choice
 from ui import console
 
@@ -58,8 +59,9 @@ def _remember(trunk: dict) -> None:
 def _describe(trunk: dict, carriers: dict, decks: dict) -> tuple[str, str]:
     """``(label, note)``: carrier · name, and prefix / current deck.
 
-    Both sides are clipped: these strings go into a selector row, and a row that wraps past the
-    terminal width corrupts the cursor maths and reprints the whole list on every keypress.
+    Deliberately *not* clipped here. The selector clips to the terminal width itself, so a fixed
+    cut at 34 characters only hid the part that tells two similar trunks apart. The trunk name is
+    what identifies the row, so it gets the space and the deck note gives way.
     """
     carrier = carriers.get(trunk.get("carrier_id"), "")
     label = f"{carrier} {console.glyphs.dot} {trunk['name']}" if carrier else str(trunk["name"])
@@ -72,17 +74,7 @@ def _describe(trunk: dict, carriers: dict, decks: dict) -> tuple[str, str]:
         deck = "no deck"
     prefix = f"prefix {trunk['tech_prefix']}" if trunk.get("tech_prefix") else ""
     note = f"{prefix} {console.glyphs.dot} {deck}" if prefix else deck
-    return _clip(label, 34), _clip(note, 34)
-
-
-def _clip(text: str, width: int) -> str:
-    """Middle-clip so both the carrier and the distinguishing tail survive."""
-    text = str(text)
-    if len(text) <= width:
-        return text
-    head = (width - 3) // 2
-    tail = width - 3 - head
-    return f"{text[:head]}...{text[-tail:]}"
+    return label, note
 
 
 def _pick_from_menu(trunks: list[dict], carriers: dict, decks: dict, ask: "Ask") -> dict:
@@ -95,7 +87,7 @@ def _pick_from_menu(trunks: list[dict], carriers: dict, decks: dict, ask: "Ask")
         if len(trunks) > 15:
             # Show what we found *before* asking to filter, or the prompt looks like a dead end.
             _show_count(len(trunks), last)
-            query = str(ask("filter trunks")).strip().lower()
+            query = _filter_query(ask)
             if query:
                 kept = [(t, label, note) for t, label, note in zip(trunks, labels, notes)
                         if query in str(t["name"]).lower()
@@ -107,7 +99,8 @@ def _pick_from_menu(trunks: list[dict], carriers: dict, decks: dict, ask: "Ask")
                 else:
                     console.warn(f"no trunk matches '{query}' - showing all")
         options = [f"{label}  ({note})" for label, note in zip(labels, notes)]
-        chosen = ask_choice(ask, "pick a trunk", options)
+        # No box and numbered rows: a border costs four columns, and these names need the room.
+        chosen = ask_choice(ask, "pick a trunk", options, numbered=True, boxed=False)
         if chosen in options:
             return trunks[options.index(chosen)]
         if chosen.isdigit() and 1 <= int(chosen) <= len(trunks):
@@ -124,6 +117,18 @@ def _pick_from_menu(trunks: list[dict], carriers: dict, decks: dict, ask: "Ask")
     if not choice.isdigit() or not 1 <= int(choice) <= len(trunks):
         raise ValueError(f"invalid trunk selection: {choice!r}")
     return trunks[int(choice) - 1]
+
+
+def _filter_query(ask) -> str:
+    """Read a filter term, or an empty string to show everything.
+
+    Filtering is optional, so backing out must not cancel the run. A blank answer, ESC or any
+    error from the prompt all mean "no filter" rather than aborting.
+    """
+    try:
+        return str(ask("filter trunks (Enter for all)")).strip().lower()
+    except Cancelled:
+        return ""
 
 
 def _show_count(total: int, last: str | None) -> None:

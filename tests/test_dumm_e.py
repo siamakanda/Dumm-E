@@ -481,21 +481,19 @@ def test_missing_credentials_explains_setup_up_front(monkeypatch, tmp_path, caps
     assert "portal login" in out.lower()
 
 
-def test_setup_can_sign_in_there_and_then(monkeypatch, tmp_path):
-    """Saying yes at the setup prompt runs the login flow instead of dead-ending."""
+def test_setup_says_to_edit_env_and_stops(monkeypatch, tmp_path, capsys):
+    """There is no in-app login: the run explains the file and exits, rather than prompting."""
     import config as cfg
 
     monkeypatch.setattr(cfg, "USERNAME", "")
     monkeypatch.setattr(cfg, "PASSWORD", "")
-    monkeypatch.setattr(dumm_e, "_make_ask", lambda: MenuAsk([], reply="y"))
-    signed_in = []
-    monkeypatch.setattr(dumm_e, "_setup_login", lambda ask: signed_in.append(True) or 0)
-    # After signing in, credentials exist, so the run continues instead of returning 2.
-    monkeypatch.setattr(dumm_e.setup_check, "missing_credentials", lambda: not signed_in)
 
-    run(base_args(tmp_path))
+    code = run(base_args(tmp_path))
 
-    assert signed_in == [True]
+    assert code == 2
+    out = capsys.readouterr().out
+    assert "edit" in out.lower()
+    assert ".env" in out
 
 
 def test_assign_now_and_assign_date_conflict(monkeypatch, tmp_path, capsys):
@@ -692,9 +690,9 @@ def test_menu_notes_line_up_with_every_menu_row(monkeypatch):
     by_label = dict(zip((label for label, _ in dumm_e.MENU), aligned))
     assert by_label["Convert & Upload Ratedeck"] == "Inbox: 1 file(s)"
     assert by_label["Scheduled Assignments"] == "2 Pending"
-    assert by_label["Deck History"] == "3 Created"
     assert by_label["Worker Settings"] == "W"
-    assert by_label["Trunk Status"] == ""
+    # What's Live replaced Trunk Status + Deck History; it carries no counter of its own.
+    assert by_label["What's Live"] == ""
     assert by_label["Quit"] == ""
 
 
@@ -797,55 +795,6 @@ def test_choose_files_dispatches_the_named_file(monkeypatch, tmp_path):
     assert seen["files"] == [str(deck)]
 
 
-def test_setup_login_saves_and_tests_the_credentials(monkeypatch):
-    saved = {}
-    monkeypatch.setattr(config, "save_credentials",
-                        lambda user, password: saved.update(user=user, password=password))
-
-    class _Portal:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_exc):
-            return False
-
-        def login(self):
-            saved["login"] = True
-
-    monkeypatch.setattr(dumm_e, "Portal", lambda: _Portal())
-    replies = iter(["alice", "secret"])
-
-    assert dumm_e._setup_login(lambda _q: next(replies)) == 0
-    assert saved == {"user": "alice", "password": "secret", "login": True}
-
-
-def test_setup_login_reprompts_instead_of_aborting(monkeypatch, capsys):
-    """A blank answer is a typo, not a reason to throw the human out of the menu."""
-    saved = {}
-    secrets = ["", "secret"]
-    monkeypatch.setattr(config, "save_credentials",
-                        lambda user, password: saved.update(user=user, password=password))
-    monkeypatch.setattr(dumm_e, "ask_secret", lambda _ask, _q: secrets.pop(0))
-
-    class _Portal:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_exc):
-            return False
-
-        def login(self):
-            pass
-
-    monkeypatch.setattr(dumm_e, "Portal", lambda: _Portal())
-    monkeypatch.setattr(config, "USERNAME", "")      # no pre-filled default to fall back to
-    replies = iter(["", "alice"])
-
-    assert dumm_e._setup_login(lambda _q: next(replies)) == 0
-    assert saved == {"user": "alice", "password": "secret"}
-    assert "can't be blank" in capsys.readouterr().out
-
-
 def test_assignment_errors_are_shown_as_one_readable_line(fake, capsys):
     """The raw problem-details JSON belongs in assignments.jsonl, not on screen."""
     conn = assignments.connect()
@@ -904,18 +853,12 @@ def test_cancel_stays_in_the_queue_for_the_next_job(monkeypatch):
     assert assignments.get(second)["status"] == assignments.CANCELLED
 
 
-def test_save_credentials_merges_the_env_file(monkeypatch, tmp_path):
+def test_credentials_are_not_written_by_the_app(tmp_path):
+    """There is no in-app login: .env is hand-edited, so nothing may overwrite it."""
     env = tmp_path / ".env"
     env.write_text("OTHER=1\n", encoding="utf-8")
-    monkeypatch.setattr(config, "ENV_FILE", env)
 
-    config.save_credentials("alice", "secret")
-
-    text = env.read_text(encoding="utf-8")
-    assert "OTHER=1" in text
-    assert "PORTAL_USERNAME=alice" in text
-    assert "PORTAL_PASSWORD=secret" in text
-    assert (config.USERNAME, config.PASSWORD) == ("alice", "secret")
+    assert not hasattr(config, "save_credentials"), "the app must not rewrite .env"
 
 
 def test_install_scheduler_flag(monkeypatch):
