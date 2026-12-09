@@ -294,6 +294,30 @@ def test_cleaner_tolerates_trailing_empty_fields():
     assert rows == [["1201200", "0.001"]]
 
 
+def test_a_corrupt_zip_is_a_clear_value_error(tmp_path):
+    path = tmp_path / "bad.zip"
+    path.write_bytes(b"this is not a zip file")
+
+    with pytest.raises(ValueError, match="not a valid zip file"):
+        read_clean(path)
+
+
+def test_a_corrupt_xlsx_is_a_clear_value_error(tmp_path):
+    path = tmp_path / "bad.xlsx"
+    path.write_bytes(b"this is not an excel file")
+
+    with pytest.raises(ValueError, match="not a valid xlsx file"):
+        read_clean(path)
+
+
+def test_an_unreadable_file_is_a_clear_value_error(tmp_path):
+    path = tmp_path / "rates.csv"
+    path.mkdir()                                  # read_bytes() raises IsADirectoryError
+
+    with pytest.raises(ValueError, match="cannot read file"):
+        read_clean(path)
+
+
 def test_cleaner_reads_utf16_csv(tmp_path):
     path = tmp_path / "deck.csv"
     path.write_bytes("Prefix,Inter Rate,Intra Rate\n1201200,0.001,0.001\n".encode("utf-16"))

@@ -111,8 +111,7 @@ def task_status() -> dict | None:
     """
     if not available():
         return None
-    timer = _show(TIMER_FILE, "UnitFileState", "ActiveState",
-                  "NextElapseUSecRealtime", "NextElapseUSecMonotonic")
+    timer = _show(TIMER_FILE, "UnitFileState", "ActiveState", "NextElapseUSecRealtime")
     if timer is None:
         return None
     service = _show(SERVICE_FILE, "ExecMainStatus", "ExecMainExitTimestamp") or {}
@@ -122,8 +121,7 @@ def task_status() -> dict | None:
         "enabled": timer.get("UnitFileState", "") == "enabled",
         "last_run": _epoch(service.get("ExecMainExitTimestamp")),
         "last_result": _exit_code(service.get("ExecMainStatus")),
-        "next_run": _first_epoch(timer.get("NextElapseUSecRealtime"),
-                                timer.get("NextElapseUSecMonotonic")),
+        "next_run": _first_epoch(timer.get("NextElapseUSecRealtime")),
         # Without lingering a user timer stops when you log out - same trap as the Windows
         # interactive-only task, and it deserves the same warning. ``None`` means we could not
         # tell, which must not masquerade as "it's fine".
@@ -234,12 +232,13 @@ def _whoami() -> str:
         return ""
 
 
-def _first_epoch(*values: str | None) -> str | None:
-    for value in values:
-        parsed = _epoch(value)
-        if parsed:
-            return parsed
-    return None
+def _first_epoch(realtime: str | None, *_ignored: str | None) -> str | None:
+    """The next run from systemd's wall-clock property.
+
+    ``NextElapseUSecMonotonic`` is microseconds since boot, not an epoch, so it is deliberately
+    ignored: treating it as a timestamp produced a 1970 date when realtime was absent.
+    """
+    return _epoch(realtime)
 
 
 def _epoch(value: str | None) -> str | None:

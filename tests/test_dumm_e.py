@@ -9,7 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import config
 import dumm_e
 import assignments
-from domain import Conversion
+from domain import Cancelled, Conversion
 from validator import Issue
 from ui import console
 
@@ -183,6 +183,20 @@ def test_failed_upload_keeps_an_existing_deck(fake, tmp_path, answer, monkeypatc
 
     assert fake.deleted == []
     assert "FAILED: boom" in capsys.readouterr().out
+
+
+def test_a_corrupt_inbox_file_is_reported_not_raised(fake, monkeypatch, capsys):
+    """A bad zip is a user error with a clear message, not a traceback."""
+    bad = config.INBOX_DIR / "bad.zip"
+    bad.write_bytes(b"this is not a zip file")
+    monkeypatch.setattr(dumm_e, "_needs_setup", lambda _args: False)
+
+    code = run(["--trunk", "BTCL TNT TRUNK", "--effective-date", "11/14/2026"])
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "not a valid zip file" in err
+    assert "Traceback" not in err
 
 
 def test_portal_error_is_reported_not_raised(fake, tmp_path, monkeypatch, capsys):
@@ -460,6 +474,18 @@ def test_keyboard_interrupt_prints_clean_message(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(dumm_e, "Portal", lambda: (_ for _ in ()).throw(KeyboardInterrupt()))
 
     code = run(base_args(tmp_path))
+
+    assert code == 130
+    assert "cancelled" in capsys.readouterr().err.lower()
+
+
+def test_cancelled_is_reported_cleanly(monkeypatch, capsys):
+    """ESC at a prompt is a normal abort in a direct CLI run, not a traceback."""
+    monkeypatch.setattr(dumm_e, "_needs_setup", lambda _args: False)
+    monkeypatch.setattr(dumm_e, "_dispatch",
+                        lambda _args, _ask: (_ for _ in ()).throw(Cancelled()))
+
+    code = run(["deck.csv"])
 
     assert code == 130
     assert "cancelled" in capsys.readouterr().err.lower()
@@ -1162,6 +1188,19 @@ def test_a_pending_job_offers_reschedule_and_cancel():
     assert labels == ["Change date/time", "Cancel it"]
 
 
+def test_a_running_job_offers_no_action():
+    """It may already be PATCHing the trunk; cancelling would not undo that."""
+    job_id = assignments.schedule(deck_id=1, deck_name="D", trunk_id=1, trunk_name="T",
+                                  run_at="2026-12-01T00:00:00Z")
+    conn = assignments.connect()
+    try:
+        assignments.claim(job_id, "2026-12-01T00:00:00Z", conn=conn)
+    finally:
+        conn.close()
+
+    assert dumm_e._actions_for(assignments.get(job_id)) == []
+
+
 def test_a_done_job_with_a_captured_prior_offers_rollback():
     job_id = assignments.schedule(deck_id=199, deck_name="D", trunk_id=87, trunk_name="T",
                                   run_at="2026-12-01T00:00:00Z")
@@ -1233,6 +1272,23 @@ def test_a_partial_import_leaves_the_inbox_original_in_place(fake, tmp_path):
     assert code == 1
     assert deck.exists(), "a partial import must not archive the source file"
     assert not (config.PROCESSED_DIR / "partial.csv").exists()
+
+
+def test_cancelled_assignment_prompt_still_archives_the_source(fake, monkeypatch, capsys):
+    """Backing out of the optional assignment step must not leave an uploaded file in the inbox."""
+    deck = config.INBOX_DIR / "rates.csv"
+    deck.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+                    "1201200,0.001,0.001,12,6\n", encoding="utf-8")
+    monkeypatch.setattr(dumm_e, "_needs_setup", lambda _args: False)
+    monkeypatch.setattr(dumm_e, "schedule_after_upload",
+                        lambda *a, **k: (_ for _ in ()).throw(Cancelled()))
+
+    code = run(["--trunk", "BTCL TNT TRUNK", "--effective-date", "11/14/2026"])
+
+    assert code == 0
+    assert not deck.exists()
+    assert (config.PROCESSED_DIR / "rates.csv").exists()
+    assert "assignment" in capsys.readouterr().out.lower()
 
 
 # --- --version ------------------------------------------------------------

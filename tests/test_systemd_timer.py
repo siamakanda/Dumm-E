@@ -192,11 +192,13 @@ def test_epoch_rejects_anything_that_is_not_a_real_time(raw):
     assert systemd_timer._epoch(raw) is None
 
 
-def test_first_epoch_falls_back_to_the_monotonic_property():
-    """Newer systemd omits NextElapseUSecRealtime; the monotonic value still answers."""
-    value = systemd_timer._first_epoch("", "@1765224000000000")
+def test_first_epoch_ignores_the_monotonic_property():
+    """Monotonic time is seconds since boot, not an epoch - it must not become 1970."""
+    assert systemd_timer._first_epoch("", "@1765224000000000") is None
 
-    assert value is not None
+
+def test_first_epoch_uses_the_realtime_property():
+    assert systemd_timer._first_epoch("@1765224000000000") is not None
 
 
 def test_exit_code_reads_a_real_number():

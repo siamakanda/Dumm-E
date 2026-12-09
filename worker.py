@@ -71,9 +71,11 @@ def rollback_job(portal, job_id: int, *, now: str | None = None) -> dict[str, An
         trunk = portal.get_trunk(job["trunk_id"])
         current = trunk.get("rate_deck_id")
         target = job["previous_deck_id"]
-        if current is not None and current != job["deck_id"]:
+        if current != job["deck_id"]:
+            # ``None`` is a change too: someone deliberately cleared the field.
+            shown = f"#{current}" if current is not None else "no deck"
             return _refused(job_id, f"trunk '{job['trunk_name']}' was re-pointed afterwards "
-                                    f"(now #{current}) - rolling back would overwrite that")
+                                    f"(now {shown}) - rolling back would overwrite that")
 
         response = portal.assign_rate_deck(job["trunk_id"], target)
         assignments.mark_rolled_back(job_id, conn=conn, now=now)

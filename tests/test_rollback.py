@@ -131,6 +131,18 @@ def test_rollback_refuses_when_the_trunk_was_repointed_since():
     assert "re-pointed" in result["error"]
 
 
+def test_rollback_refuses_when_the_trunk_was_cleared():
+    """Clearing the deck is a deliberate change too; restoring old history would undo it."""
+    job_id = _done_job(previous=150)
+    portal = FakePortal(current_deck=None)
+
+    result = worker.rollback_job(portal, job_id)
+
+    assert result["rolled_back"] is False
+    assert portal.assigned == []
+    assert "re-pointed" in result["error"]
+
+
 def test_rollback_reports_a_portal_failure_without_raising():
     job_id = _done_job(previous=150)
 

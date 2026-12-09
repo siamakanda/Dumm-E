@@ -49,8 +49,9 @@ def schedule_after_upload(
 
     default_date = display_date(effective_date) if effective_date else display_date(now[:10])
     if assign_now and assign_date is None:
-        # "assign now" keeps its old contract: start of the effective date, 00:00 UTC.
-        run_at = utc_midnight(default_date)
+        # "assign now" means the current instant. Using the effective date's UTC midnight made
+        # a deck effective tomorrow queue for tomorrow instead of assigning immediately.
+        run_at = now
     elif assign_date and assign_time is None:
         # --assign-date on its own is the automation path and still means 00:00 UTC, so an
         # existing script does not silently shift by the machine's offset.

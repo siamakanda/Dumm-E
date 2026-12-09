@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import select
 import shutil
 import sys
 from typing import Callable, Sequence
@@ -275,23 +276,61 @@ def _read_key_posix() -> str:  # pragma: no cover - POSIX terminal only
     old = termios.tcgetattr(fd)
     try:
         tty.setraw(fd)
-        ch = sys.stdin.read(1)
-        if ch == "\x1b":
-            seq = sys.stdin.read(1)
-            if seq == "[":
-                code = sys.stdin.read(1)
-                mapped = {
-                    "A": "UP", "B": "DOWN", "C": "RIGHT", "D": "LEFT",
-                    "H": "HOME", "F": "END",
-                }.get(code)
-                if mapped:
-                    return mapped
-                if code == "3" and sys.stdin.read(1) == "~":
-                    return "DELETE"
-            return "ESC"
-        return _map_common_key(ch)
+        first = _read_byte(fd)
+        return _decode_posix_key(lambda: _read_byte(fd), lambda: _byte_ready(fd), first)
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+def _read_byte(fd: int) -> str:
+    """One raw byte from the terminal, decoded as text; ``"EOF"`` at end of input."""
+    data = os.read(fd, 1)
+    return data.decode("utf-8", "ignore") if data else "EOF"
+
+
+def _byte_ready(fd: int, timeout: float = 0.05) -> bool:
+    """Whether another byte is already waiting, without blocking indefinitely."""
+    return bool(select.select([fd], [], [], timeout)[0])
+
+
+def _decode_posix_key(read_byte, wait, first: str) -> str:
+    """Decode one key from a POSIX terminal, including the ``ESC`` prefix.
+
+    ``wait()`` must report whether another byte is available without blocking. A bare ESC is
+    a complete key on its own; blocking for a second byte is what froze the UI on Linux/macOS.
+    """
+    if first != "\x1b":
+        return _map_common_key(first)
+
+    if not wait():
+        return "ESC"
+
+    second = read_byte()
+    if second == "[":
+        if not wait():
+            return "ESC"
+        third = read_byte()
+        mapped = {
+            "A": "UP", "B": "DOWN", "C": "RIGHT", "D": "LEFT",
+            "H": "HOME", "F": "END",
+        }.get(third)
+        if mapped:
+            return mapped
+        # Home/End/Delete have a numeric form: ESC [ 1~ / 4~ / 3~.
+        if third in ("1", "3", "4", "7", "8"):
+            if not wait():
+                return "ESC"
+            if read_byte() == "~":
+                return {"1": "HOME", "3": "DELETE", "4": "END",
+                        "7": "HOME", "8": "END"}.get(third, "ESC")
+        return "ESC"
+
+    if second == "O":
+        if not wait():
+            return "ESC"
+        return {"H": "HOME", "F": "END"}.get(read_byte(), "ESC")
+
+    return "ESC"
 
 
 def _map_common_key(ch: str) -> str:

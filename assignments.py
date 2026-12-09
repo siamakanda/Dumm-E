@@ -169,13 +169,18 @@ def list_all(
 
 def cancel(job_id: int, *, conn: sqlite3.Connection | None = None,
            now: str | None = None) -> bool:
-    """Cancel a pending/running assignment; false when it is missing or already finished."""
+    """Cancel a pending or failed assignment.
+
+    False when it is missing, already finished, or currently running. A running job may already
+    have PATCHed the trunk; marking it cancelled would hide that, and the worker's later
+    ``finish(DONE)`` would overwrite the cancellation anyway.
+    """
     stamp = now or now_utc()
     with _session(conn) as active, active:
         cur = active.execute(
             "UPDATE assignments SET status=?, next_attempt_at=NULL, updated_at=?"
             " WHERE id=? AND status IN (?, ?)",
-            (CANCELLED, stamp, job_id, PENDING, RUNNING),
+            (CANCELLED, stamp, job_id, PENDING, FAILED),
         )
         return cur.rowcount == 1
 

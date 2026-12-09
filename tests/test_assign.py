@@ -123,7 +123,8 @@ def test_assign_now_skips_the_confirmation_prompt():
     assert result["status"] == assignments.DONE
 
 
-def test_assign_now_without_a_date_uses_the_effective_date():
+def test_assign_now_uses_the_current_instant():
+    """'Assign now' must mean now, not midnight of the deck's effective date."""
     portal = FakePortal()
 
     result = schedule_after_upload(
@@ -132,7 +133,20 @@ def test_assign_now_without_a_date_uses_the_effective_date():
     )
 
     assert result["status"] == assignments.DONE
-    assert jobs()[0]["run_at"] == "2026-12-01T00:00:00Z"
+    assert jobs()[0]["run_at"] == "2026-12-02T00:00:00Z"
+
+
+def test_assign_now_with_a_future_effective_date_still_assigns_immediately():
+    """A deck effective in a week must not turn --assign-now into a future queue entry."""
+    portal = FakePortal()
+
+    result = schedule_after_upload(
+        portal, deck_id=412, deck_name="D", trunk={"id": 87, "name": "T"},
+        effective_date="2026-12-20", ask=None, assign_now=True, now="2026-12-02T00:00:00Z",
+    )
+
+    assert result["status"] == assignments.DONE
+    assert jobs()[0]["run_at"] == "2026-12-02T00:00:00Z"
 
 
 def test_empty_confirmation_defaults_to_yes():

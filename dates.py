@@ -104,9 +104,14 @@ def display_local(text: object) -> str:
     if moment is not None:
         return moment.astimezone().strftime("%m/%d/%Y %H:%M")
     try:
-        return dt.datetime.fromisoformat(value).strftime("%m/%d/%Y %H:%M")
+        moment = dt.datetime.fromisoformat(value)
     except ValueError:
         return value
+    # systemd reports ``+00:00`` offsets; schtasks reports naive local time. Convert only the
+    # aware value, or a local timestamp would be shifted by the offset a second time.
+    if moment.tzinfo is not None:
+        moment = moment.astimezone()
+    return moment.strftime("%m/%d/%Y %H:%M")
 
 
 def local_now_text() -> str:

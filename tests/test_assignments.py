@@ -131,14 +131,28 @@ def test_list_all_orders_by_run_at_and_filters_by_status(conn):
 
 def test_cancel_marks_pending_or_failed_job_cancelled_and_skips_done(conn):
     pending_id = assignments.schedule(**_job(deck_id=1), conn=conn)
-    done_id = assignments.schedule(**_job(deck_id=2), conn=conn)
+    failed_id = assignments.schedule(**_job(deck_id=2), conn=conn)
+    done_id = assignments.schedule(**_job(deck_id=3), conn=conn)
+    assignments.claim(failed_id, "2026-12-01T00:00:00Z", conn=conn)
+    assignments.finish(failed_id, assignments.FAILED, error="boom", conn=conn)
     assignments.finish(done_id, assignments.DONE, conn=conn)
 
     assert assignments.cancel(pending_id, conn=conn) is True
     assert assignments.get(pending_id, conn=conn)["status"] == assignments.CANCELLED
+    assert assignments.cancel(failed_id, conn=conn) is True
+    assert assignments.get(failed_id, conn=conn)["status"] == assignments.CANCELLED
     assert assignments.cancel(pending_id, conn=conn) is False
     assert assignments.cancel(done_id, conn=conn) is False
     assert assignments.cancel(99999, conn=conn) is False
+
+
+def test_cancel_refuses_a_running_job(conn):
+    """A worker may already be PATCHing; marking it cancelled would be a lie."""
+    job_id = assignments.schedule(**_job(), conn=conn)
+    assignments.claim(job_id, "2026-12-01T00:00:00Z", conn=conn)
+
+    assert assignments.cancel(job_id, conn=conn) is False
+    assert assignments.get(job_id, conn=conn)["status"] == assignments.RUNNING
 
 
 def test_rescheduling_failed_or_cancelled_job_resets_it_to_pending(conn):

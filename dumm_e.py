@@ -115,6 +115,12 @@ def main(argv: list[str] | None = None) -> int:
         if _needs_setup(args):
             return 2
         return _dispatch(args, ask)
+    except Cancelled:
+        # ESC at a prompt is a normal abort in a direct CLI run. The menu already catches
+        # Cancelled per action; this is the equivalent for `python dumm_e.py file.csv`.
+        console.blank()
+        console.error("cancelled")
+        return 130
     except (MissingInput, UnknownLayout, ValueError, FileNotFoundError,
             RuntimeError, sqlite3.Error, requests.RequestException) as exc:
         console.blank()
@@ -667,9 +673,13 @@ def _assignment_actions(row, ask) -> None:
 
 
 def _actions_for(row) -> list[tuple[str, object]]:
-    """The menu for one job. ``failed`` jobs can be retried, ``done`` ones reversed."""
+    """The menu for one job. ``failed`` jobs can be retried, ``done`` ones reversed.
+
+    A ``running`` job offers nothing: it may already be PATCHing the trunk, so cancelling or
+    rescheduling it would not undo that and could race the worker.
+    """
     status = row["status"]
-    if status in (assignments.PENDING, assignments.RUNNING):
+    if status == assignments.PENDING:
         return [("Change date/time", _reschedule_action), ("Cancel it", _cancel_action)]
     if status == assignments.FAILED:
         return [("Retry it", _retry_action), ("Cancel it", _cancel_action)]
@@ -966,17 +976,22 @@ def _run_and_schedule(portal, trunk: dict, carrier: str, conversion, ask,
     if result.exit_code != 0 or result.deck_id is None or args.no_assign:
         return result
 
-    schedule_after_upload(
-        portal,
-        deck_id=result.deck_id,
-        deck_name=deck_name,
-        trunk=trunk,
-        effective_date=conversion.effective_date,
-        ask=ask,
-        assign_date=args.assign_date,
-        assign_time=args.assign_time,
-        assign_now=args.assign_now,
-    )
+    try:
+        schedule_after_upload(
+            portal,
+            deck_id=result.deck_id,
+            deck_name=deck_name,
+            trunk=trunk,
+            effective_date=conversion.effective_date,
+            ask=ask,
+            assign_date=args.assign_date,
+            assign_time=args.assign_time,
+            assign_now=args.assign_now,
+        )
+    except Cancelled:
+        # The upload already succeeded. Backing out of the optional assignment step must not
+        # abort the run before _convert_and_upload archives the inbox originals.
+        console.field("Assignment", console.dim("skipped"))
     return result
 
 

@@ -224,7 +224,8 @@ makes sense for its state:
 
 | State | What you can do |
 |---|---|
-| Pending / Running | **Cancel it** |
+| Pending | **Change date/time** or **Cancel it** |
+| Running | Wait for it to finish — it may already have changed the trunk |
 | Failed | **Retry it** (re-queues with the same deck, trunk and time) or **Cancel it** |
 | Done | **Roll back to deck #N** — puts the trunk back on the deck it had before |
 

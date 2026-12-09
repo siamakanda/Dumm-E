@@ -128,6 +128,14 @@ def test_display_local_accepts_a_stored_utc_instant():
         or display_local("2026-12-08T16:00:00Z") != ""
 
 
+def test_display_local_converts_an_aware_offset_timestamp():
+    """systemd reports an offset (``+00:00``); it must be converted, not printed as-is."""
+    value = "2026-12-08T16:00:00+00:00"
+    expected = dt.datetime.fromisoformat(value).astimezone().strftime("%m/%d/%Y %H:%M")
+
+    assert display_local(value) == expected
+
+
 def test_display_local_accepts_naive_local_time_from_schtasks():
     """schtasks reports local time with no offset; adding one again would shift it."""
     assert display_local("2026-12-08T23:00:00") == "12/08/2026 23:00"

@@ -10,6 +10,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 from domain import Cancelled, MissingInput, parse_billing_cycle
 from dates import require_date
 from prompting import (
+    _decode_posix_key,
     _input_with_default,
     _select_many,
     _select_with_keys,
@@ -595,3 +596,49 @@ def test_ask_many_blank_means_everything(monkeypatch):
     chosen = ask_many(lambda _q: "", "which files?", ["a.csv", "b.csv"])
 
     assert chosen == ["a.csv", "b.csv"]
+
+
+# --- POSIX escape-sequence decoding -----------------------------------------
+
+def _bytes(*chars):
+    """A read_byte callable that returns the next character."""
+    pending = iter(chars)
+    return lambda: next(pending)
+
+
+def _ready():
+    return True
+
+
+def _not_ready():
+    return False
+
+
+def test_a_bare_escape_does_not_wait_for_another_byte():
+    """On a POSIX terminal ESC is a complete key on its own; blocking here froze the UI."""
+    assert _decode_posix_key(_bytes(), _not_ready, "\x1b") == "ESC"
+
+
+def test_posix_arrow_sequences():
+    assert _decode_posix_key(_bytes("[", "A"), _ready, "\x1b") == "UP"
+    assert _decode_posix_key(_bytes("[", "B"), _ready, "\x1b") == "DOWN"
+    assert _decode_posix_key(_bytes("[", "C"), _ready, "\x1b") == "RIGHT"
+    assert _decode_posix_key(_bytes("[", "D"), _ready, "\x1b") == "LEFT"
+
+
+def test_posix_home_and_end_variants():
+    assert _decode_posix_key(_bytes("[", "H"), _ready, "\x1b") == "HOME"
+    assert _decode_posix_key(_bytes("[", "F"), _ready, "\x1b") == "END"
+    assert _decode_posix_key(_bytes("O", "H"), _ready, "\x1b") == "HOME"
+    assert _decode_posix_key(_bytes("O", "F"), _ready, "\x1b") == "END"
+    assert _decode_posix_key(_bytes("[", "1", "~"), _ready, "\x1b") == "HOME"
+    assert _decode_posix_key(_bytes("[", "4", "~"), _ready, "\x1b") == "END"
+
+
+def test_posix_delete_sequence():
+    assert _decode_posix_key(_bytes("[", "3", "~"), _ready, "\x1b") == "DELETE"
+
+
+def test_posix_plain_key_uses_the_common_mapping():
+    assert _decode_posix_key(_bytes(), _ready, "\r") == "ENTER"
+    assert _decode_posix_key(_bytes(), _ready, "\x03") == "CTRL_C"

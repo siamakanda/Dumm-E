@@ -109,7 +109,16 @@ def _rows_from_excel(raw: bytes, pick: "Chooser | None" = None) -> list[list[str
 def _rows_from_bytes(raw: bytes, name: str,
                      pick: "Chooser | None" = None) -> list[list[str]]:
     if name.lower().endswith(EXCEL_SUFFIXES):
-        return _rows_from_excel(raw, pick)
+        # An xlsx is a zip container. Check the magic first so a text file called .xlsx gives
+        # the human a clear message instead of a raw pandas/openpyxl exception.
+        if not raw.startswith(b"PK"):
+            raise ValueError(f"{name}: not a valid xlsx file (expected a zip archive)")
+        try:
+            return _rows_from_excel(raw, pick)
+        except UnknownLayout:
+            raise
+        except (zipfile.BadZipFile, OSError, ValueError) as exc:
+            raise ValueError(f"{name}: not a valid xlsx file") from exc
     return _rows_from_csv(raw)
 
 
@@ -122,12 +131,17 @@ def _is_usable_zip_member(name: str) -> bool:
 
 def _rows_from_zip(path: Path, pick: "Chooser | None" = None) -> list[list[str]]:
     """Return the rows of the CSV/XLSX member inside a zip, asking when there is more than one."""
-    with zipfile.ZipFile(path) as zf:
-        members = [m for m in zf.namelist() if _is_usable_zip_member(m)]
-        if not members:
-            raise ValueError(f"{path.name}: no CSV/XLSX file found inside the zip")
-        chosen = members[0] if len(members) == 1 else _choose("file in the zip", members, pick)
-        return _rows_from_bytes(zf.read(chosen), chosen, pick)
+    try:
+        with zipfile.ZipFile(path) as zf:
+            members = [m for m in zf.namelist() if _is_usable_zip_member(m)]
+            if not members:
+                raise ValueError(f"{path.name}: no CSV/XLSX file found inside the zip")
+            chosen = members[0] if len(members) == 1 else _choose("file in the zip", members, pick)
+            return _rows_from_bytes(zf.read(chosen), chosen, pick)
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"{path.name}: not a valid zip file") from exc
+    except OSError as exc:
+        raise ValueError(f"{path.name}: cannot read zip file: {exc}") from exc
 
 
 def _choose(what: str, candidates: list[str], pick: "Chooser | None") -> str:
@@ -198,6 +212,10 @@ def read_clean(path: str | Path, *, pick: "Chooser | None" = None) -> pd.DataFra
     if path.suffix.lower() == ".zip":
         rows = _rows_from_zip(path, pick)
     else:
-        rows = _rows_from_bytes(path.read_bytes(), path.name, pick)
+        try:
+            raw = path.read_bytes()
+        except OSError as exc:
+            raise ValueError(f"{path.name}: cannot read file: {exc}") from exc
+        rows = _rows_from_bytes(raw, path.name, pick)
     header, data = _split_header_and_rows(rows)
     return pd.DataFrame(data, columns=header, dtype=str)
