@@ -11,7 +11,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import config
 from domain import Conversion
 from publish import _count_rows, publish, store_response
+from validator import Issue
 from ui import console
+
+import dumm_e
 
 
 def setup_function():
@@ -539,3 +542,50 @@ def test_reload_not_pushed_only_matches_an_explicit_false():
     assert reload_not_pushed({"reload_pushed": True}) is False
     assert reload_not_pushed({}) is False
     assert reload_not_pushed({"reload_pushed": None}) is False
+
+# --- the pipeline guarantees the invariant itself --------------------------
+
+def _write(tmp_path, name, rows=1):
+    """A minimal carrier-style CSV with ``rows`` distinct prefixes.
+
+    Distinct on purpose: a repeated prefix is itself a validation error, which would stop the
+    run before the step under test.
+    """
+    path = tmp_path / name
+    body = "".join(f"12012{i:02d},0.001,0.001,12,6\n" for i in range(rows))
+    path.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n" + body,
+                    encoding="utf-8")
+    return path
+
+
+def test_a_conversion_that_wrote_files_never_carries_an_error(tmp_path):
+    """Enforced in pipeline, not left to every caller to remember."""
+    from pipeline import convert_files
+
+    deck = _write(tmp_path, "rates.csv", rows=2)
+    result = convert_files([deck], billing_cycle="12/6", effective_date="11/1/2026",
+                           out_dir=tmp_path / "out")
+
+    if result.written_paths:
+        assert not any(issue.level == "error" for issue in result.issues)
+
+
+def test_the_second_validation_pass_can_stop_the_run(tmp_path, monkeypatch):
+    """Stamping the date can invalidate a deck that passed a moment earlier."""
+    import pipeline
+
+    deck = _write(tmp_path, "rates.csv", rows=2)
+    real_stamp = pipeline._stamp
+
+    def stamp_with_a_bad_date(frames, _effective_date):
+        frames = real_stamp(frames, "not-a-date")
+        return frames
+
+    monkeypatch.setattr(pipeline, "_stamp", stamp_with_a_bad_date)
+
+    result = pipeline.convert_files([deck], billing_cycle="12/6",
+                                    effective_date="11/1/2026", out_dir=tmp_path / "out")
+
+    assert any(issue.code == "bad_effective_date" and issue.level == "error"
+               for issue in result.issues)
+    assert result.written_paths == [], "an invalid date must not produce a file"

@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-09 · branch `cli` · version `2.4.0` · **707 tests passing**
+**Last updated:** 2026-12-09 · branch `cli` · version `2.4.0` · **712 tests passing**
 
 ---
 
@@ -155,6 +155,8 @@ path to a temp directory, so tests cannot pollute real data.
 | Import count uses `csv.reader`, not newlines | a quoted field may contain a newline (`"NANPA\nNORTH"`); line counting failed a *good* upload |
 | `--assign-date` alone still means 00:00 UTC | an existing script must not silently shift by the machine's offset |
 | Worker logs one timestamped line | `logs/scheduler.log` was a wall of identical banners with no times |
+| Publishing gates on `has_errors`, not `written_paths` | "we wrote something" is not the claim "it is valid"; a Conversion carrying both files and an error would have been published |
+| The pipeline enforces that invariant itself | the second validation (after date stamping) could no longer stop the run; now it can, so no caller has to remember |
 
 ---
 

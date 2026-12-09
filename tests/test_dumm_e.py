@@ -1424,3 +1424,77 @@ class _NoJobsPortal:
 
     def __exit__(self, *_exc):
         return False
+
+# --- the publish gate is "no errors", not "we wrote something" -------------
+#
+# These two are different claims. A Conversion carrying both written files and an error must not
+# reach the switch; publishing is what makes a deck live.
+
+def _error_conversion(tmp_path, *, written=True):
+    """A Conversion that looks publishable by file count but carries an error."""
+    paths = []
+    if written:
+        path = tmp_path / "deck.converted.csv"
+        path.write_text("prefix,destination\n1201200,NANPA\n", encoding="utf-8")
+        paths.append(path)
+    return Conversion(
+        written_paths=paths,
+        issues=[Issue("error", "bad_rate", "a rate is not a number")],
+        rows=1, merged=False, effective_date="2026-11-01",
+    )
+
+
+def test_an_error_blocks_publishing_even_when_files_exist(fake, tmp_path, monkeypatch):
+    conv = _error_conversion(tmp_path)
+
+    monkeypatch.setattr(dumm_e, "resolve_inputs", lambda _files: [tmp_path / "deck.csv"])
+    monkeypatch.setattr(dumm_e, "choose_trunk", lambda *_a, **_k: (
+        {"id": 10, "name": "BTCL TNT TRUNK"}, "BTCL"))
+    monkeypatch.setattr(dumm_e, "convert_files", lambda *_a, **_k: conv)
+
+    code = dumm_e._convert_and_upload(
+        dumm_e._parse_args(["--trunk", "BTCL TNT TRUNK"]), lambda _q: "")
+
+    assert code == 1
+    assert fake.created == []          # nothing was created on the switch
+    assert fake.uploaded == []
+
+
+def test_an_error_is_explained_rather_than_silently_skipped(fake, tmp_path, monkeypatch, capsys):
+    conv = _error_conversion(tmp_path)
+    monkeypatch.setattr(dumm_e, "resolve_inputs", lambda _files: [tmp_path / "deck.csv"])
+    monkeypatch.setattr(dumm_e, "choose_trunk", lambda *_a, **_k: (
+        {"id": 10, "name": "BTCL TNT TRUNK"}, "BTCL"))
+    monkeypatch.setattr(dumm_e, "convert_files", lambda *_a, **_k: conv)
+
+    dumm_e._convert_and_upload(dumm_e._parse_args(["--trunk", "BTCL TNT TRUNK"]),
+                               lambda _q: "")
+
+    err = capsys.readouterr().err
+    assert "conversion failed" in err
+    assert "bad_rate" in err
+    assert "nothing was uploaded" in err
+
+
+def test_a_clean_conversion_still_publishes(fake, tmp_path, monkeypatch):
+    """The stricter gate must not block the normal path."""
+    conv = Conversion(
+        written_paths=[_write(tmp_path, "ok.converted.csv")],
+        issues=[], rows=1, merged=False, effective_date="2026-11-01")
+    monkeypatch.setattr(dumm_e, "resolve_inputs", lambda _files: [tmp_path / "deck.csv"])
+    monkeypatch.setattr(dumm_e, "choose_trunk", lambda *_a, **_k: (
+        {"id": 10, "name": "BTCL TNT TRUNK"}, "BTCL"))
+    monkeypatch.setattr(dumm_e, "convert_files", lambda *_a, **_k: conv)
+
+    code = dumm_e._convert_and_upload(
+        dumm_e._parse_args(["--trunk", "BTCL TNT TRUNK", "--no-assign"]), lambda _q: "")
+
+    assert code == 0
+    assert len(fake.created) == 1
+
+
+def _write(tmp_path, name, rows=1):
+    path = tmp_path / name
+    path.write_text("prefix,destination\n" + "1201200,NANPA\n" * rows, encoding="utf-8")
+    return path
+

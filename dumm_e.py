@@ -44,6 +44,7 @@ from publish import PublishResult, publish
 from report import print_first_error, print_report
 from trunks import choose_trunk
 from ui import APP_NAME, APP_VERSION, INDENT, LABEL_WIDTH, console
+from validator import has_errors
 
 __all__ = ["main", "Portal", "_make_ask"]
 
@@ -897,7 +898,9 @@ def _run_and_schedule(portal, trunk: dict, carrier: str, conversion, ask,
     deck_name = build_deck_name(str(trunk["name"]), conversion.effective_date)
     print_report(trunk, carrier, deck_name, conversion)
 
-    if not conversion.written_paths:
+    # Gate on errors, not on files. "We wrote something" is not the same claim as "it is valid",
+    # and publishing is what makes it live on the switch.
+    if has_errors(conversion.issues) or not conversion.written_paths:
         print_first_error(conversion.issues)
         return PublishResult(1)
 

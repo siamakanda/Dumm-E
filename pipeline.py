@@ -66,6 +66,13 @@ def convert_files(
     frames = _stamp(frames, resolved)
     issues = _validate_all(frames)
 
+    # Stamping the date can invalidate a deck that validated cleanly a moment ago, so the
+    # second pass must be able to stop too. Without this, a Conversion could carry both written
+    # files and an error, and the caller's "did we write anything" check would publish it.
+    if has_errors(issues):
+        return Conversion(issues=issues, rows=_count(frames), merged=merged,
+                          effective_date=resolved)
+
     written = _write(frames, paths, merged, out_dir)
     return Conversion(written_paths=written, issues=issues, rows=_count(frames),
                       merged=merged, effective_date=resolved,
