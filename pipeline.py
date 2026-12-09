@@ -122,8 +122,17 @@ def _read_one(path: Path, ask=None) -> pd.DataFrame:
     missing = missing_required_columns(headers)
     if missing:
         found = ", ".join(str(h) for h in headers) or "(no headers)"
+        expected = {
+            "prefix": "Prefix / Dialcode / NPANXX",
+            "inter_rate": "Interstate / Inter Rate",
+            "intra_rate": "Intrastate / Intra Rate",
+        }
+        wanted = "; ".join(expected[name] for name in missing)
         raise UnknownLayout(
-            f"{path.name}: cannot map columns {missing} (found: {found}) - the layout is unknown")
+            f"{path.name}: cannot find the {', '.join(missing)} column(s). "
+            f"Expected one of: {wanted}. Found: {found}. "
+            "Check that the first row is the header, or run interactively to choose a "
+            "sheet or file.")
     return frame
 
 

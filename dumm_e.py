@@ -156,7 +156,7 @@ def _is_interactive_conversion(args: argparse.Namespace) -> bool:
     """The one path that cannot work without credentials."""
     return not any((args.install_scheduler, args.remove_scheduler, args.list_assignments,
                     args.cancel_assignment is not None, args.run_scheduled, args.test_worker,
-                    args.version, args.status))
+                    args.version, args.status, args.dry_run))
 
 
 def _paint_setup() -> None:
@@ -199,6 +199,8 @@ def _dispatch(args: argparse.Namespace, ask) -> int:
 
 def _convert_and_upload(args: argparse.Namespace, ask) -> int:
     inputs = resolve_inputs(args.files)
+    if args.dry_run:
+        return _dry_run(args, inputs, ask)
     with Portal() as portal:
         trunk, carrier = choose_trunk(portal, args.trunk, ask)
         conversion = convert_files(
@@ -213,6 +215,27 @@ def _convert_and_upload(args: argparse.Namespace, ask) -> int:
     if result.exit_code == 0 and result.deck_id is not None:
         _archive_sources(inputs)
     return result.exit_code
+
+
+def _dry_run(args: argparse.Namespace, inputs, ask) -> int:
+    """Convert, validate and write, then stop before any portal side effect."""
+    trunk_name = str(args.trunk or "DRY RUN")
+    trunk = {"name": trunk_name, "id": None}
+    conversion = convert_files(
+        inputs,
+        billing_cycle=args.billing_cycle,
+        ask=ask,
+        merge=args.merge,
+        effective_date=args.effective_date,
+        out_dir=args.out_dir,
+    )
+    print_report(trunk, "", build_deck_name(trunk_name, conversion.effective_date), conversion)
+    if has_errors(conversion.issues) or not conversion.written_paths:
+        print_first_error(conversion.issues)
+        return 1
+    console.blank()
+    console.field("Result", console.dim("dry run - nothing was created, uploaded or archived"))
+    return 0
 
 
 def menu_items() -> tuple[tuple[str, tuple[str, ...]], ...]:
@@ -310,7 +333,6 @@ def _read_state() -> dict:
         "worker_message": message,
         "worker": worker,
         "last_trunk": state.get("last_trunk"),
-        "decks": len(_deck_records()),
     }
 
 
@@ -576,9 +598,10 @@ def _deck_history() -> None:
         return
     console.section("Deck History")
     console.table(
-        ("ID", "DECK", "LEGACY"),
+        ("ID", "DECK", "LRN", "CREATED"),
         ((str(r.get("id", "?")), _short(r.get("name", "?"), 40),
-          "lrn" if r.get("lrn_billing") else "") for r in records),
+          "lrn" if r.get("lrn_billing") else "",
+          display_local(r.get("created_at", ""))) for r in records),
     )
 
 
@@ -916,8 +939,12 @@ def _validate_cli_flags(args: argparse.Namespace) -> None:
         require_time(args.assign_time)
     if args.assign_now and args.assign_date:
         raise ValueError("use either --assign-now or --assign-date, not both")
+    if args.assign_now and args.assign_time:
+        raise ValueError("--assign-now cannot be combined with --assign-time")
     if args.no_assign and (args.assign_now or args.assign_date):
         raise ValueError("--no-assign cannot be combined with --assign-now or --assign-date")
+    if args.dry_run and (args.assign_now or args.assign_date):
+        raise ValueError("--dry-run cannot be combined with --assign-now or --assign-date")
 
 
 def _run_scheduled() -> int:
@@ -1066,6 +1093,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="assign the deck immediately after upload, no prompt")
     parser.add_argument("--no-assign", action="store_true",
                         help="stop after upload and never schedule an assignment")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="convert and validate, then stop before creating a deck")
     parser.add_argument("--run-scheduled", action="store_true",
                         help="worker mode: assign every due deck and exit")
     parser.add_argument("--test-worker", action="store_true",

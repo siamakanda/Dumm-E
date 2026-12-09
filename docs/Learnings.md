@@ -24,6 +24,9 @@ __Host-nx_adm=<token>; Path=/; HttpOnly; Secure; SameSite=Strict
 
 The account must hold the `api.access` permission (and `api.create` for POST, `api.edit` for PUT/PATCH).
 
+The portal is **not IP-restricted** (owner, 2026-12-09), so a VPS worker is not blocked by an
+allowlist.
+
 ### API key (alternative)
 
 Send `Authorization: Bearer nvx_adm_...`. The error hint when no auth is present:
@@ -210,25 +213,30 @@ Final job object:
 
 #### CSV format
 
-Header (exact column names expected):
+Dumm-E uploads exactly this header, and the live portal accepted it during imports:
 
 ```
-Prefix,Destination,Inter Rate,Intra Rate,Indeterminate Rate,Connect Fee,Init Duration,Increment,Grace Time
+prefix,destination,inter_rate,intra_rate,indeterminate_rate,connect_fee,init_duration,increment,grace_time,effective_date
 ```
 
 Column → field mapping:
 
-| CSV column          | Rate field            |
-|---------------------|-----------------------|
-| Prefix              | prefix (required)     |
-| Destination         | destination           |
-| Inter Rate          | inter_rate            |
-| Intra Rate          | intra_rate            |
-| Indeterminate Rate  | indeterminate_rate    |
-| Connect Fee         | connect_fee           |
-| Init Duration       | init_duration (int)   |
-| Increment           | increment (int)       |
-| Grace Time          | grace_time (int)      |
+| CSV column           | Rate field            |
+|----------------------|-----------------------|
+| prefix               | prefix (required)     |
+| destination          | destination           |
+| inter_rate           | inter_rate            |
+| intra_rate           | intra_rate            |
+| indeterminate_rate   | indeterminate_rate    |
+| connect_fee          | connect_fee           |
+| init_duration        | init_duration (int)   |
+| increment            | increment (int)       |
+| grace_time           | grace_time (int)      |
+| effective_date       | effective_date        |
+
+The portal's historical/example documentation used a Title Case 9-column header
+(`Prefix,Destination,Inter Rate,…`) without `effective_date`. That is not what Dumm-E sends;
+the snake_case 10-column form above is the one used in live uploads.
 
 Not present in the CSV but set by the import: `flat_rate` (default `0`), `enabled` (default `true`).
 

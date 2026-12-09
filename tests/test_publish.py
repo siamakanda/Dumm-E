@@ -137,6 +137,14 @@ def test_store_response_appends_rather_than_overwrites():
     assert [json.loads(line)["id"] for line in lines] == [1, 2]
 
 
+def test_store_response_records_when_the_deck_was_created():
+    store_response({"id": 1})
+
+    record = json.loads(config.DECK_RESPONSES.read_text(encoding="utf-8").splitlines()[0])
+    assert record["created_at"].endswith("Z")
+    assert len(record["created_at"]) == 20
+
+
 def test_every_file_is_uploaded_in_order(tmp_path):
     portal = FakePortal()
 

@@ -6,6 +6,7 @@ or an upload path of its own - the caller passes them in.
 from __future__ import annotations
 
 import csv
+import datetime as dt
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,8 +88,8 @@ def publish(portal, *, deck_name: str, carrier_name: str, trunk_name: str,
         console.blank()
         console.field("Result", console.red(f"{outcome.partial} file(s) imported fewer rates "
                                             f"than sent"))
-        console.line(f"{INDENT}{console.dim('the deck was kept so the missing rates can be '
-                                            'investigated - nothing was archived')}")
+        console.line(f"{INDENT}" + console.dim(
+            "the deck was kept so the missing rates can be investigated - nothing was archived"))
         return PublishResult(1, deck_id, created, partial=True,
                              reload_pending=reload_pending)
 
@@ -256,5 +257,7 @@ def _count_rows(path: Path) -> int | None:
 
 
 def store_response(response: dict) -> None:
-    """Append the switch's deck-creation response to the audit log."""
-    config.append_jsonl(config.DECK_RESPONSES, response)
+    """Append the switch's deck-creation response to the audit log, stamped with local time."""
+    record = dict(response)
+    record.setdefault("created_at", dt.datetime.now(dt.timezone.utc).strftime(config.UTC_FORMAT))
+    config.append_jsonl(config.DECK_RESPONSES, record)

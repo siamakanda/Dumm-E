@@ -57,7 +57,7 @@ present, and `run.sh` refuses to start if Python or the dependencies are missing
 ### First run
 
 If the portal login is missing, the app says so **before** asking you to pick files or a trunk, and
-offers to fix it on the spot:
+names the exact file to edit:
 
 ```text
   ▍ First Run Setup
@@ -66,13 +66,13 @@ offers to fix it on the spot:
   │ Inbox         empty, ready at C:\...\Dumm-E\inbox                       │
   ╰─────────────────────────────────────────────────────────────────────────╯
 
-  ▸ sign in to the portal now? (Y/n)
+  edit the file above, set both values, then run again
 ```
 
-Saying yes runs the ordinary login prompt, saves the credentials to `.env`, and tests them — the
-run then continues. The check is only applied to interactive conversion runs: `--run-scheduled`,
-`--test-worker`, `--list-assignments` and friends report their own errors and are never blocked
-behind a prompt.
+Credentials live in `.env` and are edited by hand; there is **no in-app login**. That is deliberate:
+a mistyped password must never overwrite a working one. The check is only applied to interactive
+conversion runs: `--run-scheduled`, `--test-worker`, `--list-assignments`, `--status` and friends
+report their own errors and are never blocked behind a prompt.
 
 ## Usage
 
@@ -174,7 +174,9 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--assign-date D` | schedule the assignment without prompting, e.g. `12/01/2026` |
 | `--assign-now` | assign the deck immediately after upload, no prompt |
 | `--no-assign` | stop after upload; never schedule an assignment |
+| `--dry-run` | convert, validate and write, then stop before creating a deck; no portal side effect |
 | `--version` | print the version and exit (plain one line, no banner) |
+| `--status` | print worker health, next run and interval, then exit (0 healthy / 1 unhealthy) |
 | `--run-scheduled` | worker mode: assign every due deck and exit (for Task Scheduler / cron) |
 | `--test-worker` | self-check the worker (scheduler, schedule, queue, login) and exit |
 | `--list-assignments` | show scheduled assignments and exit |
@@ -182,6 +184,16 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--assign-time HH:MM` | local time to pair with `--assign-date` (00:00 if omitted) |
 | `--menu` | show the interactive control panel |
 | `--install-scheduler` / `--remove-scheduler` | install/remove the worker |
+
+### Preview without uploading
+
+`--dry-run` converts, validates and writes the converted CSV(s), prints the full Run Summary, and
+then stops. It never creates a deck, uploads, schedules an assignment, archives a source, or logs
+in to the portal:
+
+```powershell
+python dumm_e.py "tests\fixtures\BLC_Platinum_Plus_Q3_2026_11_02.csv" --dry-run --trunk "BTCL TNT TRUNK"
+```
 
 The deck is named `[Carrier Trunk] MM/DD/YYYY` — e.g. `BTCL TNT 11/14/2026` (a trailing
 `TRUNK` in the trunk name is dropped). The switch's deck-creation response
@@ -321,7 +333,10 @@ green even when every run is failing.
 ### Windows
 
 The task is registered **interactive only**, so it runs while you are logged in — fine on a machine
-that stays logged in.
+that stays logged in, but **not** the recommended unattended worker. Use the Linux VPS for
+unattended operation. The Task Scheduler output parser expects the **English (United States)**
+regional date/time format; on another Windows locale, `--status` / `--test-worker` reports that it
+cannot read the scheduler's timestamps.
 
 ### Linux (systemd)
 
@@ -395,7 +410,7 @@ use cron:
   destination, rates, init/increment) exactly as they will be uploaded, not just a row count.
 - **Never a duplicate deck** — an existing deck with the same name is found, and you choose reuse or
   abort.
-- **Warnings are shown, not hidden** — unusual prefixes and big rate moves are reported in the run log.
+- **Warnings are shown, not hidden** — unusual prefixes, big rate moves and a past effective date are reported in the run log. A past date is easy to miss and a frequent cause of a deck that never takes effect, so an interactive run asks before uploading it; non-interactive runs proceed and log the warning.
 - **One deck per run** — the deck name carries the trunk and the effective date, so a re-run on the
   same date finds the existing deck instead of creating a second one.
 - **No empty decks left behind** — if the upload fails, a deck created in that run is deleted again;

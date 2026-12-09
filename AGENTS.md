@@ -137,7 +137,9 @@ listed in `requirements.txt` (all offline except `portal.py`).
 repeat. 5. Summarize what changed and what is still uncertain. Do not add features beyond section 1.
 If a requirement conflicts with this file, **ask** instead of choosing.
 
-## 9. Open questions (do not guess; ask the owner)
-1. Is the portal restricted by IP?
-2. If the file's date column and a user-supplied date disagree, which wins (currently: the
-   user-supplied `--effective-date` wins).
+## 9. Owner decisions (answered 2026-12-09)
+1. The portal is **not** restricted by IP.
+2. If the file's date column and a user-supplied `--effective-date` disagree, the flag wins only
+   after an explicit confirmation. A rejected confirmation, or a headless run that cannot confirm,
+   stops the run. Several distinct dates in one file/merge stop and ask, or require
+   `--effective-date`.

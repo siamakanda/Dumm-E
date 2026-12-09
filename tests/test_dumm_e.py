@@ -533,6 +533,45 @@ def test_assign_now_and_assign_date_conflict(monkeypatch, tmp_path, capsys):
     assert "not both" in capsys.readouterr().err
 
 
+def test_dry_run_never_touches_the_portal(monkeypatch, capsys):
+    deck = config.INBOX_DIR / "rates.csv"
+    deck.write_text("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+                    "1201200,0.001,0.001,12,6\n", encoding="utf-8")
+    monkeypatch.setattr(dumm_e, "Portal",
+                        lambda: (_ for _ in ()).throw(AssertionError("no portal in dry run")))
+
+    code = run(["--dry-run", "--trunk", "BTCL TNT TRUNK",
+                "--effective-date", "12/31/2026"])
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Run Summary" in out
+    assert "dry run" in out.lower()
+    assert deck.exists()                      # nothing archived
+    assert list(config.CONVERTED_DIR.glob("*.converted.csv"))
+
+
+def test_dry_run_rejects_assignment_flags(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(dumm_e, "Portal",
+                        lambda: (_ for _ in ()).throw(AssertionError("no portal")))
+
+    code = run([str(ANI), "--dry-run", "--assign-now", "--out-dir", str(tmp_path)])
+
+    assert code == 2
+    assert "dry-run" in capsys.readouterr().err
+
+
+def test_assign_now_cannot_take_a_time(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(dumm_e, "Portal",
+                        lambda: (_ for _ in ()).throw(AssertionError("no portal")))
+
+    code = run([str(ANI), "--trunk", "BTCL TNT TRUNK", "--out-dir", str(tmp_path),
+                "--assign-now", "--assign-time", "22:00"])
+
+    assert code == 2
+    assert "assign-time" in capsys.readouterr().err
+
+
 def test_no_assign_cannot_be_combined_with_assign_flags(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(dumm_e, "Portal",
                         lambda: (_ for _ in ()).throw(AssertionError("no portal")))
@@ -613,7 +652,8 @@ def test_worker_submenu_back_returns_to_the_panel(monkeypatch):
 
 def test_deck_history_lists_the_saved_responses(tmp_path, monkeypatch, capsys):
     log = tmp_path / "deck_responses.jsonl"
-    log.write_text('{"id": 201, "name": "BTCL TNT 12/01/2026", "lrn_billing": true}\n'
+    log.write_text('{"id": 201, "name": "BTCL TNT 12/01/2026", "lrn_billing": true, '
+                   '"created_at": "2026-12-09T12:00:00Z"}\n'
                    '{"id": 202, "name": "ANI Q3"}\n', encoding="utf-8")
     monkeypatch.setattr(config, "DECK_RESPONSES", log)
 
@@ -623,6 +663,7 @@ def test_deck_history_lists_the_saved_responses(tmp_path, monkeypatch, capsys):
     assert "Deck History" in out
     assert "BTCL TNT 12/01/2026" in out
     assert "ANI Q3" in out
+    assert "LRN" in out and "CREATED" in out
 
 
 def test_deck_history_says_so_when_empty(tmp_path, monkeypatch, capsys):

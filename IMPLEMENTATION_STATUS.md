@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-09 · branch `cli` · version `2.4.0` · **745 tests passing**
+**Last updated:** 2026-12-09 · branch `cli` · version `2.4.0` · **809 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 5,468 lines across 24 modules |
-| Tests | 7,286 lines, 707 tests, ~53 s |
+| Application | 6,266 lines across 24 modules |
+| Tests | 8,444 lines, 809 tests, ~56 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`) |
 | Storage | SQLite queue (`data/dumm_e.db`), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (systemd user timer) |
@@ -51,7 +51,7 @@ path to a temp directory, so tests cannot pollute real data.
   *original text* of the larger value.
 - Bare 6-digit NPANXX get `1` prepended; every other prefix is left alone for the validator to flag.
 - Rates stay **exact text** end to end — `0.0012` never round-trips through a float.
-- 7 `_check_*` functions emitting **13 distinct issue codes** (11 errors, 2 warnings):
+- 7 `_check_*` functions emitting **15 distinct issue codes** (11 errors, 4 warnings):
 
   | level | code | meaning |
   |---|---|---|
@@ -68,6 +68,8 @@ path to a temp directory, so tests cannot pollute real data.
   | error | `bad_effective_date` | the date does not parse |
   | warn | `prefix_length` | digits, but not 7 starting with `1` |
   | warn | `missing_effective_date` | no date in the file or from the human |
+  | warn | `partial_effective_date` | some rows have a date and some do not |
+  | warn | `past_effective_date` | the resolved date is before today |
 
   Errors block the upload; warnings are printed and confirmed interactively.
 - Carrier date formats recognised: ISO, `%m/%d/%Y`, `%m/%d/%y`, `%m/%d/%Y %H:%M`, Fractel's
@@ -78,6 +80,10 @@ path to a temp directory, so tests cannot pollute real data.
 - Creates a deck named `[Carrier Trunk] MM/DD/YYYY` with **"Use LRN for billing"** ticked; the raw
   API response is appended to `data/deck_responses.jsonl`.
 - **Never a duplicate:** an existing deck of the same name is found, and you choose reuse or abort.
+  Reusing a deck that already holds rates warns that the import inserts, so re-uploading duplicate
+  prefixes duplicates rows; the reuse must be confirmed explicitly, and non-interactive runs abort.
+- **Preview first:** `--dry-run` converts, validates and writes the CSV(s), prints the full Run
+  Summary, and stops before logging in, creating a deck, uploading, scheduling or archiving.
 - **Deletes an orphan:** a deck created in this run whose upload failed is removed again, so no
   empty deck is left billing-adjacent.
 - **Verifies the import.** The row count of the file actually written is compared to the switch's
@@ -119,9 +125,16 @@ path to a temp directory, so tests cannot pollute real data.
   interval actually in force (read from the unit file, not from saved state).
 - Surfaces the logout trap on both platforms: Windows `interactive only`, Linux missing
   `loginctl enable-linger` — a timer that dies at logout must never look healthy.
+- The systemd unit prefers the project `.venv`, quotes paths with spaces, appends worker output to
+  `logs/scheduler.log`, and reports an unreachable user D-Bus as an actionable error.
+- A non-US Windows regional date format is reported as a locale problem, not “never ran”. Windows
+  remains the interactive/dev target; the Linux VPS is the unattended worker.
 - **`--test-worker` / Worker Settings → Test Worker:** a read-only self-check covering scheduler
   present, installed, enabled, survives logout, next run, interval matches, queue readable, and a
   real portal login. Non-zero exit when anything fails, so it doubles as a health probe over SSH.
+- **`--status`:** a lighter, plain-line probe for scripts and SSH — health, next run and interval,
+  exit 0 only when the worker is healthy. Same read-only behaviour as `--test-worker` minus the
+  checks.
 
 ### 2.6 The interface (`ui.py`, `prompting.py`, `dumm_e.py`, `report.py`)
 
@@ -136,8 +149,10 @@ path to a temp directory, so tests cannot pollute real data.
 - **The run summary shows the first five converted rows** exactly as they will be uploaded — a row
   count is not reviewable.
 - **First-run setup.** With credentials missing, the app says so before asking for files or a trunk
-  and offers to sign in on the spot. Scoped to interactive conversion runs only; `--run-scheduled`,
-  `--test-worker`, `--list-assignments` and friends are never blocked behind a prompt.
+  and names the exact `.env` line to edit. There is **no in-app login** — credentials are edited by
+  hand so a typo cannot overwrite a working password. Scoped to interactive conversion runs only;
+  `--run-scheduled`, `--test-worker`, `--status`, `--list-assignments` and friends are never blocked
+  behind a prompt.
 - **Failures are visible.** Failed assignments appear in the Status panel with a `[FAIL]` badge, and
   the menu note leads with them. Previously a job that failed three times showed "Pending none".
 - **Terminology is capitalised** in titles, labels and status values; `▸` prompt questions stay
@@ -168,10 +183,10 @@ path to a temp directory, so tests cannot pollute real data.
 | # | Gap | Impact | Effort |
 |---|---|---|---|
 | 1 | **systemd path unverified on a real host** | The units and `systemctl show` parsing are tested against *mocked* output. If systemd differs on your VPS, the first real `./install.sh` is where it shows | Run `./install.sh` then `./run.sh --test-worker` on the server |
-| 2 | `_deck_records()` re-reads the whole JSONL per repaint | Irrelevant at 20 decks; wasteful at thousands | Small |
-| 3 | `UnknownLayout` messages read like developer prose | `cannot map columns ['rate'] (found: …)` does not tell a non-technical user what to do | Small |
+| 2 | ~~`_deck_records()` re-reads the whole JSONL per repaint~~ | **Done.** The unused per-repaint count was removed; Deck History still reads the log when you open it, which is the right time | — |
+| 3 | ~~`UnknownLayout` messages read like developer prose~~ | **Done.** The message now names the expected Prefix / Inter / Intra columns and what to check | — |
 | 4 | "Choose files from another folder…" still asks you to type a path | The inbox has a tick-box picker now; a folder outside it does not. A `tkinter` dialog would close the last gap | Small |
-| 5 | What's Live shows only the last 10 decks | Historical view only | Small |
+| 5 | What's Live shows only the last 10 decks | Historical view only; it now includes each deck's creation time | Small |
 
 ### 3.2 Findings from the live logs (2026-12-09)
 
@@ -204,12 +219,13 @@ reversible. Decide separately whether it should be archived elsewhere.
   creates a live billing deck.
 - **A web UI.** The terminal panel plus flags was chosen to keep the app small.
 
-### 3.3 Open questions from the spec (`AGENTS.md` §9, still unanswered)
+### 3.3 Spec questions — answered
 
-1. **Is the portal restricted by IP?** If so, a VPS worker will fail to log in and the fix is a
-   network/VPN change outside this codebase.
-2. **If the file's date and `--effective-date` disagree, which wins?** Currently the flag wins. This
-   is an assumption, not a decision anyone has confirmed.
+1. **Is the portal restricted by IP?** **No** (owner, 2026-12-09). A VPS worker is not blocked by
+   an IP allowlist.
+2. **If the file's date and `--effective-date` disagree, which wins?** The flag wins only after an
+   explicit confirmation; rejecting it aborts. Headless runs cannot confirm, so they stop with a
+   clear error. Mixed dates in one file/merge stop and ask, or require `--effective-date`.
 
 ---
 
@@ -267,7 +283,7 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 707 passed
+python -m pytest -q                  # 809 passed
 python dumm_e.py --version           # Dumm-E CLI 2.4.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands

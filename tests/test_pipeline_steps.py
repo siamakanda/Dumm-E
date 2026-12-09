@@ -72,7 +72,10 @@ def test_read_one_refuses_a_layout_it_cannot_map(tmp_path):
     with pytest.raises(UnknownLayout) as caught:
         _read_one(odd)
 
-    assert "Foo, Bar, Baz" in str(caught.value)
+    message = str(caught.value)
+    assert "Foo, Bar, Baz" in message
+    assert "Expected one of" in message
+    assert "Prefix / Dialcode / NPANXX" in message
 
 
 # --- billing cycle ---------------------------------------------------------
