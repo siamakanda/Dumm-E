@@ -22,9 +22,6 @@ logs/
 *.sqlite
 *.sqlite3
 
-# Tool metadata / scratch
-.removed/
-
 # Editor / OS
 .vscode/
 Thumbs.db
