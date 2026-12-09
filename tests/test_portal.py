@@ -60,6 +60,31 @@ def test_list_decks_stops_on_a_short_page(monkeypatch):
     assert len(calls) == 1
 
 
+def test_a_server_that_caps_the_page_size_is_still_walked(monkeypatch):
+    """The response's own ``limit`` proves a short page is not the end."""
+    calls = []
+    pages = {
+        0: [{"id": i, "name": f"deck {i}"} for i in range(50)],
+        50: [{"id": i, "name": f"deck {i}"} for i in range(50, 100)],
+        100: [{"id": i, "name": f"deck {i}"} for i in range(100, 110)],
+    }
+
+    def fake_request(method, path, **kwargs):
+        offset = kwargs["params"]["offset"]
+        calls.append(offset)
+        return _Response({"rate-decks": pages.get(offset, []), "limit": 50})
+
+    portal = Portal()
+    monkeypatch.setattr(portal, "_request", fake_request)
+    try:
+        decks = portal.list_decks()
+    finally:
+        portal.session.close()
+
+    assert len(decks) == 110
+    assert calls == [0, 50, 100]
+
+
 def test_list_trunks_paginates_and_keeps_carrier_filter(monkeypatch):
     pages = {0: [{"id": i, "name": f"trunk {i}", "rate_deck_id": None} for i in range(200)]}
     calls = []
@@ -260,4 +285,123 @@ def test_upload_handles_null_errors_and_bad_poll_status(monkeypatch, tmp_path):
 
     assert failed["ok"] is False
     assert "500" in failed["error"]
+
+
+# --------------------------------------------------------------------------- #
+# safe retry, re-auth, and truncation guards                                  #
+# --------------------------------------------------------------------------- #
+
+def test_post_is_not_retried_by_default(monkeypatch):
+    """A create/import POST may already have committed; a blind retry could duplicate it."""
+    portal = Portal()
+    calls = []
+
+    def fake_request(method, url, **kwargs):
+        calls.append(method)
+        return _Status(503)
+
+    monkeypatch.setattr(portal.session, "request", fake_request)
+    monkeypatch.setattr("portal.time.sleep", lambda *_: None)
+    try:
+        response = portal._request("POST", "rate-decks")
+    finally:
+        portal.session.close()
+
+    assert response.status_code == 503
+    assert calls == ["POST"]
+
+
+def test_create_recovers_a_deck_created_before_a_transient_error(monkeypatch):
+    """If the POST failed after the switch committed, reuse the deck found by name."""
+    import requests
+
+    portal = Portal()
+    monkeypatch.setattr(portal, "_request",
+                        lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError("reset")))
+    monkeypatch.setattr(portal, "find_deck_id", lambda name: 42)
+    try:
+        result = portal.create_rate_deck("BTCL TNT 11/14/2026")
+    finally:
+        portal.session.close()
+
+    assert result["id"] == 42
+    assert result["recovered"] is True
+
+
+def test_request_reauthenticates_once_on_401(monkeypatch):
+    portal = Portal()
+    calls, logins = [], []
+
+    def fake_request(method, url, **kwargs):
+        calls.append(method)
+        return _Status(401 if len(calls) == 1 else 200)
+
+    monkeypatch.setattr(portal.session, "request", fake_request)
+    monkeypatch.setattr(portal, "login", lambda: logins.append(True) or {})
+    try:
+        response = portal._request("GET", "rate-decks")
+    finally:
+        portal.session.close()
+
+    assert response.status_code == 200
+    assert len(calls) == 2
+    assert logins == [True]
+
+
+def test_paginate_refuses_to_truncate_at_the_guard(monkeypatch):
+    portal = Portal()
+
+    def fake_request(method, path, **kwargs):
+        return _Response({"rate-decks": [{"id": i} for i in range(Portal.PAGE_SIZE)]})
+
+    monkeypatch.setattr(portal, "_request", fake_request)
+    try:
+        with pytest.raises(RuntimeError, match="50,000"):
+            portal._paginate("rate-decks", "rate-decks")
+    finally:
+        portal.session.close()
+
+
+def test_upload_post_is_attempted_once(monkeypatch, tmp_path):
+    """The import is insert-only; retrying the multipart POST could import twice."""
+    csv_file = tmp_path / "rates.csv"
+    csv_file.write_text("prefix\n1201200\n", encoding="utf-8")
+    portal = Portal()
+    calls = []
+
+    def fake_post(*args, **kwargs):
+        calls.append(True)
+        return _JsonResponse({"detail": "unavailable"}, status=503)
+
+    monkeypatch.setattr(portal.session, "post", fake_post)
+    try:
+        result = portal.upload_rate_deck(199, csv_file)
+    finally:
+        portal.session.close()
+
+    assert result["ok"] is False
+    assert len(calls) == 1
+
+
+def test_upload_reports_an_errors_file(monkeypatch, tmp_path):
+    csv_file = tmp_path / "rates.csv"
+    csv_file.write_text("prefix\n1201200\n", encoding="utf-8")
+    portal = Portal()
+    monkeypatch.setattr(portal.session, "post",
+                        lambda *a, **k: _JsonResponse({"id": "job1"}, status=202))
+    monkeypatch.setattr(
+        portal, "_request",
+        lambda *a, **k: _JsonResponse({
+            "state": "done",
+            "result": {"imported": 1, "errors": 1},
+            "has_errors_file": True,
+        }),
+    )
+    try:
+        result = portal.upload_rate_deck(199, csv_file)
+    finally:
+        portal.session.close()
+
+    assert result["ok"] is False
+    assert result["has_errors_file"] is True
 

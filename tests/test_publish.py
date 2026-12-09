@@ -29,16 +29,20 @@ def teardown_function():
 class FakePortal:
     """Records writes; every behaviour can be overridden per test."""
 
-    def __init__(self, existing=None, upload_ok=True, delete_ok=True):
+    def __init__(self, existing=None, upload_ok=True, delete_ok=True, rate_count=0):
         self.existing = existing
         self.upload_ok = upload_ok
         self.delete_ok = delete_ok
+        self.rate_count = rate_count
         self.created = []
         self.uploaded = []
         self.deleted = []
 
     def find_deck_id(self, name):
         return self.existing
+
+    def get_deck(self, deck_id):
+        return {"id": deck_id, "enabled": True, "rate_count": self.rate_count}
 
     def create_rate_deck(self, name, *, description="", lrn_billing=True, **_):
         self.created.append({"name": name, "description": description, "lrn": lrn_billing})
@@ -154,6 +158,42 @@ def test_reuse_uploads_into_the_existing_deck_without_creating(tmp_path, capsys)
     assert "already exists (id 42)" in capsys.readouterr().out
 
 
+def test_reusing_a_non_empty_deck_warns_about_duplicate_rows(tmp_path, capsys):
+    portal = FakePortal(existing=42, rate_count=100)
+
+    code = run(portal, conversion(tmp_path), reply="r")
+
+    assert code == 0
+    assert portal.created == []
+    out = capsys.readouterr().out
+    assert "already holds 100" in out
+    assert "duplicate" in out
+
+
+def test_reusing_a_non_empty_deck_can_be_aborted(tmp_path):
+    portal = FakePortal(existing=42, rate_count=100)
+
+    code = run(portal, conversion(tmp_path), reply="a")
+
+    assert code == 0
+    assert portal.created == [] and portal.uploaded == []
+
+
+def test_non_interactive_reuse_of_a_non_empty_deck_aborts(tmp_path, capsys):
+    from domain import MissingInput
+
+    def no_human(_question):
+        raise MissingInput("not interactive")
+
+    portal = FakePortal(existing=42, rate_count=100)
+    result = publish(portal, deck_name="D", carrier_name="C", trunk_name="T",
+                     conversion=conversion(tmp_path), ask=no_human)
+
+    assert result.exit_code == 0
+    assert portal.created == [] and portal.uploaded == []
+    assert "nobody can confirm" in capsys.readouterr().out
+
+
 def test_reuse_accepts_the_word_reuse(tmp_path):
     portal = FakePortal(existing=42)
 
@@ -210,6 +250,44 @@ def test_upload_failure_leaves_a_reused_deck_alone(tmp_path):
     run(portal, conversion(tmp_path), reply="r")
 
     assert portal.deleted == []
+
+
+def test_a_later_file_failure_keeps_a_created_deck_with_landed_rows(tmp_path, monkeypatch, capsys):
+    """Deleting the deck would destroy the first file's rates and the evidence of the failure."""
+    portal = FakePortal()
+
+    def upload(deck_id, path):
+        if pathlib.Path(path).name == "two.converted.csv":
+            return {"ok": False, "error": "boom"}
+        return {"ok": True, "imported": _data_rows(path), "errors": 0}
+
+    monkeypatch.setattr(portal, "upload_rate_deck", upload)
+    result = publish(
+        portal, deck_name="D", carrier_name="C", trunk_name="T",
+        conversion=conversion(tmp_path, names=("one.converted.csv", "two.converted.csv")),
+        ask=answer("r"),
+    )
+
+    assert result.exit_code == 1
+    assert result.partial is True
+    assert portal.deleted == []
+    assert "was kept" in capsys.readouterr().out
+
+
+def test_a_multi_file_failure_with_no_rows_landed_deletes_the_deck(tmp_path, monkeypatch):
+    portal = FakePortal()
+    monkeypatch.setattr(portal, "upload_rate_deck",
+                        lambda deck_id, path: {"ok": False, "error": "boom"})
+
+    result = publish(
+        portal, deck_name="D", carrier_name="C", trunk_name="T",
+        conversion=conversion(tmp_path, names=("one.converted.csv", "two.converted.csv")),
+        ask=answer("r"),
+    )
+
+    assert result.exit_code == 1
+    assert result.partial is False
+    assert portal.deleted == [199]
 
 
 def test_orphan_warning_when_the_deck_could_not_be_deleted(tmp_path, capsys):

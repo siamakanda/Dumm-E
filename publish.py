@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import requests
 
 import config
+from domain import MissingInput
 from prompting import ask_choice
 from ui import INDENT, console
 
@@ -39,10 +40,11 @@ class PublishResult:
 
 @dataclass
 class _UploadOutcome:
-    """How the uploads went: hard failures, and files that landed incomplete."""
+    """How the uploads went: hard failures, incomplete files, and rows that actually landed."""
 
     failures: int = 0
     partial: int = 0
+    imported_rows: int = 0
 
     @property
     def clean(self) -> bool:
@@ -69,9 +71,15 @@ def publish(portal, *, deck_name: str, carrier_name: str, trunk_name: str,
         console.blank()
         console.field("Result", console.red(f"finished with {outcome.failures} upload failure"
                                             f"{'s' * (outcome.failures != 1)}"))
-        if created:
+        if created and outcome.imported_rows == 0:
             remove_orphan(portal, deck_id, deck_name)
-        return PublishResult(1, deck_id, created, reload_pending=reload_pending)
+        elif created:
+            # Earlier files landed. Deleting the deck would destroy their rates and the evidence
+            # of the partial upload, exactly as the partial-import path deliberately avoids.
+            console.warn(f"deck {deck_id} was kept - {outcome.imported_rows:,} rate(s) from the "
+                         f"successful file(s) already landed")
+        return PublishResult(1, deck_id, created, partial=outcome.imported_rows > 0,
+                             reload_pending=reload_pending)
 
     if outcome.partial:
         # The switch said "ok" but took fewer rates than we sent. That is not success: the deck
@@ -98,16 +106,15 @@ def _reuse_or_create(portal, deck_name: str, carrier_name: str, trunk_name: str,
     existing = portal.find_deck_id(deck_name)
     if existing is not None:
         console.warn(f"deck '{deck_name}' already exists (id {existing})")
-        if callable(getattr(ask, "select", None)):
-            choice = ask_choice(
-                ask,
-                f"deck '{deck_name}' exists (id {existing}) - what now?",
-                ["Reuse it", "Abort"],
-            )
-            reuse = choice in ("Reuse it", "1")
-        else:
-            answer = ask(f"reuse deck {existing} for {file_count} file(s)? (r)euse / (a)bort")
-            reuse = str(answer).strip().lower() in ("r", "reuse")
+        existing_rows = _existing_rate_count(portal, existing)
+        if existing_rows:
+            console.warn(f"deck {existing} already holds {existing_rows:,} rate(s) - the import "
+                         f"inserts, so re-uploading duplicate prefixes will duplicate rows")
+        try:
+            reuse = _confirm_reuse(ask, deck_name, existing, file_count, existing_rows)
+        except MissingInput:
+            console.warn(f"deck {existing} already exists and nobody can confirm reuse - aborting")
+            return None
         if not reuse:
             return None
         console.field("Deck", console.bold(f"reusing {existing}"))
@@ -126,6 +133,33 @@ def _reuse_or_create(portal, deck_name: str, carrier_name: str, trunk_name: str,
     if pending:
         warn_reload_pending("deck")
     return deck_id, True, pending
+
+
+def _existing_rate_count(portal, deck_id: int) -> int | None:
+    """How many rates the existing deck holds, or ``None`` when the portal cannot tell us."""
+    getter = getattr(portal, "get_deck", None)
+    if not callable(getter):
+        return None
+    try:
+        return int(getter(deck_id).get("rate_count") or 0)
+    except (RuntimeError, requests.RequestException, AttributeError, TypeError, ValueError):
+        return None
+
+
+def _confirm_reuse(ask, deck_name: str, existing: int, file_count: int,
+                   existing_rows: int | None) -> bool:
+    """Ask whether to reuse; a non-empty deck needs an explicit 'reuse anyway'."""
+    non_empty = bool(existing_rows)
+    question = (f"deck '{deck_name}' exists (id {existing})"
+                + (f" with {existing_rows:,} rate(s)" if non_empty else "")
+                + " - what now?")
+    if callable(getattr(ask, "select", None)):
+        options = ["Reuse anyway", "Abort"] if non_empty else ["Reuse it", "Abort"]
+        choice = ask_choice(ask, question, options)
+        return choice in ("Reuse anyway", "Reuse it", "1")
+    hint = "(r)euse anyway / (a)bort" if non_empty else "(r)euse / (a)bort"
+    answer = ask(f"reuse deck {existing} for {file_count} file(s)? {hint}")
+    return str(answer).strip().lower() in ("r", "reuse", "reuse anyway", "y", "yes")
 
 
 def reload_not_pushed(response: dict) -> bool:
@@ -176,6 +210,7 @@ def _upload_all(portal, deck_id: int, paths: list[Path]) -> _UploadOutcome:
             console.fail(f"FAILED: {result.get('error') or result.get('state') or 'unknown error'}"
                          f" {console.dim(f'({path.name})')}")
             continue
+        outcome.imported_rows += int(result.get("imported") or 0)
         _verify(path, expected, result, outcome)
     return outcome
 
@@ -187,8 +222,9 @@ def _verify(path: Path, expected: int | None, result: dict,
     errors = int(result.get("errors") or 0)
     if errors:
         outcome.partial += 1
+        note = " (an errors file is available on the switch)" if result.get("has_errors_file") else ""
         console.warn(f"{path.name} {console.dim(console.glyphs.dot)} "
-                     f"{errors:,} rate(s) rejected by the switch")
+                     f"{errors:,} rate(s) rejected by the switch{note}")
         return
     if expected is not None and imported != expected:
         outcome.partial += 1
@@ -212,11 +248,11 @@ def _count_rows(path: Path) -> int | None:
         # newline="" is required: universal-newline translation would split records before
         # csv.reader ever sees them, reintroducing the very bug this avoids.
         with open(path, encoding="utf-8", newline="") as handle:
-            records = [row for row in csv.reader(handle) if row]
+            records = sum(1 for row in csv.reader(handle) if row)
     except (OSError, UnicodeDecodeError, csv.Error):
         return None
     # A blank line is not a rate: the cleaner drops fully-blank rows, so the count must too.
-    return max(0, len(records) - 1)      # the header is not a rate
+    return max(0, records - 1)           # the header is not a rate
 
 
 def store_response(response: dict) -> None:

@@ -44,29 +44,49 @@ class Portal:
     def _url(self, path: str) -> str:
         return f"{config.BASE_URL}/api/admin/v1/{path.lstrip('/')}"
 
-    def _request(self, method: str, path: str, **kwargs) -> requests.Response:
-        """HTTP call with a bounded retry for transient failures (5xx, connection, timeout)."""
+    @classmethod
+    def _retries_by_default(cls, method: str, retry: bool | None) -> bool:
+        """Whether a method is safe to repeat automatically.
+
+        GET/HEAD and idempotent writes can be retried; POST is not repeated by default. A
+        create or import POST may already have been committed before a 5xx reaches us, so a
+        blind retry can create a second deck or import the same rates twice.
+        """
+        if retry is not None:
+            return retry
+        return method.upper() in {"GET", "HEAD", "PUT", "DELETE", "PATCH"}
+
+    def _request(self, method: str, path: str, *, retry: bool | None = None,
+                 _reauth: bool = True, **kwargs) -> requests.Response:
+        """HTTP call with a bounded retry for safe methods (5xx, connection, timeout)."""
         timeout = kwargs.pop("timeout", 60)
         url = self._url(path)
+        attempts = self.RETRY_ATTEMPTS if self._retries_by_default(method, retry) else 1
         last_error: Exception | None = None
-        for attempt in range(self.RETRY_ATTEMPTS):
+        for attempt in range(attempts):
             try:
                 response = self.session.request(method, url, timeout=timeout, **kwargs)
             except requests.RequestException as exc:
                 last_error = exc
             else:
+                if response.status_code == 401 and _reauth and path.lstrip("/") != "session/login":
+                    # The session cookie expired. Re-authenticate once and replay this request;
+                    # a 401 means it was not applied, so even a POST is safe to repeat here.
+                    self.login()
+                    return self._request(method, path, retry=retry, _reauth=False,
+                                         timeout=timeout, **kwargs)
                 if response.status_code not in self.RETRY_STATUS:
                     return response
                 last_error = None
-                if attempt == self.RETRY_ATTEMPTS - 1:
+                if attempt == attempts - 1:
                     return response
-            if attempt < self.RETRY_ATTEMPTS - 1:
+            if attempt < attempts - 1:
                 time.sleep(0.5 * (2 ** attempt))
         raise last_error if last_error else RuntimeError(f"{method} {path} failed")
 
     def login(self) -> dict:
         response = self._request(
-            "POST", "session/login",
+            "POST", "session/login", retry=True, _reauth=False,
             json={"username": config.USERNAME, "password": config.PASSWORD},
         )
         if response.status_code != 200:
@@ -94,11 +114,18 @@ class Portal:
             body = self._json_body(self._request("GET", path, params=query), f"GET {path}")
             batch = body.get(key) or []
             items.extend(batch)
-            if len(batch) < self.PAGE_SIZE:
+            if not batch:
+                return items
+            # The response reports the limit it actually applied. If the server capped below
+            # our requested page size, a short page is not the end - keep walking.
+            reported_limit = int(body.get("limit") or self.PAGE_SIZE)
+            if len(batch) < reported_limit:
                 return items
             offset += len(batch)
-            if len(items) > 50_000:              # runaway guard
-                return items
+            if len(items) > 50_000:              # runaway guard: never truncate silently
+                raise RuntimeError(
+                    f"GET {path} returned more than 50,000 items - refusing to truncate; "
+                    "narrow the query or raise the guard")
 
     def list_carriers(self) -> list[dict]:
         return self._paginate("carriers", "carriers")
@@ -158,14 +185,39 @@ class Portal:
     def create_rate_deck(self, name: str, *, description: str = "", lrn_billing: bool = True,
                          deck_type: str = "carrier", currency: str = "USD",
                          mode: str = "npanxx", enabled: bool = True) -> dict:
-        """Create a deck and return the raw API response (``id``, ``name``, ``reload_pushed``)."""
-        response = self._request("POST", "rate-decks", json={
+        """Create a deck and return the raw API response (``id``, ``name``, ``reload_pushed``).
+
+        A create POST is never retried blindly. If the request failed transiently, the deck may
+        already exist; look it up by name and reuse that id rather than creating a duplicate.
+        """
+        payload = {
             "name": name, "type": deck_type, "currency": currency, "mode": mode,
             "description": description or name, "enabled": enabled, "lrn_billing": lrn_billing,
-        })
+        }
+        try:
+            response = self._request("POST", "rate-decks", retry=False, json=payload)
+        except requests.RequestException:
+            recovered = self._recover_created_deck(name)
+            if recovered is not None:
+                return recovered
+            raise
         if response.status_code not in (200, 201):
+            if response.status_code == 409 or response.status_code in self.RETRY_STATUS:
+                recovered = self._recover_created_deck(name)
+                if recovered is not None:
+                    return recovered
             raise RuntimeError(f"create deck failed ({response.status_code}): {response.text[:300]}")
         return response.json()
+
+    def _recover_created_deck(self, name: str) -> dict | None:
+        """The deck a failed create may have committed, found by its unique name."""
+        try:
+            existing = self.find_deck_id(name)
+        except (RuntimeError, requests.RequestException):
+            return None
+        if existing is None:
+            return None
+        return {"id": existing, "name": name, "reload_pushed": None, "recovered": True}
 
     def delete_rate_deck(self, deck_id: int) -> bool:
         """Delete a deck (used only to clean up a deck whose upload failed)."""
@@ -201,15 +253,18 @@ class Portal:
             except (requests.RequestException, RuntimeError) as exc:
                 return {"ok": False, "url": url, "deck_id": deck_id, "job_id": job_id, "error": str(exc)}
             state = current.get("state")
+            has_errors_file = bool(current.get("has_errors_file"))
             if state == "done":
                 result = current.get("result") or {}
                 errors = int(result.get("errors") or 0)
                 return {"ok": errors == 0, "url": url,
                         "deck_id": deck_id, "job_id": job_id,
-                        "imported": result.get("imported", 0), "errors": errors}
-            if state in ("failed", "cancelled"):
+                        "imported": result.get("imported", 0), "errors": errors,
+                        "has_errors_file": has_errors_file}
+            if state in ("failed", "cancelled", "error"):
                 return {"ok": False, "url": url, "deck_id": deck_id, "job_id": job_id,
-                        "state": state, "error": current.get("message", "")}
+                        "state": state, "error": current.get("message", ""),
+                        "has_errors_file": has_errors_file}
             time.sleep(2)
         return {"ok": False, "url": url, "deck_id": deck_id, "job_id": job_id,
                 "error": "import job timed out"}
