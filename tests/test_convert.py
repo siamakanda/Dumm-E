@@ -276,8 +276,73 @@ def test_cleaner_normalises_excel_numeric_cells():
     assert _cell("1201200.0") == "1201200"          # xlsx read as text
     assert _cell(0.0012) == "0.0012"
     assert _cell("1E-05") == "0.00001"
+    assert _cell("1e9999999") == "1e9999999"        # never expand a hostile exponent
     assert _cell(None) == ""
     assert _cell(float("nan")) == ""
+
+
+def test_a_hash_comment_with_header_words_is_not_a_header():
+    from cleaner import _split_header_and_rows
+
+    rows = [
+        ["# International rates", " effective 2026-11-01"],
+        ["# interstate rates", "effective 2026-11-01"],
+        ["Prefix", "Inter Rate", "Intra Rate"],
+        ["1201200", "0.001", "0.001"],
+    ]
+
+    header, data = _split_header_and_rows(rows)
+
+    assert header == ["Prefix", "Inter Rate", "Intra Rate"]
+    assert data == [["1201200", "0.001", "0.001"]]
+
+
+def test_a_hash_header_is_still_detected():
+    from cleaner import _split_header_and_rows
+
+    rows = [
+        ["# Code", "Interstate", "Intrastate", "Indeterminate",
+         "Destination", "EffectiveDateUTC"],
+        ["1201200", "0.001", "0.001", "0.001", "NANPA", "2026-11-01"],
+    ]
+
+    header, data = _split_header_and_rows(rows)
+
+    assert header[0] == "Code"
+    assert "EffectiveDateUTC" in header
+    assert data[0][0] == "1201200"
+
+
+def test_a_semicolon_delimited_csv_is_read(tmp_path):
+    path = tmp_path / "semicolon.csv"
+    path.write_text("Prefix;Inter Rate;Intra Rate\n1201200;0.001;0.001\n", encoding="utf-8")
+
+    frame = read_clean(path)
+
+    assert list(frame.columns) == ["Prefix", "Inter Rate", "Intra Rate"]
+    assert frame.iloc[0]["Prefix"] == "1201200"
+
+
+def test_a_tab_delimited_csv_is_read(tmp_path):
+    path = tmp_path / "tab.csv"
+    path.write_text("Prefix\tInter Rate\tIntra Rate\n1201200\t0.001\t0.001\n", encoding="utf-8")
+
+    frame = read_clean(path)
+
+    assert list(frame.columns) == ["Prefix", "Inter Rate", "Intra Rate"]
+    assert frame.iloc[0]["Prefix"] == "1201200"
+
+
+def test_a_zip_that_expands_too_large_is_refused(tmp_path, monkeypatch):
+    import cleaner
+
+    path = tmp_path / "huge.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("rates.csv", "Prefix,Inter Rate,Intra Rate\n1201200,0.001,0.001\n")
+    monkeypatch.setattr(cleaner, "MAX_ARCHIVE_BYTES", 10)
+
+    with pytest.raises(ValueError, match="above the 10-byte limit"):
+        read_clean(path)
 
 
 def test_cleaner_rejects_rows_with_extra_fields():

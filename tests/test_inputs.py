@@ -54,6 +54,13 @@ def test_scan_folder_only_returns_deck_files(tmp_path):
     assert found == ["deck.csv", "deck.xlsx", "deck.zip"]
 
 
+def test_scan_folder_ignores_apple_double_files(tmp_path):
+    (tmp_path / "rates.csv").write_text("x", encoding="utf-8")
+    (tmp_path / "._rates.csv").write_text("metadata", encoding="utf-8")
+
+    assert [p.name for p in scan_folder(tmp_path)] == ["rates.csv"]
+
+
 def test_scan_folder_is_sorted(tmp_path):
     for name in ("b.csv", "a.csv", "c.csv"):
         (tmp_path / name).write_text("x", encoding="utf-8")

@@ -38,11 +38,19 @@ _INTEGER_FLOAT = re.compile(r"-?\d+\.0+")
 _EXPONENT = re.compile(r"-?\d+(?:\.\d+)?[eE][+-]?\d+")
 
 # Tokens used to recognise a header row. Needed because Fractel writes its header as a '#' line.
+# Matching is on whole tokens, not substrings: "international" is not "inter".
 HEADER_TOKENS = (
-    "prefix", "dialcode", "dial code", "code", "npanxx",
+    "prefix", "dialcode", "dial code", "code", "npanxx", "1npanxx",
     "inter", "interstate", "intra", "intrastate", "indeterminate",
-    "destination", "name", "effective",
+    "destination", "name", "effective", "effectivedateutc",
 )
+# A real rate-deck header always names the prefix/code or the destination/name. Requiring one of
+# these anchors stops prose that happens to contain "interstate" and "effective" being a header.
+HEADER_ANCHORS = {"prefix", "dialcode", "code", "npanxx", "1npanxx",
+                  "destination", "name"}
+
+# A zip can declare an enormous uncompressed size. Reading it first would be the attack.
+MAX_ARCHIVE_BYTES = 250 * 1024 * 1024
 
 
 def _cell(value: object) -> str:
@@ -63,14 +71,23 @@ def _cell(value: object) -> str:
         text = text.split(".", 1)[0]
     elif _EXPONENT.fullmatch(text):
         try:
-            text = format(Decimal(text), "f")     # 1E-05 -> 0.00001
+            value = Decimal(text)
+            # 1E-05 is an Excel artefact and safe to expand. A hostile/corrupt 1e9999999 would
+            # expand to a giant string, so leave it as text and let the validator flag it.
+            if abs(value.as_tuple().exponent) <= 12:
+                text = format(value, "f")         # 1E-05 -> 0.00001
         except InvalidOperation:
             pass
     return text
 
 
 def _decode(raw: bytes) -> str:
-    """Decode a CSV byte string, refusing to guess when the result would be mojibake."""
+    """Best-effort decode of UTF-8/UTF-16 or a legacy single-byte encoding.
+
+    This cannot detect every legacy encoding: cp1252 and latin-1 decode almost any byte string,
+    so an unrecognised encoding may still appear as mojibake. It refuses NUL-containing text
+    (usually UTF-16/GBK without a BOM) rather than silently accepting it.
+    """
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         return raw.decode("utf-16")
     for encoding in ("utf-8-sig", "cp1252", "latin-1"):
@@ -84,9 +101,34 @@ def _decode(raw: bytes) -> str:
     raise ValueError("file is not UTF-8/UTF-16/Windows-1252 - check the encoding before uploading")
 
 
+def _guess_delimiter(text: str) -> str:
+    """Pick comma, semicolon or tab, but only when the file is unambiguous about it.
+
+    A candidate must produce at least two fields on every sampled record and a consistent field
+    count; the candidate covering the most records wins. Comma remains the tie-breaker, so an
+    ordinary CSV is never re-read as something exotic.
+    """
+    best, best_score = ",", 0
+    for candidate in (",", ";", "\t"):
+        try:
+            reader = csv.reader(io.StringIO(text), delimiter=candidate)
+            rows = [row for _, row in zip(range(20), reader) if row]
+        except csv.Error:
+            continue
+        if not rows or any(len(row) < 2 for row in rows):
+            continue
+        counts = [len(row) for row in rows]
+        common = max(set(counts), key=counts.count)
+        score = counts.count(common)
+        if score > best_score:
+            best, best_score = candidate, score
+    return best
+
+
 def _rows_from_csv(raw: bytes) -> list[list[str]]:
     text = _decode(raw)
-    return [[_cell(c) for c in row] for row in csv.reader(io.StringIO(text))]
+    delimiter = _guess_delimiter(text)
+    return [[_cell(c) for c in row] for row in csv.reader(io.StringIO(text), delimiter=delimiter)]
 
 
 def _rows_from_excel(raw: bytes, pick: "Chooser | None" = None) -> list[list[str]]:
@@ -136,6 +178,11 @@ def _rows_from_zip(path: Path, pick: "Chooser | None" = None) -> list[list[str]]
             members = [m for m in zf.namelist() if _is_usable_zip_member(m)]
             if not members:
                 raise ValueError(f"{path.name}: no CSV/XLSX file found inside the zip")
+            total = sum(zf.getinfo(member).file_size for member in members)
+            if total > MAX_ARCHIVE_BYTES:
+                raise ValueError(
+                    f"{path.name}: archive expands to {total:,} bytes, above the "
+                    f"{MAX_ARCHIVE_BYTES:,}-byte limit")
             chosen = members[0] if len(members) == 1 else _choose("file in the zip", members, pick)
             return _rows_from_bytes(zf.read(chosen), chosen, pick)
     except zipfile.BadZipFile as exc:
@@ -164,8 +211,18 @@ def _choose(what: str, candidates: list[str], pick: "Chooser | None") -> str:
 
 
 def _looks_like_header(fields: list[str]) -> bool:
-    joined = " ".join(f.lower() for f in fields)
-    return sum(token in joined for token in HEADER_TOKENS) >= 2
+    """True for a real header row, not a comment that happens to contain header-ish words."""
+    if len(fields) < 2:
+        return False
+    tokens = {
+        token
+        for field in fields
+        for token in re.split(r"[^a-z0-9]+", str(field).lower())
+        if token
+    }
+    if not (tokens & HEADER_ANCHORS):
+        return False
+    return sum(token in tokens for token in HEADER_TOKENS) >= 2
 
 
 def _split_header_and_rows(rows: list[list[str]]) -> tuple[list[str], list[list[str]]]:

@@ -19,6 +19,7 @@ def scan_folder(folder: Path) -> list[Path]:
     return sorted(
         p for p in folder.iterdir()
         if p.is_file() and p.suffix.lower() in INPUT_SUFFIXES
+        and not p.name.startswith("._")       # macOS AppleDouble metadata, not a deck
     )
 
 
