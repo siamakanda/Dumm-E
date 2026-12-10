@@ -27,6 +27,11 @@ Dumm-E CLI automates exactly this, and nothing more:
    A completed assignment can be **rolled back** from the panel, restoring the trunk's prior deck.
    Failed assignments are listed in the Status panel and can be retried, so a silent failure is
    impossible.
+7. **Windows lifecycle:** closing the TUI leaves a system-tray daemon alive (Open Control Panel /
+   Run Due Assignments / Quit Dumm-E). The TUI or tray holds `data/session.lock`; the scheduled
+   worker (`--run-scheduled`) must skip when neither is alive. Tray → Quit shuts the background
+   worker down. Windows is the production target; the worker only runs while the machine is logged
+   in.
 
 There is **no email reader, no LLM, no web UI**. Dumm-E CLI stops after upload plus the optional
 scheduled assignment described above.

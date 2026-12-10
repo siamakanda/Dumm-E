@@ -1293,6 +1293,7 @@ def test_a_done_job_that_was_already_rolled_back_offers_nothing():
     ["--list-assignments"],
     ["--test-worker"],
     ["--status"],
+    ["--tray"],
     ["--install-scheduler"],
     ["--remove-scheduler"],
     ["--cancel-assignment", "3"],
@@ -1439,6 +1440,19 @@ def test_version_is_not_treated_as_a_conversion_run():
 
 def _worker_lines(captured):
     return [line for line in captured.splitlines() if line.strip()]
+
+
+def test_the_worker_skips_without_an_active_tui_or_tray(monkeypatch, capsys):
+    monkeypatch.setattr("session_lock.is_held", lambda _path: False)
+    monkeypatch.setattr(dumm_e, "Portal",
+                        lambda: (_ for _ in ()).throw(AssertionError("no portal")))
+
+    code = dumm_e.main(["--run-scheduled"])
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "skipped" in out
+    assert "no active TUI/tray" in out
 
 
 def test_the_worker_run_is_one_timestamped_line(monkeypatch, capsys):

@@ -27,6 +27,7 @@ import requests
 import config
 import panel
 import scheduler
+import session_lock
 import setup_check
 import state
 import worker_check
@@ -115,6 +116,11 @@ def main(argv: list[str] | None = None) -> int:
         # A monitoring probe: plain lines, no banner, no prompt, no portal login.
         return _status()
 
+    if args.tray:
+        from tray import run as run_tray
+
+        return run_tray()
+
     ask = _make_ask()
 
     if args.menu or _wants_menu(argv):
@@ -168,7 +174,7 @@ def _is_interactive_conversion(args: argparse.Namespace) -> bool:
     """The one path that cannot work without credentials."""
     return not any((args.install_scheduler, args.remove_scheduler, args.list_assignments,
                     args.cancel_assignment is not None, args.run_scheduled, args.test_worker,
-                    args.version, args.status, args.dry_run))
+                    args.version, args.status, args.tray, args.dry_run))
 
 
 def _paint_setup() -> None:
@@ -265,7 +271,20 @@ def _open_folder_available() -> bool:
 
 
 def _menu(ask) -> int:
-    """Interactive control panel: run an action, then come back to a freshly painted screen."""
+    """Run the control panel under the session lock, then hand off to the tray on Windows."""
+    lock = session_lock.SessionLock(config.SESSION_LOCK)
+    if not lock.acquire():
+        console.error("Dumm-E is already running in the tray or another control panel")
+        return 2
+    try:
+        return _menu_loop(ask)
+    finally:
+        lock.release()
+        _start_tray()
+
+
+def _menu_loop(ask) -> int:
+    """The panel loop itself; ``_menu`` owns the session lock around this."""
     _invalidate_state()
     while True:
         try:
@@ -301,6 +320,24 @@ def _menu(ask) -> int:
             console.blank()
             console.error(str(exc))
             console.pause()
+
+
+def _start_tray() -> None:
+    """Windows only: keep the worker alive with a tray icon after the panel closes."""
+    if os.name != "nt" or os.environ.get("DUMME_NO_TRAY"):
+        return
+    if not (sys.stdin and sys.stdin.isatty()):
+        return
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    exe = str(pythonw if pythonw.exists() else sys.executable)
+    subprocess.Popen(
+        [exe, str(config.ROOT / "dumm_e.py"), "--tray"],
+        cwd=str(config.ROOT),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
 
 
 # The snapshot is a couple of hundred milliseconds of real work (a subprocess, a schema check and
@@ -688,6 +725,11 @@ def _status() -> int:
         return 1
     level, message = scheduler.worker_health(status)
     console.line(f"Worker: {message}")
+    try:
+        active = session_lock.is_held(config.SESSION_LOCK)
+    except OSError:
+        active = False
+    console.line(f"Session: {'active' if active else 'not running'}")
     if status:
         if status.get("next_run"):
             console.line(f"Next run: {display_local(status['next_run'])}")
@@ -826,6 +868,9 @@ def _run_scheduled_logged() -> int:
     timestamp and a result on one line beat a box that repeats identically forever.
     """
     stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if not session_lock.is_held(config.SESSION_LOCK):
+        console.line(f"{stamp}  skipped  no active TUI/tray session")
+        return 0
     try:
         with Portal() as portal:
             results = run_due(portal)
@@ -974,6 +1019,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="self-check the worker (scheduler, schedule, queue, login) and exit")
     parser.add_argument("--status", action="store_true",
                         help="print worker health and next run, then exit")
+    parser.add_argument("--tray", action="store_true",
+                        help="keep the Windows worker alive with a system-tray icon")
     parser.add_argument("--version", action="store_true",
                         help="print the version and exit")
     parser.add_argument("--menu", action="store_true",

@@ -30,4 +30,10 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "ASSIGNMENTS_AUDIT", tmp_path / "assignments.jsonl")
     # UI state and credentials must never touch the real files.
     monkeypatch.setattr(config, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(config, "SESSION_LOCK", tmp_path / "session.lock")
     monkeypatch.setattr(config, "ENV_FILE", tmp_path / ".env")
+    # Tests must never spawn a real Windows tray process.
+    monkeypatch.setenv("DUMME_NO_TRAY", "1")
+    # The worker tests exercise due assignment logic; let them behave as if a UI is alive.
+    # test_session_lock tests the real function through its direct import.
+    monkeypatch.setattr("session_lock.is_held", lambda _path: True)

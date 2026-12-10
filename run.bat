@@ -24,6 +24,11 @@ title Dumm-E CLI - rate deck converter
 "%PY%" dumm_e.py %*
 set "CODE=%ERRORLEVEL%"
 
+rem A clean TUI exit leaves the tray daemon running; do not hold the console open.
+if "%CODE%"=="0" (
+  endlocal
+  exit /b 0
+)
 echo.
 pause
 endlocal & exit /b %CODE%

@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-10 · branch `cli` · version `2.4.0` · **851 tests passing**
+**Last updated:** 2026-12-10 · branch `cli` · version `2.4.0` · **858 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 6,544 lines across 25 modules |
-| Tests | 8,805 lines, 851 tests, ~60 s |
+| Application | 6,820 lines across 27 modules |
+| Tests | 8,884 lines, 858 tests, ~57 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`) |
 | Storage | SQLite queue (`data/dumm_e.db`), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (systemd user timer) |
@@ -133,11 +133,16 @@ path to a temp directory, so tests cannot pollute real data.
 - A non-US Windows regional date format is reported as a locale problem, not “never ran”. Windows
   remains the interactive/dev target; the Linux VPS is the unattended worker.
 - **`--test-worker` / Worker Settings → Test Worker:** a read-only self-check covering scheduler
-  present, installed, enabled, survives logout, next run, interval matches, queue readable, and a
-  real portal login. Non-zero exit when anything fails, so it doubles as a health probe over SSH.
-- **`--status`:** a lighter, plain-line probe for scripts and SSH — health, next run and interval,
-  exit 0 only when the worker is healthy. Same read-only behaviour as `--test-worker` minus the
-  checks.
+  present, installed, enabled, survives logout, next run, interval matches, Windows launcher
+  present, an active TUI/tray session, queue readable, and a real portal login. Non-zero exit when
+  anything fails, so it doubles as a health probe over SSH.
+- **`--status`:** a lighter, plain-line probe for scripts and SSH — health, next run, interval and
+  whether a TUI/tray session is active; exit 0 only when the worker is healthy. Same read-only
+  behaviour as `--test-worker` minus the checks.
+- **Windows tray lifecycle:** closing the panel starts a tray icon. The tray holds
+  `data/session.lock`; `--run-scheduled` skips (`skipped no active TUI/tray session`) when neither
+  the panel nor the tray is alive. Tray → Quit stops the background worker; Tray → Open Control
+  Panel hands the lock back to the panel.
 
 ### 2.6 The interface (`ui.py`, `prompting.py`, `dumm_e.py`, `report.py`)
 
@@ -286,7 +291,7 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 851 passed
+python -m pytest -q                  # 858 passed
 python dumm_e.py --version           # Dumm-E CLI 2.4.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands

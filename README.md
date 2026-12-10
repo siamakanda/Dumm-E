@@ -177,6 +177,7 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--dry-run` | convert, validate and write, then stop before creating a deck; no portal side effect |
 | `--version` | print the version and exit (plain one line, no banner) |
 | `--status` | print worker health, next run and interval, then exit (0 healthy / 1 unhealthy) |
+| `--tray` | Windows: stay alive with a system-tray icon and hold the worker session lock |
 | `--run-scheduled` | worker mode: assign every due deck and exit (for Task Scheduler / cron) |
 | `--test-worker` | self-check the worker (scheduler, schedule, queue, login) and exit |
 | `--list-assignments` | show scheduled assignments and exit |
@@ -332,11 +333,23 @@ green even when every run is failing.
 
 ### Windows
 
-The task is registered **interactive only**, so it runs while you are logged in — fine on a machine
-that stays logged in, but **not** the recommended unattended worker. Use the Linux VPS for
-unattended operation. The Task Scheduler output parser expects the **English (United States)**
-regional date/time format; on another Windows locale, `--status` / `--test-worker` reports that it
-cannot read the scheduler's timestamps.
+Windows is the supported production target here. The Task Scheduler task is registered
+**interactive only**, so the machine must stay logged in; that is the intended deployment.
+
+Closing the control panel starts a **system-tray icon**. The tray process holds a session lock,
+keeps the scheduled worker eligible, and offers:
+
+- **Open Control Panel**
+- **Run Due Assignments**
+- **Quit Dumm-E** — stops the tray and releases the session lock
+
+Scheduled runs are gated by that lock: `--run-scheduled` skips with
+`skipped no active TUI/tray session` when neither the panel nor the tray is alive. Closing the
+tray therefore shuts the background worker down; it does not keep assigning decks.
+
+The Task Scheduler output parser expects the **English (United States)** regional date/time
+format; on another Windows locale, `--status` / `--test-worker` reports that it cannot read the
+scheduler's timestamps.
 
 ### Linux (systemd)
 
@@ -489,6 +502,8 @@ worker.py       the due worker (assigns decks, retries, audits)
 scheduler.py      install/remove the worker at a chosen interval (any platform)
 worker_schedule.py  interval -> schtasks args / systemd OnCalendar
 worker_check.py     the read-only self-check behind --test-worker
+session_lock.py     one lock held by the TUI/tray; gates scheduled runs
+tray.py             Windows system-tray daemon (Open panel / Run Due / Quit)
 setup_check.py      cold-start gate: credentials + inbox, checked before any prompt
 systemd_timer.py  the Linux half: systemd user service + timer units
 state.py        last-used choices (data/state.json)

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import assignments
 import config
 import scheduler
+import session_lock
 import worker_schedule
 
 OK = "ok"
@@ -35,9 +36,22 @@ def run(portal_factory=None) -> list[Check]:
     status = scheduler.task_status()
     checks = _scheduler_checks(status)
     checks.extend(_schedule_checks(status))
+    checks.append(_session_check())
     checks.extend(_queue_checks())
     checks.extend(_portal_checks(portal_factory))
     return checks
+
+
+def _session_check() -> Check:
+    """The scheduled worker now runs only while a TUI/tray owns the session lock."""
+    try:
+        active = session_lock.is_held(config.SESSION_LOCK)
+    except Exception:  # noqa: BLE001 - a lock probe must not crash the self-check
+        active = False
+    if active:
+        return Check("Session", OK, "the TUI/tray is alive")
+    return Check("Session", WARN,
+                 "no TUI/tray is running - scheduled assignment runs will be skipped")
 
 
 def failures(checks: list[Check]) -> list[Check]:
