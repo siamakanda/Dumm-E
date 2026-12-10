@@ -184,6 +184,17 @@ path to a temp directory, so tests cannot pollute real data.
 
 ---
 
+### 2.8 Live Windows acceptance (2026-12-10)
+
+- `--dry-run` on the BLC fixture: 5 rows, preview, past-date warning, no portal write.
+- Live upload to **BTCL TNT TRUNK** only: created deck **248** `BTCL TNT 12/31/2027`,
+  imported 2/2 rates, assigned the trunk from its previous deck **246**, rolled back to 246, then
+  deleted deck 248. Trunk ended back on 246.
+- Session lock: `--run-scheduled` logs `skipped no active TUI/tray session` with no panel/tray;
+  while the tray process is alive it runs normally. Tray process start/stop held and released
+  `data/session.lock` correctly.
+- Closing the panel spawns the tray daemon; `run.bat` no longer pauses on a clean TUI exit.
+
 ## 3. What is left
 
 ### 3.1 Known gaps, in priority order
