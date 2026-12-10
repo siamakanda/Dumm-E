@@ -61,7 +61,8 @@ def test_install_registers_the_worker(monkeypatch):
 
     assert calls[0][:3] == ["schtasks", "/Create", "/F"]
     assert scheduler.TASK_NAME in calls[0]
-    assert calls[0][-1].endswith("run.bat\" --run-scheduled")
+    assert calls[0][-1].startswith("wscript.exe ")
+    assert calls[0][-1].endswith('run-hidden.vbs"')
 
 
 def test_install_uses_the_chosen_interval(monkeypatch):
@@ -93,6 +94,15 @@ def test_install_refuses_when_run_bat_is_missing(monkeypatch, tmp_path):
     monkeypatch.setattr(scheduler, "ROOT", tmp_path)
 
     with pytest.raises(RuntimeError, match="run.bat"):
+        scheduler.install()
+
+
+def test_install_refuses_when_the_windowless_launcher_is_missing(monkeypatch, tmp_path):
+    monkeypatch.setattr(scheduler.os, "name", "nt")
+    (tmp_path / "run.bat").write_text("")
+    monkeypatch.setattr(scheduler, "ROOT", tmp_path)
+
+    with pytest.raises(RuntimeError, match="run-hidden.vbs"):
         scheduler.install()
 
 

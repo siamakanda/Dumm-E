@@ -2,7 +2,7 @@
 
 Two backends behind one interface, so the control panel and the CLI never branch on OS:
 
-    Windows  ``schtasks``            -> ``run.bat --run-scheduled``
+    Windows  ``schtasks``            -> ``run-hidden.vbs`` -> ``run.bat --run-scheduled``
     Linux    systemd user timer      -> ``dumm_e.py --run-scheduled`` (see ``systemd_timer.py``)
 
 Both accept the same configurable interval (see ``worker_schedule.py``), defaulting to whatever
@@ -179,12 +179,17 @@ def install(interval_minutes: int | None = None) -> None:
     worker_path = ROOT / "run.bat"
     if not worker_path.is_file():
         raise RuntimeError(f"{worker_path} is missing - restore the launcher, then install again")
-    worker = str(worker_path)
+    # Point the task at the windowless launcher, not run.bat: an interactive-logon task
+    # that runs a batch file flashes a cmd.exe window on every tick. wscript.exe has no
+    # console, and run-hidden.vbs hides the cmd.exe it starts.
+    launcher = ROOT / "run-hidden.vbs"
+    if not launcher.is_file():
+        raise RuntimeError(f"{launcher} is missing - restore the windowless launcher, then install again")
     result = _run([
         "schtasks", "/Create", "/F", "/TN", TASK_NAME,
         *worker_schedule.schtasks_args(minutes),
         "/ST", "00:00",
-        "/TR", f'"{worker}" --run-scheduled',
+        "/TR", f'wscript.exe "{launcher}"',
     ])
     if result.returncode != 0:
         raise RuntimeError(_message(result) or "could not install the scheduled task")
