@@ -57,6 +57,12 @@ def _scheduler_checks(status: dict | None) -> list[Check]:
         return [Check("Scheduler", FAIL,
                       "no scheduler on this host - use cron or install systemd")]
     checks = [Check("Scheduler", OK, _backend_detail(backend))]
+    if backend == "windows":
+        launcher = scheduler.ROOT / "run.bat"
+        checks.append(Check(
+            "Launcher", OK if launcher.is_file() else FAIL,
+            f"found {launcher}" if launcher.is_file()
+            else f"missing {launcher} - restore it or reinstall the worker"))
     if status is None:
         checks.append(Check("Installed", WARN, "the scheduler did not answer"))
         return checks

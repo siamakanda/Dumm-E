@@ -88,6 +88,14 @@ def test_install_saves_the_interval_for_the_panel(monkeypatch):
     assert saved == [("worker_interval", 30)]
 
 
+def test_install_refuses_when_run_bat_is_missing(monkeypatch, tmp_path):
+    monkeypatch.setattr(scheduler.os, "name", "nt")
+    monkeypatch.setattr(scheduler, "ROOT", tmp_path)
+
+    with pytest.raises(RuntimeError, match="run.bat"):
+        scheduler.install()
+
+
 def test_install_failure_raises(monkeypatch):
     monkeypatch.setattr(scheduler.os, "name", "nt")
     monkeypatch.setattr(scheduler, "_run", lambda _args: _Result(1, stderr="denied"))
@@ -434,6 +442,19 @@ def test_a_successful_run_is_still_ok(monkeypatch):
 
     assert level == "ok"
     assert "ran" in message
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("0", 0),
+    ("1", 1),
+    ("-2147020576", -2147020576),
+    ("0x0", 0),
+    ("0x41301", 267009),
+    ("", None),
+    ("N/A", None),
+])
+def test_result_code_parses_decimal_and_hex(raw, expected):
+    assert scheduler._result_code(raw) == expected
 
 
 @pytest.mark.parametrize("code,expected", [

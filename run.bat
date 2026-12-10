@@ -13,6 +13,9 @@ if /I "%~1"=="--run-scheduled" goto :worker
 "%PY%" --version >nul 2>&1
 if errorlevel 1 goto :nopython
 
+"%PY%" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+if errorlevel 1 goto :nopython
+
 "%PY%" -c "import pandas, openpyxl, requests, dotenv" >nul 2>&1
 if errorlevel 1 goto :nodeps
 

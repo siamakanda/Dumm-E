@@ -12,6 +12,7 @@ from dates import require_date
 from prompting import (
     _decode_posix_key,
     _input_with_default,
+    _read_key_windows,
     _select_many,
     _select_with_keys,
     ask_many,
@@ -685,3 +686,34 @@ def test_posix_delete_sequence():
 def test_posix_plain_key_uses_the_common_mapping():
     assert _decode_posix_key(_bytes(), _ready, "\r") == "ENTER"
     assert _decode_posix_key(_bytes(), _ready, "\x03") == "CTRL_C"
+
+
+# --- Windows console key decoding ------------------------------------------
+
+class _Msvcrt:
+    def __init__(self, chars):
+        self._chars = iter(chars)
+
+    def getwch(self):
+        return next(self._chars)
+
+
+def _windows_key(monkeypatch, *chars):
+    monkeypatch.setitem(sys.modules, "msvcrt", _Msvcrt(chars))
+    return _read_key_windows()
+
+
+@pytest.mark.parametrize("chars,expected", [
+    (("\xe0", "P"), "DOWN"),
+    (("\xe0", "H"), "UP"),
+    (("\xe0", "K"), "LEFT"),
+    (("\xe0", "M"), "RIGHT"),
+    (("\x00", "G"), "HOME"),
+    (("\x00", "O"), "END"),
+    (("\xe0", "S"), "DELETE"),
+    (("\r",), "ENTER"),
+    (("\x03",), "CTRL_C"),
+    (("q",), "q"),
+])
+def test_windows_console_keys(monkeypatch, chars, expected):
+    assert _windows_key(monkeypatch, *chars) == expected

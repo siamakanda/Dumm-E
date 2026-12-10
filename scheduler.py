@@ -75,7 +75,7 @@ def task_status() -> dict | None:
         "installed": True,
         "enabled": state_text == "enabled",
         "last_run": last_run,
-        "last_result": int(code) if code.lstrip("-").isdigit() else None,
+        "last_result": _result_code(code),
         "next_run": next_run,
         "interactive_only": "interactive" in fields.get("Logon Mode", "").lower(),
         "interval_minutes": _schtasks_interval(fields),
@@ -132,6 +132,19 @@ def _split_field(line: str) -> tuple[str, str, str]:
     return line.partition(":")
 
 
+def _result_code(value: str) -> int | None:
+    """Parse ``Last Result`` whether schtasks prints decimal or ``0x...``."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.lower().startswith("0x"):
+        try:
+            return int(text, 16)
+        except ValueError:
+            return None
+    return int(text) if text.lstrip("-").isdigit() else None
+
+
 def _timestamp(value: str) -> str | None:
     """``12/8/2026 12:00:01 AM`` -> ISO, or ``None`` for "N/A" / a non-US locale format.
 
@@ -163,7 +176,10 @@ def install(interval_minutes: int | None = None) -> None:
             "no scheduler on this host: install systemd, or add a crontab entry running "
             "`python dumm_e.py --run-scheduled`"
         )
-    worker = str(ROOT / "run.bat")
+    worker_path = ROOT / "run.bat"
+    if not worker_path.is_file():
+        raise RuntimeError(f"{worker_path} is missing - restore the launcher, then install again")
+    worker = str(worker_path)
     result = _run([
         "schtasks", "/Create", "/F", "/TN", TASK_NAME,
         *worker_schedule.schtasks_args(minutes),

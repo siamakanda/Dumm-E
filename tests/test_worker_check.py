@@ -89,6 +89,15 @@ def test_unsupported_scheduler_is_a_failure(monkeypatch):
     assert "cron" in checks["Scheduler"].detail
 
 
+def test_a_missing_windows_launcher_is_a_failure(healthy, tmp_path):
+    healthy.setattr(scheduler, "ROOT", tmp_path)
+
+    checks = _by_name(worker_check.run(portal_factory=_Portal))
+
+    assert checks["Launcher"].level == worker_check.FAIL
+    assert "run.bat" in checks["Launcher"].detail
+
+
 def test_not_installed_is_a_failure(healthy):
     healthy.setattr(scheduler, "task_status", lambda: _status(installed=False))
 
