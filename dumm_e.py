@@ -326,18 +326,21 @@ def _start_tray() -> None:
     """Windows only: keep the worker alive with a tray icon after the panel closes."""
     if os.name != "nt" or os.environ.get("DUMME_NO_TRAY"):
         return
-    if not (sys.stdin and sys.stdin.isatty()):
-        return
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     exe = str(pythonw if pythonw.exists() else sys.executable)
-    subprocess.Popen(
-        [exe, str(config.ROOT / "dumm_e.py"), "--tray"],
-        cwd=str(config.ROOT),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    try:
+        subprocess.Popen(
+            [exe, str(config.ROOT / "dumm_e.py"), "--tray"],
+            cwd=str(config.ROOT),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except OSError as exc:
+        from tray import _log
+
+        _log(f"could not start tray: {exc}")
 
 
 # The snapshot is a couple of hundred milliseconds of real work (a subprocess, a schema check and
