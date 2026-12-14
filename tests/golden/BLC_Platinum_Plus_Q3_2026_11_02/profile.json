@@ -1,0 +1,6 @@
+{
+  "input": "tests/fixtures/BLC_Platinum_Plus_Q3_2026_11_02.csv",
+  "init_duration": 12,
+  "increment": 6,
+  "effective_date": "2026-11-02"
+}

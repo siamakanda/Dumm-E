@@ -1,0 +1,6 @@
+{
+  "input": "tests/fixtures/Fractel-2026-11-01-CVDeluxe-Domestic.csv",
+  "init_duration": 12,
+  "increment": 6,
+  "effective_date": "2026-11-01"
+}

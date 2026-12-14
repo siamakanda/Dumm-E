@@ -1,0 +1,6 @@
+{
+  "input": "tests/fixtures/ANI_10_28_2026_rates.csv",
+  "init_duration": 12,
+  "increment": 6,
+  "effective_date": "2026-10-29"
+}

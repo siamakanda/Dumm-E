@@ -1,0 +1,6 @@
+{
+  "input": "tests/fixtures/DIAL WORLD  Prefix_6060 11_01_2026.csv",
+  "init_duration": 12,
+  "increment": 6,
+  "effective_date": "2026-11-01"
+}
