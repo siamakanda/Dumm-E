@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import requests
 
 import config
+import operations
 from domain import MissingInput
 from prompting import ask_choice
 from ui import INDENT, console
@@ -105,6 +106,10 @@ def publish(portal, *, deck_name: str, carrier_name: str, trunk_name: str,
 def _reuse_or_create(portal, deck_name: str, carrier_name: str, trunk_name: str,
                      ask: "Ask", file_count: int) -> tuple[int, bool, bool] | None:
     """``(deck_id, created, reload_pending)``, or ``None`` when the human aborts."""
+    resumed = _resume_interrupted_create(portal, deck_name)
+    if resumed is not None:
+        return resumed
+
     existing = portal.find_deck_id(deck_name)
     if existing is not None:
         console.warn(f"deck '{deck_name}' already exists (id {existing})")
@@ -122,11 +127,14 @@ def _reuse_or_create(portal, deck_name: str, carrier_name: str, trunk_name: str,
         console.field("Deck", console.bold(f"reusing {existing}"))
         return existing, False, False
 
+    operations.record("create_deck", deck_name, status="pending",
+                      request={"name": deck_name, "lrn_billing": True})
     response = portal.create_rate_deck(
         deck_name,
         description=carrier_name or trunk_name,
         lrn_billing=True,
     )
+    operations.record("create_deck", deck_name, status="done", response=response)
     deck_id = int(response["id"])
     store_response(response)
     console.ok(f"created deck {deck_id} {console.dim(console.glyphs.dot)} "
@@ -135,6 +143,27 @@ def _reuse_or_create(portal, deck_name: str, carrier_name: str, trunk_name: str,
     if pending:
         warn_reload_pending("deck")
     return deck_id, True, pending
+
+
+def _resume_interrupted_create(portal, deck_name: str) -> tuple[int, bool, bool] | None:
+    """Reuse a deck an earlier, crashed run created, so the retry makes no duplicate.
+
+    Only acts when the intent log has an unmatched ``pending`` create **and** the switch
+    really has a deck by that name - i.e. the create committed but the response was never
+    saved. In that case the deck is ours, so no reuse prompt is needed.
+    """
+    if operations.pending("create_deck", deck_name) is None:
+        return None
+    try:
+        existing = portal.find_deck_id(deck_name)
+    except (RuntimeError, requests.RequestException):
+        return None
+    if existing is None:
+        return None
+    operations.record("create_deck", deck_name, status="done",
+                      response={"id": existing, "recovered": True})
+    console.ok(f"resumed deck {existing} created by an interrupted run - not creating another")
+    return existing, True, False
 
 
 def _existing_rate_count(portal, deck_id: int) -> int | None:

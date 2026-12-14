@@ -28,6 +28,8 @@ def _isolated(monkeypatch, tmp_path):
     # The assignment queue and its audit log must never touch the real data/ dir.
     monkeypatch.setattr(config, "ASSIGNMENTS_DB", tmp_path / "dumm_e.db")
     monkeypatch.setattr(config, "ASSIGNMENTS_AUDIT", tmp_path / "assignments.jsonl")
+    # The create-deck intent log lives beside the queue, never in the real data/ dir.
+    monkeypatch.setattr(config, "OPERATIONS_LOG", tmp_path / "operations.jsonl")
     # UI state and credentials must never touch the real files.
     monkeypatch.setattr(config, "STATE_FILE", tmp_path / "state.json")
     monkeypatch.setattr(config, "SESSION_LOCK", tmp_path / "session.lock")
