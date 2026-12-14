@@ -13,6 +13,7 @@ from validator import (
     _check_effective_date,
     _check_formula_injection,
     _check_grace_time,
+    _check_high_rate,
     _check_int_fields,
     _check_prefixes,
     _check_rates,
@@ -296,3 +297,31 @@ def test_formula_injection_in_a_text_field_is_caught():
 
 def test_a_clean_deck_has_no_formula_issue():
     assert "formula_injection" not in codes(validate(deck()))
+
+
+# --- high rate warning (PROJECT_PLAN 4.4) -----------------------------------
+
+def test_a_rate_above_the_threshold_warns():
+    frame = deck(good_row(inter="0.60"))
+
+    issues = run_check(_check_high_rate, frame)
+
+    assert [issue.code for issue in issues] == ["high_rate"]
+    assert issues[0].level == "warn"
+    assert issues[0].rows == [0]
+
+
+def test_a_rate_at_the_threshold_is_not_high():
+    frame = deck(good_row(inter="0.50"))            # default MAX_RATE_WARN is 0.50; strict >
+
+    assert run_check(_check_high_rate, frame) == []
+
+
+def test_high_rate_threshold_is_configurable(monkeypatch):
+    monkeypatch.setattr("config.MAX_RATE_WARN", 1.0)
+
+    assert run_check(_check_high_rate, deck(good_row(inter="0.60"))) == []
+
+
+def test_a_normal_deck_has_no_high_rate_warning():
+    assert "high_rate" not in codes(validate(deck()))

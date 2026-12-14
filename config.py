@@ -55,6 +55,8 @@ SESSION_LOCK = DATA_DIR / "session.lock"
 PREFIX_COUNT_FULL_WARN = float(os.getenv("PREFIX_COUNT_FULL_WARN", "0.70"))
 # Hard ceiling on how many active-deck rows the diff will download before giving up.
 DIFF_MAX_ROWS = int(os.getenv("DIFF_MAX_ROWS", "1000000"))
+# A per-minute rate above this is almost certainly a typo or a wrong file (PROJECT_PLAN 4.4).
+MAX_RATE_WARN = float(os.getenv("MAX_RATE_WARN", "0.50"))
 
 # ---- create-deck intent log (PROJECT_PLAN I5) ----------------------------
 # Written before and after a deck create, so a process crash cannot lead to a duplicate deck.

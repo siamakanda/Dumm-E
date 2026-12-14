@@ -89,6 +89,7 @@ def validate(df: pd.DataFrame) -> list[Issue]:
 
     _check_prefixes(df, issues)
     _check_rates(df, issues)
+    _check_high_rate(df, issues)
     _check_int_fields(df, issues)
     _check_connect_fee(df, issues)
     _check_grace_time(df, issues)
@@ -155,6 +156,25 @@ def _check_rates(df: pd.DataFrame, issues: list[Issue]) -> None:
         if bad_values:
             issues.append(Issue("error", "bad_rate", f"{column} must be a number >= 0",
                                 _rows(values.isin(bad_values))))
+
+
+def _check_high_rate(df: pd.DataFrame, issues: list[Issue]) -> None:
+    """Warn on a per-minute rate above ``MAX_RATE_WARN`` - usually a typo or the wrong file."""
+    threshold = Decimal(str(config.MAX_RATE_WARN))
+    for column in RATE_COLUMNS:
+        if column not in df.columns:
+            continue
+        values = _text(df[column])
+        high = {value for value in pd.unique(values)
+                if (rate := _rate(value)) is not None
+                and rate.is_finite() and rate > threshold}
+        if high:
+            examples = ", ".join(sorted(high)[:3])
+            issues.append(Issue(
+                "warn", "high_rate",
+                f"{column} exceeds {format(threshold, 'f')}/min (e.g. {examples}) - "
+                f"usually a typo or the wrong file",
+                _rows(values.isin(high))))
 
 
 def _check_int_fields(df: pd.DataFrame, issues: list[Issue]) -> None:
