@@ -1,4 +1,5 @@
 """CLI tests for dumm_e: the portal is mocked, nothing touches the network."""
+import json
 import pathlib
 import sys
 
@@ -1423,6 +1424,48 @@ def test_status_returns_nonzero_when_the_worker_is_unhealthy(monkeypatch, capsys
 
     assert dumm_e.main(["--status"]) == 1
     assert "worker is down" in capsys.readouterr().out
+
+
+def test_status_json_is_one_machine_readable_object(monkeypatch, capsys):
+    monkeypatch.setattr(dumm_e.scheduler, "task_status", lambda: {
+        "installed": True, "enabled": True, "last_run": "2026-12-08T20:00:00",
+        "last_result": 0, "next_run": "2026-12-08T23:00:00",
+        "interactive_only": False, "interval_minutes": 60,
+    })
+    monkeypatch.setattr(dumm_e.scheduler, "worker_health", lambda _status: ("ok", "ran 1h ago"))
+
+    assert dumm_e.main(["--status", "--json"]) == 0
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["level"] == "ok"
+    assert payload["message"] == "ran 1h ago"
+    assert payload["installed"] is True and payload["enabled"] is True
+    assert payload["next_run"] == "2026-12-08T23:00:00"
+    assert payload["interval_minutes"] == 60
+    assert "next_run_local" in payload and "interval_label" in payload
+    assert isinstance(payload["session_active"], bool)
+
+
+def test_status_json_is_still_json_when_unhealthy(monkeypatch, capsys):
+    monkeypatch.setattr(dumm_e.scheduler, "task_status", lambda: None)
+    monkeypatch.setattr(dumm_e.scheduler, "worker_health",
+                        lambda _status: ("fail", "worker is down"))
+
+    assert dumm_e.main(["--status", "--json"]) == 1
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["level"] == "fail"
+
+
+def test_status_json_reports_a_check_failure(monkeypatch, capsys):
+    monkeypatch.setattr(dumm_e.scheduler, "task_status",
+                        lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    assert dumm_e.main(["--status", "--json"]) == 1
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["level"] == "fail"
+    assert "boom" in payload["message"]
 
 
 def test_version_works_without_credentials(monkeypatch, capsys):

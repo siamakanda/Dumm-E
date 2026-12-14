@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import os
 import shutil
 import sqlite3
@@ -113,8 +114,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.status:
-        # A monitoring probe: plain lines, no banner, no prompt, no portal login.
-        return _status()
+        # A monitoring probe: plain lines (or JSON), no banner, no prompt, no portal login.
+        return _status(as_json=args.json)
 
     if args.tray:
         from tray import run as run_tray
@@ -719,19 +720,32 @@ def _set_interval(ask) -> int:
     return 0
 
 
-def _status() -> int:
-    """A plain-language worker probe for scripts and SSH, without the panel or a login."""
+def _status(*, as_json: bool = False) -> int:
+    """A worker probe for scripts and SSH, without the panel or a login.
+
+    ``--json`` emits one machine-readable object for monitoring; the exit code is unchanged
+    (0 only when the worker is healthy).
+    """
     try:
         status = scheduler.task_status()
     except Exception as exc:  # noqa: BLE001 - a probe must never traceback
-        console.fail(f"status check failed: {console.reason(exc)}")
+        if as_json:
+            print(json.dumps({"level": "fail", "message": f"status check failed: {exc}"},
+                             ensure_ascii=False))
+        else:
+            console.fail(f"status check failed: {console.reason(exc)}")
         return 1
     level, message = scheduler.worker_health(status)
-    console.line(f"Worker: {message}")
     try:
         active = session_lock.is_held(config.SESSION_LOCK)
     except OSError:
         active = False
+
+    if as_json:
+        print(json.dumps(_status_payload(level, message, status, active), ensure_ascii=False))
+        return 0 if level == "ok" else 1
+
+    console.line(f"Worker: {message}")
     console.line(f"Session: {'active' if active else 'not running'}")
     if status:
         if status.get("next_run"):
@@ -739,6 +753,21 @@ def _status() -> int:
         if status.get("interval_minutes"):
             console.line(f"Interval: {worker_schedule.label(status['interval_minutes'])}")
     return 0 if level == "ok" else 1
+
+
+def _status_payload(level: str, message: str, status: dict | None, active: bool) -> dict:
+    """The JSON shape of ``--status``: stable keys, raw timestamps plus a local rendering."""
+    payload: dict = {"level": level, "message": message, "session_active": active}
+    if status:
+        for key in ("installed", "enabled", "last_run", "last_result", "next_run",
+                    "interval_minutes", "interactive_only", "locale_error"):
+            if key in status:
+                payload[key] = status[key]
+        if status.get("next_run"):
+            payload["next_run_local"] = display_local(status["next_run"])
+        if status.get("interval_minutes"):
+            payload["interval_label"] = worker_schedule.label(status["interval_minutes"])
+    return payload
 
 
 def _test_worker() -> int:
@@ -1065,6 +1094,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="self-check the worker (scheduler, schedule, queue, login) and exit")
     parser.add_argument("--status", action="store_true",
                         help="print worker health and next run, then exit")
+    parser.add_argument("--json", action="store_true",
+                        help="with --status, print one machine-readable JSON object")
     parser.add_argument("--tray", action="store_true",
                         help="keep the Windows worker alive with a system-tray icon")
     parser.add_argument("--version", action="store_true",
