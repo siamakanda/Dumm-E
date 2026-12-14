@@ -175,6 +175,7 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--assign-now` | assign the deck immediately after upload, no prompt |
 | `--no-assign` | stop after upload; never schedule an assignment |
 | `--dry-run` | convert, validate and write, then stop before creating a deck; no portal side effect |
+| `--no-diff` | skip the rate diff against the trunk's currently assigned deck |
 | `--version` | print the version and exit (plain one line, no banner) |
 | `--status` | print worker health, next run and interval, then exit (0 healthy / 1 unhealthy) |
 | `--tray` | Windows: stay alive with a system-tray icon and hold the worker session lock |
@@ -195,6 +196,18 @@ in to the portal:
 ```powershell
 python dumm_e.py "tests\fixtures\BLC_Platinum_Plus_Q3_2026_11_02.csv" --dry-run --trunk "BTCL TNT TRUNK"
 ```
+
+### Rate diff before upload
+
+Before creating a deck, Dumm-E reads the deck the trunk is **currently** assigned and compares the
+converted rates against it: how many prefixes are new, removed or changed, how many rates moved up
+or down, the largest moves, and what percentage of the active deck the new one covers. This turns a
+13,000-row file into a reviewable summary and catches a carrier sending the wrong file. The diff is
+read-only and advisory — if the active deck cannot be read the run warns and continues; `--no-diff`
+skips the download entirely.
+
+When the new deck covers less than `PREFIX_COUNT_FULL_WARN` (default 70%) of the active deck's
+prefixes, a `delta_as_full` warning asks whether a Delta is being uploaded as a full replacement.
 
 The deck is named `[Carrier Trunk] MM/DD/YYYY` — e.g. `BTCL TNT 11/14/2026` (a trailing
 `TRUNK` in the trunk name is dropped). The switch's deck-creation response
@@ -416,6 +429,18 @@ use cron:
   explicit `false` prints `the switch did not push a reload … the change may not be live yet` on
   both deck creation and assignment. It does not fail the run (the change *is* stored, and a re-run
   would duplicate the deck), but it is never silent.
+- **The new deck is diffed against the live one** — before upload, the converted rates are compared
+  with the deck the trunk is currently assigned: new/removed/changed prefixes, rate moves and the
+  coverage ratio. A deck covering less than 70% of the active one warns that a Delta may be replacing
+  a full deck. Read-only and advisory; never blocks a valid upload.
+- **The assignment is read back, not assumed** — after PATCHing a trunk the worker reads it back and
+  requires it to point at the intended deck; after a rollback it requires the restored deck. A silent
+  no-op on the switch fails the job instead of being reported as success.
+- **A crash cannot make a second deck** — a `pending` create intent is written to
+  `data/operations.jsonl` before the create call; a re-run that finds it plus a deck of that name
+  resumes the existing deck instead of creating another.
+- **Formula-injection cells are rejected** — a cell starting with `=`, `+`, `-` or `@` that is not a
+  number is a validation error, so a spreadsheet cannot execute uploaded content.
 - **Ambiguous files stop and ask** — a zip holding several CSVs, or a workbook with several sheets,
   is a question the file cannot answer. Interactively you pick; non-interactively the run stops and
   names every candidate instead of uploading whichever came first.

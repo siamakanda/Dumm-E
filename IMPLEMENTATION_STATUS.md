@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-10 · branch `cli` · version `2.4.0` · **858 tests passing**
+**Last updated:** 2026-12-14 · branch `main` · version `2.4.0` · **895 tests passing**
 
 ---
 
@@ -51,7 +51,7 @@ path to a temp directory, so tests cannot pollute real data.
   *original text* of the larger value.
 - Bare 6-digit NPANXX get `1` prepended; every other prefix is left alone for the validator to flag.
 - Rates stay **exact text** end to end — `0.0012` never round-trips through a float.
-- 7 `_check_*` functions emitting **15 distinct issue codes** (11 errors, 4 warnings):
+- 8 `_check_*` functions emitting **16 distinct issue codes** (12 errors, 4 warnings):
 
   | level | code | meaning |
   |---|---|---|
@@ -65,11 +65,15 @@ path to a temp directory, so tests cannot pollute real data.
   | error | `bad_int_field` | init/increment is not a positive integer |
   | error | `bad_connect_fee` | connect fee is not sane |
   | error | `bad_grace_time` | grace time is not sane |
+  | error | `formula_injection` | a cell starts with `= + - @` and is not a number |
   | error | `bad_effective_date` | the date does not parse |
   | warn | `prefix_length` | digits, but not 7 starting with `1` |
   | warn | `missing_effective_date` | no date in the file or from the human |
   | warn | `partial_effective_date` | some rows have a date and some do not |
   | warn | `past_effective_date` | the resolved date is before today |
+  | warn | `delta_as_full` | the new deck covers <70% of the active deck's prefixes |
+
+  (`delta_as_full` is added by the rate diff, not the pipeline's own pass.)
 
   Errors block the upload; warnings are printed and confirmed interactively.
 - Carrier date formats recognised: ISO, `%m/%d/%Y`, `%m/%d/%y`, `%m/%d/%Y %H:%M`, Fractel's
@@ -195,6 +199,25 @@ path to a temp directory, so tests cannot pollute real data.
   `data/session.lock` correctly.
 - Closing the panel spawns the tray daemon; `run.bat` no longer pauses on a clean TUI exit.
 
+### 2.9 PROJECT_PLAN safety invariants adopted (2026-12-14)
+
+`PROJECT_PLAN.md` (on `main`) describes a larger web/worker architecture and the email/LLM paths
+`AGENTS.md` rules out. Only its safety invariants that fit the CLI were adopted; `AGENTS.md` remains
+the source of truth.
+
+| Invariant | Implementation |
+|---|---|
+| **I4** — diff against the switch's live deck | `diff.py` + `portal.get_deck_rows`; printed as `Rate Diff vs Active Deck`, `--no-diff` opts out. Rate math is `Decimal`; the largest moves are shown. Read-only and advisory. |
+| **I6** — read back after activation | `worker._verify_assigned` requires the trunk to point at the deck after the PATCH; rollback also reads back before stamping. A silent switch no-op fails the job. |
+| **I5** — intent record, no duplicate decks | `operations.py` writes a `pending` `create_deck` line before the create; `publish` resumes the existing deck instead of creating a second one. |
+| **4.2 #10** — CSV/formula injection | `validator._check_formula_injection`: `= + - @` that is not a number is an error. |
+| **4.6** — Full vs Delta | `diff.delta_warning` raises `delta_as_full` when the new deck covers <`PREFIX_COUNT_FULL_WARN` (70%) of the active prefixes. |
+| **§11** — golden dataset | `tests/golden/**` + `test_golden.py` convert every real fixture byte-for-byte; BLC's verified rows are re-asserted. |
+
+New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-back cases in
+`test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
+`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 37 added (858 → 895).
+
 ## 3. What is left
 
 ### 3.1 Known gaps, in priority order
@@ -206,6 +229,7 @@ path to a temp directory, so tests cannot pollute real data.
 | 3 | ~~`UnknownLayout` messages read like developer prose~~ | **Done.** The message now names the expected Prefix / Inter / Intra columns and what to check | — |
 | 4 | "Choose files from another folder…" still asks you to type a path | The inbox has a tick-box picker now; a folder outside it does not. A `tkinter` dialog would close the last gap | Small |
 | 5 | What's Live shows only the last 10 decks | Historical view only; it now includes each deck's creation time | Small |
+| 6 | **Rate diff not yet run against the live switch** | `get_deck_rows` pagination and the printed diff are tested against the fake portal only. Read-only and advisory, so the risk is low, but a live deck is the real proof | One `--dry-run`-style read, or a single real upload on **BTCL TNT TRUNK** | Small |
 
 ### 3.2 Findings from the live logs (2026-12-09)
 
@@ -302,7 +326,7 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 858 passed
+python -m pytest -q                  # 895 passed
 python dumm_e.py --version           # Dumm-E CLI 2.4.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
