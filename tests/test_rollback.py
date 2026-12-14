@@ -176,3 +176,22 @@ def test_report_names_what_was_restored(capsys, previous, expected):
     worker.report_rollback(result)
 
     assert expected in capsys.readouterr().out
+
+
+class StalePortal(FakePortal):
+    """Accepts the PATCH but leaves the trunk where it was - the rollback did not land."""
+
+    def assign_rate_deck(self, trunk_id, deck_id):
+        self.assigned.append((trunk_id, deck_id))
+        return {"id": trunk_id, "rate_deck_id": deck_id}
+
+
+def test_rollback_is_refused_when_the_trunk_does_not_move():
+    job_id = _done_job(previous=150)
+    portal = StalePortal(current_deck=199)
+
+    result = worker.rollback_job(portal, job_id)
+
+    assert result["rolled_back"] is False
+    assert "readback mismatch" in result["error"]
+    assert assignments.get(job_id)["rolled_back_at"] is None      # not stamped: retry is possible

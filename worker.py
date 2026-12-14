@@ -87,6 +87,12 @@ def rollback_job(portal, job_id: int, *, now: str | None = None) -> dict[str, An
                                     f"(now {shown}) - rolling back would overwrite that")
 
         response = portal.assign_rate_deck(job["trunk_id"], target)
+        # I6 for the reverse direction too: confirm the trunk really points at the old deck
+        # before claiming the rollback succeeded.
+        actual = portal.get_trunk(job["trunk_id"]).get("rate_deck_id")
+        if actual != target:
+            return _refused(job_id, f"rollback readback mismatch: trunk points at "
+                                    f"{_deck_label(actual)}, expected {_deck_label(target)}")
         if not assignments.mark_rolled_back(job_id, conn=conn, now=now):
             return _refused(job_id, "already rolled back")
         result = {
@@ -193,6 +199,9 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
                 return result
             job = {**job, "previous_deck_id": previous}
             response = portal.assign_rate_deck(job["trunk_id"], job["deck_id"])
+            # I6: a 200 from the PATCH is not proof the trunk moved. Read the trunk back and
+            # require the deck id to match; a mismatch must fail the job, not be assumed done.
+            _verify_assigned(portal, job["trunk_id"], job["deck_id"])
             # The assignment is stored either way, but a missing reload means the switch is
             # still serving the old rates - recorded so the panel can report it.
             result.update(status=assignments.DONE, response=response,
@@ -223,6 +232,19 @@ def _require_deck(deck: dict) -> None:
         raise ValueError(f"deck {deck.get('id')} is disabled")
     if int(deck.get("rate_count") or 0) <= 0:
         raise ValueError(f"deck {deck.get('id')} has no rates to assign")
+
+
+def _verify_assigned(portal, trunk_id: int, deck_id: int) -> None:
+    """Read the trunk back and require it to point at ``deck_id`` (PROJECT_PLAN I6)."""
+    actual = portal.get_trunk(trunk_id).get("rate_deck_id")
+    if actual != deck_id:
+        raise ValueError(
+            f"assignment readback mismatch: trunk points at {_deck_label(actual)}, "
+            f"expected {_deck_label(deck_id)}")
+
+
+def _deck_label(deck_id) -> str:
+    return f"deck {deck_id}" if deck_id is not None else "no deck"
 
 
 def _audit(job: dict, result: dict) -> None:

@@ -434,3 +434,26 @@ def test_the_audit_keeps_the_response_with_its_reload_flag():
     lines = pathlib.Path(config.ASSIGNMENTS_AUDIT).read_text(encoding="utf-8").splitlines()
     record = json.loads(lines[-1])
     assert record["response"]["reload_pushed"] is False
+
+
+class StalePortal(FakePortal):
+    """Accepts the PATCH but never actually moves the trunk - a silent no-op on the switch."""
+
+    def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False, trunk=None):
+        self.assigned.append((trunk_id, deck_id))
+        return {"id": trunk_id, "rate_deck_id": deck_id}
+
+
+def test_a_silent_noop_assignment_fails_the_readback():
+    """A 200 from the PATCH is not proof; the trunk is read back and must point at the deck."""
+    results = run_due_with(StalePortal())
+
+    assert results[0]["status"] == assignments.FAILED
+    assert "readback mismatch" in results[0]["error"]
+    assert results[0]["will_retry"] is True
+
+
+def test_a_real_assignment_passes_the_readback():
+    results = run_due_with(FakePortal())
+
+    assert results[0]["status"] == assignments.DONE
