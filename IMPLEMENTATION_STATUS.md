@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-14 · branch `main` · version `2.4.0` · **895 tests passing**
+**Last updated:** 2026-12-14 · branch `main` · version `2.4.0` · **902 tests passing**
 
 ---
 
@@ -16,7 +16,7 @@ headless Linux server, with the same code and the same commands.
 | | |
 |---|---|
 | Application | 6,820 lines across 27 modules |
-| Tests | 8,884 lines, 858 tests, ~57 s |
+| Tests | 9,491 lines, 902 tests, ~55 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`) |
 | Storage | SQLite queue (`data/dumm_e.db`), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (systemd user timer) |
@@ -51,7 +51,9 @@ path to a temp directory, so tests cannot pollute real data.
   *original text* of the larger value.
 - Bare 6-digit NPANXX get `1` prepended; every other prefix is left alone for the validator to flag.
 - Rates stay **exact text** end to end — `0.0012` never round-trips through a float.
-- 8 `_check_*` functions emitting **16 distinct issue codes** (12 errors, 4 warnings):
+- A per-minute rate above `MAX_RATE_WARN` (default `0.50`) is a `high_rate` warning — usually a typo
+  or the wrong carrier file.
+- 9 `_check_*` functions emitting **17 distinct issue codes** (12 errors, 5 warnings):
 
   | level | code | meaning |
   |---|---|---|
@@ -70,6 +72,7 @@ path to a temp directory, so tests cannot pollute real data.
   | warn | `prefix_length` | digits, but not 7 starting with `1` |
   | warn | `missing_effective_date` | no date in the file or from the human |
   | warn | `partial_effective_date` | some rows have a date and some do not |
+  | warn | `high_rate` | a per-minute rate exceeds `MAX_RATE_WARN` (default 0.50) |
   | warn | `past_effective_date` | the resolved date is before today |
   | warn | `delta_as_full` | the new deck covers <70% of the active deck's prefixes |
 
@@ -141,8 +144,9 @@ path to a temp directory, so tests cannot pollute real data.
   present, an active TUI/tray session, queue readable, and a real portal login. Non-zero exit when
   anything fails, so it doubles as a health probe over SSH.
 - **`--status`:** a lighter, plain-line probe for scripts and SSH — health, next run, interval and
-  whether a TUI/tray session is active; exit 0 only when the worker is healthy. Same read-only
-  behaviour as `--test-worker` minus the checks.
+  whether a TUI/tray session is active; exit 0 only when the worker is healthy. `--status --json`
+  emits the same as one machine-readable object (same exit code). Same read-only behaviour as
+  `--test-worker` minus the checks.
 - **Windows tray lifecycle:** closing the panel starts a tray icon. The tray holds
   `data/session.lock`; `--run-scheduled` skips (`skipped no active TUI/tray session`) when neither
   the panel nor the tray is alive. Tray → Quit stops the background worker; Tray → Open Control
@@ -212,11 +216,13 @@ the source of truth.
 | **I5** — intent record, no duplicate decks | `operations.py` writes a `pending` `create_deck` line before the create; `publish` resumes the existing deck instead of creating a second one. |
 | **4.2 #10** — CSV/formula injection | `validator._check_formula_injection`: `= + - @` that is not a number is an error. |
 | **4.6** — Full vs Delta | `diff.delta_warning` raises `delta_as_full` when the new deck covers <`PREFIX_COUNT_FULL_WARN` (70%) of the active prefixes. |
+| **4.4** — high-rate warning | `validator._check_high_rate` warns (`high_rate`) on a per-minute rate above `MAX_RATE_WARN` (default 0.50). |
+| **§4.3** — `status --json` | `_status(as_json=True)` prints one machine-readable object with the same exit code. |
 | **§11** — golden dataset | `tests/golden/**` + `test_golden.py` convert every real fixture byte-for-byte; BLC's verified rows are re-asserted. |
 
 New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-back cases in
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
-`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 37 added (858 → 895).
+`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 44 added (858 → 902).
 
 ## 3. What is left
 
@@ -326,7 +332,7 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 895 passed
+python -m pytest -q                  # 902 passed
 python dumm_e.py --version           # Dumm-E CLI 2.4.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands

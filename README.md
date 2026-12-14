@@ -178,6 +178,7 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--no-diff` | skip the rate diff against the trunk's currently assigned deck |
 | `--version` | print the version and exit (plain one line, no banner) |
 | `--status` | print worker health, next run and interval, then exit (0 healthy / 1 unhealthy) |
+| `--json` | with `--status`, print one machine-readable JSON object (same exit code) |
 | `--tray` | Windows: stay alive with a system-tray icon and hold the worker session lock |
 | `--run-scheduled` | worker mode: assign every due deck and exit (for Task Scheduler / cron) |
 | `--test-worker` | self-check the worker (scheduler, schedule, queue, login) and exit |
@@ -344,6 +345,10 @@ The control panel shows the same thing under **Worker** (`✓ ran 45m ago`, `⚠
 `✗ last run failed (code 1)`, `✗ installed but disabled`), instead of a bare "installed" that stays
 green even when every run is failing.
 
+For monitoring, `python dumm_e.py --status --json` prints one JSON object (`level`, `message`,
+`session_active`, `next_run`, `interval_minutes`, …) and keeps the same exit code — `0` only when
+the worker is healthy.
+
 ### Windows
 
 Windows is the supported production target here. The Task Scheduler task is registered
@@ -448,7 +453,7 @@ use cron:
   destination, rates, init/increment) exactly as they will be uploaded, not just a row count.
 - **Never a duplicate deck** — an existing deck with the same name is found, and you choose reuse or
   abort.
-- **Warnings are shown, not hidden** — unusual prefixes, big rate moves and a past effective date are reported in the run log. A past date is easy to miss and a frequent cause of a deck that never takes effect, so an interactive run asks before uploading it; non-interactive runs proceed and log the warning.
+- **Warnings are shown, not hidden** — unusual prefixes, a per-minute rate above `MAX_RATE_WARN` (default `0.50`, usually a typo), big rate moves and a past effective date are reported in the run log. A past date is easy to miss and a frequent cause of a deck that never takes effect, so an interactive run asks before uploading it; non-interactive runs proceed and log the warning.
 - **One deck per run** — the deck name carries the trunk and the effective date, so a re-run on the
   same date finds the existing deck instead of creating a second one.
 - **No empty decks left behind** — if the upload fails, a deck created in that run is deleted again;
