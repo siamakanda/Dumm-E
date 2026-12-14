@@ -18,6 +18,9 @@ from mapper import TEMPLATE_COLUMNS
 RATE_COLUMNS = ("inter_rate", "intra_rate", "indeterminate_rate")
 REQUIRED_COLUMNS = ("prefix", "inter_rate", "intra_rate")
 INT_COLUMNS = ("init_duration", "increment")
+# A cell that starts with one of these is run as a formula by a spreadsheet. Genuine numbers
+# (including negatives and a leading +) are exempt because Decimal parses them.
+FORMULA_PREFIXES = ("=", "+", "-", "@")
 
 def format_rows(rows: list[int], limit: int = 10) -> str:
     """Format up to ``limit`` 0-based row indices as ``'(rows 0, 1, ...)'``, or ``''``."""
@@ -89,6 +92,7 @@ def validate(df: pd.DataFrame) -> list[Issue]:
     _check_int_fields(df, issues)
     _check_connect_fee(df, issues)
     _check_grace_time(df, issues)
+    _check_formula_injection(df, issues)
     _check_effective_date(df, issues)
     return issues
 
@@ -186,6 +190,28 @@ def _check_grace_time(df: pd.DataFrame, issues: list[Issue]) -> None:
         issues.append(Issue("error", "bad_grace_time",
                             "grace_time must be blank or a whole number of seconds",
                             _rows(values.isin(bad_values))))
+
+
+def _check_formula_injection(df: pd.DataFrame, issues: list[Issue]) -> None:
+    """Reject cells a spreadsheet would execute as a formula (= + - @ that are not numbers)."""
+    bad_rows: list[int] = []
+    examples: list[str] = []
+    for column in df.columns:
+        values = _text(df[column])
+        starts = values.str.startswith(FORMULA_PREFIXES).fillna(False).to_numpy()
+        for position in np.flatnonzero(starts):
+            text = str(values.iloc[position])
+            if _rate(text) is not None:
+                continue                       # -0.001 / +0.001 are numbers, not formulas
+            bad_rows.append(int(position))
+            if len(examples) < 3 and text not in examples:
+                examples.append(text)
+    if bad_rows:
+        issues.append(Issue(
+            "error", "formula_injection",
+            f"cell(s) start with a spreadsheet formula character (= + - @) and are not "
+            f"numbers (e.g. {', '.join(examples)})",
+            bad_rows))
 
 
 def _check_effective_date(df: pd.DataFrame, issues: list[Issue]) -> None:

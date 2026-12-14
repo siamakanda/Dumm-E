@@ -11,6 +11,7 @@ from mapper import TEMPLATE_COLUMNS
 from validator import (
     _check_connect_fee,
     _check_effective_date,
+    _check_formula_injection,
     _check_grace_time,
     _check_int_fields,
     _check_prefixes,
@@ -262,3 +263,36 @@ def test_the_warning_stays_a_warning():
 
 def test_a_clean_deck_has_no_prefix_warning():
     assert _prefix_warning("1201200", "1201201") is None
+
+
+# --- formula injection (PROJECT_PLAN 4.2 #10) -------------------------------
+
+@pytest.mark.parametrize("payload", ["=cmd|calc", "+cmd", "-cmd", "@cmd"])
+def test_formula_cells_are_rejected(payload):
+    frame = deck(good_row())
+    frame.loc[0, "destination"] = payload
+
+    issues = run_check(_check_formula_injection, frame)
+
+    assert [issue.code for issue in issues] == ["formula_injection"]
+    assert issues[0].level == "error"
+    assert issues[0].rows == [0]
+
+
+def test_real_numbers_starting_with_a_sign_are_allowed():
+    """-0.001 and +0.001 are numbers, not formulas; they must not be flagged."""
+    frame = deck(good_row(inter="-0.001", intra="+0.001"))
+
+    assert run_check(_check_formula_injection, frame) == []
+
+
+def test_formula_injection_in_a_text_field_is_caught():
+    frame = deck(good_row(grace="=1+1"))
+
+    issues = run_check(_check_formula_injection, frame)
+
+    assert issues and issues[0].code == "formula_injection"
+
+
+def test_a_clean_deck_has_no_formula_issue():
+    assert "formula_injection" not in codes(validate(deck()))
