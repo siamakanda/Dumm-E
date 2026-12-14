@@ -105,7 +105,8 @@ class Portal:
             text = getattr(response, "text", "")
             raise RuntimeError(f"{action} returned invalid JSON: {text[:300]}") from exc
 
-    def _paginate(self, path: str, key: str, params: dict | None = None) -> list[dict]:
+    def _paginate(self, path: str, key: str, params: dict | None = None, *,
+                  max_items: int = 50_000) -> list[dict]:
         """Walk limit/offset pages - the API returns 50 per page unless asked otherwise."""
         items: list[dict] = []
         offset = 0
@@ -122,10 +123,10 @@ class Portal:
             if len(batch) < reported_limit:
                 return items
             offset += len(batch)
-            if len(items) > 50_000:              # runaway guard: never truncate silently
+            if len(items) > max_items:           # runaway guard: never truncate silently
                 raise RuntimeError(
-                    f"GET {path} returned more than 50,000 items - refusing to truncate; "
-                    "narrow the query or raise the guard")
+                    f"GET {path} returned more than {max_items:,} items - refusing to "
+                    "truncate; narrow the query or raise the guard")
 
     def list_carriers(self) -> list[dict]:
         return self._paginate("carriers", "carriers")
@@ -168,6 +169,23 @@ class Portal:
                                f"{response.text[:300]}")
         body = response.json()
         return body.get("trunk", body)
+
+    def get_trunk_active_deck_id(self, trunk_id: int) -> int | None:
+        """The deck currently assigned to a trunk, or ``None`` when it has none."""
+        return self.get_trunk(trunk_id).get("rate_deck_id")
+
+    def get_deck_rows(self, deck_id: int) -> list[dict]:
+        """Every rate row in a deck, for the diff against the trunk's live deck.
+
+        Only the fields the diff needs are kept. Money is a **string** on read (the API sets
+        ``money: true``), so it is left untouched here - the diff compares it as ``Decimal``.
+        The 50,000-item guard that protects list endpoints is raised for a whole deck, which is
+        routinely six figures of prefixes.
+        """
+        rows = self._paginate(
+            f"rate-decks/{deck_id}/rates", "rates", max_items=config.DIFF_MAX_ROWS)
+        fields = ("prefix", "inter_rate", "intra_rate", "indeterminate_rate")
+        return [{name: row.get(name) for name in fields} for row in rows]
 
     # ---- write -----------------------------------------------------------
     def assign_rate_deck(self, trunk_id: int, deck_id: int, *, inbound: bool = False) -> dict:

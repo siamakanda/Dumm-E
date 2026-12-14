@@ -8,6 +8,7 @@ from ui import INDENT, console
 from validator import format_rows
 
 if TYPE_CHECKING:
+    from diff import DeckDiff
     from domain import Conversion
 
 
@@ -33,6 +34,32 @@ def print_report(trunk: dict, carrier_name: str, deck_name: str | None,
         # No preview was drawn, so keep the usual spacing before the checks section.
         console.blank()
     _print_checks(conversion)
+
+
+def print_diff(deck_diff: "DeckDiff") -> None:
+    """Show how the new deck differs from the one the trunk is running right now."""
+    console.heading("Rate Diff vs Active Deck")
+    if not deck_diff.comparable:
+        console.field("Active deck", console.dim("none assigned - nothing to compare"))
+        return
+    console.field("Active deck", f"#{deck_diff.active_deck_id}",
+                  f"{deck_diff.active_prefixes:,} prefixes")
+    console.field("New prefixes", f"{deck_diff.new_prefixes:,}",
+                  console.green(f"{deck_diff.increased:,} rate(s) up")
+                  if deck_diff.increased else "")
+    console.field("Removed", f"{deck_diff.removed_prefixes:,}",
+                  console.red(f"{deck_diff.decreased:,} rate(s) down")
+                  if deck_diff.decreased else "")
+    console.field("Changed", f"{deck_diff.changed_prefixes:,} prefixes",
+                  f"{deck_diff.prefix_ratio:.0%} of the active deck")
+    if deck_diff.largest_moves:
+        console.blank()
+        console.line(f"{INDENT}{console.dim('largest moves (new deck vs active deck):')}")
+        console.table(("PREFIX", "FIELD", "ACTIVE", "NEW", "CHANGE"),
+                      deck_diff.largest_moves)
+    else:
+        console.line(f"{INDENT}{console.dim('no rate changes on shared prefixes')}")
+    console.blank()
 
 
 def _print_preview(conversion: "Conversion") -> bool:

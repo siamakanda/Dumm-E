@@ -49,6 +49,17 @@ STATE_FILE = Path(os.getenv("STATE_FILE", str(DATA_DIR / "state.json")))
 # Held while the TUI or the tray daemon is alive. The Windows worker runs only then.
 SESSION_LOCK = DATA_DIR / "session.lock"
 
+# ---- rate diff against the trunk's live deck (PROJECT_PLAN I4) -----------
+# A new deck below this fraction of the active deck's prefixes is probably a Delta being
+# uploaded as a Full deck, which would drop every prefix it omits.
+PREFIX_COUNT_FULL_WARN = float(os.getenv("PREFIX_COUNT_FULL_WARN", "0.70"))
+# Hard ceiling on how many active-deck rows the diff will download before giving up.
+DIFF_MAX_ROWS = int(os.getenv("DIFF_MAX_ROWS", "1000000"))
+
+# ---- create-deck intent log (PROJECT_PLAN I5) ----------------------------
+# Written before and after a deck create, so a process crash cannot lead to a duplicate deck.
+OPERATIONS_LOG = Path(os.getenv("OPERATIONS_LOG", str(DATA_DIR / "operations.jsonl")))
+
 # ---- scheduled assignment (step 7) --------------------------------------
 # Pending assignments and their status live in SQLite; raw responses go to JSONL.
 ASSIGNMENTS_DB = Path(os.getenv("ASSIGNMENTS_DB", str(DATA_DIR / "dumm_e.db")))

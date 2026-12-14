@@ -6,6 +6,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
+import config
 from portal import Portal
 
 
@@ -413,6 +414,59 @@ def test_upload_reauthenticates_once_on_401(monkeypatch, tmp_path):
     assert result["ok"] is True
     assert len(calls) == 2
     assert logins == [True]
+
+
+def test_get_deck_rows_paginates_and_keeps_only_rate_fields(monkeypatch):
+    """A whole deck is six figures of rows; the diff needs only the four rate fields."""
+    pages = {
+        0: [{"id": i, "prefix": f"120{i:04d}", "inter_rate": "0.001",
+             "intra_rate": "0.002", "indeterminate_rate": "0.002", "enabled": True}
+            for i in range(Portal.PAGE_SIZE)],
+        200: [{"id": 9, "prefix": "1201200", "inter_rate": "0.0012",
+               "intra_rate": "0.0012", "indeterminate_rate": "0.0012"}],
+    }
+    calls = []
+    portal = Portal()
+
+    def fake_request(method, path, **kwargs):
+        offset = kwargs["params"]["offset"]
+        calls.append((path, offset))
+        return _Response({"rates": pages.get(offset, []), "money": True})
+
+    monkeypatch.setattr(portal, "_request", fake_request)
+    try:
+        rows = portal.get_deck_rows(203)
+    finally:
+        portal.session.close()
+
+    assert len(rows) == Portal.PAGE_SIZE + 1
+    assert calls[0][0] == "rate-decks/203/rates"
+    assert [offset for _, offset in calls] == [0, 200]
+    assert rows[-1] == {"prefix": "1201200", "inter_rate": "0.0012",
+                        "intra_rate": "0.0012", "indeterminate_rate": "0.0012"}
+    assert "id" not in rows[-1]              # extra portal fields are dropped
+
+
+def test_get_deck_rows_uses_the_raised_diff_cap(monkeypatch):
+    """A deck may exceed the 50k guard that protects list endpoints, but not DIFF_MAX_ROWS."""
+    monkeypatch.setattr(config, "DIFF_MAX_ROWS", 5)
+    portal = Portal()
+    page = [{"prefix": str(i)} for i in range(Portal.PAGE_SIZE)]
+    monkeypatch.setattr(portal, "_request", lambda *a, **k: _Response({"rates": page}))
+    try:
+        with pytest.raises(RuntimeError, match="5"):
+            portal.get_deck_rows(203)
+    finally:
+        portal.session.close()
+
+
+def test_get_trunk_active_deck_id_reads_rate_deck_id(monkeypatch):
+    portal = Portal()
+    monkeypatch.setattr(portal, "get_trunk", lambda tid: {"id": tid, "rate_deck_id": 203})
+    try:
+        assert portal.get_trunk_active_deck_id(87) == 203
+    finally:
+        portal.session.close()
 
 
 def test_upload_reports_an_errors_file(monkeypatch, tmp_path):

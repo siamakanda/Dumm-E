@@ -44,6 +44,7 @@ class FakePortal:
         self.deck_ids = {t["id"]: None for t in self.trunks}
         self.existing = None
         self.rate_count = 3
+        self.rates = {}                    # deck_id -> active-deck rate rows
         self._next_id = 199
         # Set to a number to simulate a switch that silently imports fewer rates than sent.
         self.short_import = None
@@ -66,6 +67,12 @@ class FakePortal:
 
     def get_deck(self, deck_id):
         return {"id": deck_id, "enabled": True, "rate_count": self.rate_count}
+
+    def get_trunk_active_deck_id(self, trunk_id):
+        return self.deck_ids.get(trunk_id)
+
+    def get_deck_rows(self, deck_id):
+        return list(self.rates.get(deck_id, []))
 
     def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False, trunk=None):
         self.assigned.append((trunk_id, deck_id))
@@ -1619,4 +1626,45 @@ def _write(tmp_path, name, rows=1):
     path = tmp_path / name
     path.write_text("prefix,destination\n" + "1201200,NANPA\n" * rows, encoding="utf-8")
     return path
+
+
+# --- rate diff against the active deck (PROJECT_PLAN I4) --------------------
+
+def _active_rows(count):
+    return [{"prefix": f"12012{i:02d}", "inter_rate": "0.001", "intra_rate": "0.001",
+             "indeterminate_rate": "0.001"} for i in range(count)]
+
+
+def test_diff_is_printed_against_the_active_deck(fake, tmp_path, capsys):
+    fake.deck_ids[10] = 500
+    fake.rates[500] = _active_rows(5)
+
+    code = run(base_args(tmp_path))
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Rate Diff vs Active Deck" in out
+    assert "#500" in out
+
+
+def test_no_diff_flag_skips_the_active_deck_download(fake, tmp_path):
+    fake.deck_ids[10] = 500
+    calls = []
+    fake.get_deck_rows = lambda deck_id: calls.append(deck_id) or []
+
+    code = run(base_args(tmp_path) + ["--no-diff"])
+
+    assert code == 0
+    assert calls == []
+
+
+def test_a_short_deck_warns_it_may_be_a_delta(fake, tmp_path, capsys):
+    fake.deck_ids[10] = 500
+    fake.rates[500] = _active_rows(20)          # ANI converts 13 prefixes, so ~65%
+
+    code = run(base_args(tmp_path))
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "delta_as_full" in out
 

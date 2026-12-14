@@ -904,13 +904,54 @@ def _run_scheduled_logged() -> int:
     return 1 if failed else 0
 
 
+def _compute_diff(portal, trunk: dict, conversion, args):
+    """Compare the converted deck with the deck assigned to the trunk on the switch.
+
+    Advisory only: a failure to read the active deck warns and returns ``None``; it must never
+    stop a run. A short deck also appends the Full/Delta warning to ``conversion.issues`` so the
+    existing warning-confirmation gate sees it.
+    """
+    if getattr(args, "no_diff", False):
+        return None
+    from diff import DeckDiff, compare_files, delta_warning
+
+    # Re-read the trunk so the diff is against the deck assigned *now*, not the list snapshot.
+    active_id = trunk.get("rate_deck_id")
+    getter = getattr(portal, "get_trunk_active_deck_id", None)
+    if callable(getter) and trunk.get("id") is not None:
+        try:
+            active_id = getter(trunk["id"])
+        except Exception:  # noqa: BLE001 - fall back to the value the menu already had
+            pass
+    if not active_id:
+        return DeckDiff()                 # no active deck: print "nothing to compare"
+    if not conversion.written_paths:
+        return None
+    try:
+        with console.spinner("reading the active deck for the diff"):
+            rows = portal.get_deck_rows(active_id)
+        deck_diff = compare_files(conversion.written_paths, rows, deck_id=active_id)
+    except Exception as exc:  # noqa: BLE001 - the diff is a convenience, not a gate
+        console.warn(f"could not compare with the active deck: {console.reason(exc)}")
+        return None
+    warning = delta_warning(deck_diff)
+    if warning is not None:
+        conversion.issues.append(warning)
+    return deck_diff
+
+
 def _run_and_schedule(portal, trunk: dict, carrier: str, conversion, ask,
                       args) -> PublishResult:
     """Show the run log, create + upload, then offer the separate assignment step."""
-    from report import print_first_error, print_report
+    from report import print_diff, print_first_error, print_report
 
     deck_name = build_deck_name(str(trunk["name"]), conversion.effective_date)
+    deck_diff = None
+    if not _has_errors(conversion.issues) and conversion.written_paths:
+        deck_diff = _compute_diff(portal, trunk, conversion, args)
     print_report(trunk, carrier, deck_name, conversion)
+    if deck_diff is not None:
+        print_diff(deck_diff)
 
     # Gate on errors, not on files. "We wrote something" is not the same claim as "it is valid",
     # and publishing is what makes it live on the switch.
@@ -1016,6 +1057,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="stop after upload and never schedule an assignment")
     parser.add_argument("--dry-run", action="store_true",
                         help="convert and validate, then stop before creating a deck")
+    parser.add_argument("--no-diff", action="store_true",
+                        help="skip the rate diff against the trunk's active deck")
     parser.add_argument("--run-scheduled", action="store_true",
                         help="worker mode: assign every due deck and exit")
     parser.add_argument("--test-worker", action="store_true",
