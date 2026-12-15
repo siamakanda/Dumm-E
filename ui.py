@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Iterable
 
 APP_NAME = "Dumm-E CLI"
-APP_VERSION = "3.0.2"
+APP_VERSION = "3.0.3"
 INDENT = "  "
 LABEL_WIDTH = 13
 RULE_WIDTH = 72

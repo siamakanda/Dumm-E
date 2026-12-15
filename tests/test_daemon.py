@@ -261,6 +261,55 @@ def test_tick_with_diff_manager_returns_without_waiting(tmp_path):
         dispatcher.close()
 
 
+class CountingPortalFactory:
+    def __init__(self):
+        self.calls = 0
+        self.exits = 0
+
+    def __call__(self):
+        self.calls += 1
+        portal = FakePortal()
+
+        original_exit = portal.__exit__
+
+        def counting_exit(*exc):
+            self.exits += 1
+            return original_exit(*exc)
+
+        portal.__exit__ = counting_exit
+        return portal
+
+
+def test_portal_session_reuses_one_login_across_ticks():
+    factory = CountingPortalFactory()
+    session = daemon.PortalSession(portal_factory=factory)
+    try:
+        with session() as first:
+            assert first is session._portal
+        with session() as second:
+            assert second is first
+        assert factory.calls == 1
+        assert factory.exits == 0
+    finally:
+        session.close()
+    assert factory.exits == 1
+
+
+def test_tick_uses_the_persistent_session_across_work_ticks():
+    directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
+    factory = CountingPortalFactory()
+    session = daemon.PortalSession(portal_factory=factory)
+    try:
+        commands.enqueue("sync_trunks")
+        daemon.tick(portal_factory=session, now="2026-12-15T10:00:10Z")
+        commands.enqueue("sync_trunks")
+        daemon.tick(portal_factory=session, now="2026-12-15T10:00:25Z")
+        assert factory.calls == 1
+    finally:
+        session.close()
+    assert factory.exits == 1
+
+
 def test_tick_publishes_an_approved_job(tmp_path):
     import job_runner
     directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")

@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.0.3 — 2026-12-15
+
+### Fixed
+
+- **Manual Retry diff:** when a diff stays unavailable/failed after automatic attempts, the Diff
+  tab now shows **Retry diff** (`POST /jobs/{id}/diff/retry`). It validates `ready_for_review` +
+  converted files, clears the diff summary/progress and logs `diff_retry`, so the worker computes
+  the diff again without reconverting the deck.
+- **Portal sign-in throttling:** `Portal.login()` retries `429` responses, honouring a small
+  numeric `Retry-After` or bounded exponential backoff (`PORTAL_LOGIN_ATTEMPTS=3`,
+  `PORTAL_LOGIN_BACKOFF_SECONDS=2`, `PORTAL_LOGIN_MAX_WAIT_SECONDS=10`), with a clear “sign-in is
+  throttled” error if all attempts fail.
+- **Worker session reuse:** `daemon.PortalSession` keeps one logged-in Portal session alive
+  across worker ticks for the main loop and one for the diff thread (`run_forever`); idle ticks
+  never log in, and session expiry is handled by the existing 401 re-auth. Sessions close on
+  worker shutdown.
+
+### Tests
+
+1196 tests passing; `ruff check .` clean.
+
 ## 3.0.2 — 2026-12-15
 
 ### Improved

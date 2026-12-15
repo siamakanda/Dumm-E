@@ -131,6 +131,60 @@ def test_request_retries_transient_5xx(monkeypatch):
     assert len(calls) == 3
 
 
+class _LoginResponse:
+    def __init__(self, status, body=None, text="", headers=None):
+        self.status_code = status
+        self._body = body if body is not None else {}
+        self.text = text
+        self.headers = headers or {}
+
+    def json(self):
+        return self._body
+
+
+def test_login_retries_429_and_honours_retry_after(monkeypatch):
+    monkeypatch.setattr(config, "PORTAL_LOGIN_ATTEMPTS", 3)
+    monkeypatch.setattr(config, "PORTAL_LOGIN_BACKOFF_SECONDS", 2)
+    monkeypatch.setattr(config, "PORTAL_LOGIN_MAX_WAIT_SECONDS", 10)
+    portal = Portal()
+    responses = iter([
+        _LoginResponse(429, text="too many", headers={"Retry-After": "3"}),
+        _LoginResponse(200, {"id": 1}),
+    ])
+    calls = []
+    sleeps = []
+    monkeypatch.setattr(portal, "_request",
+                        lambda *a, **k: calls.append(a) or next(responses))
+    monkeypatch.setattr("portal.time.sleep", sleeps.append)
+    try:
+        assert portal.login() == {"id": 1}
+    finally:
+        portal.session.close()
+    assert len(calls) == 2
+    assert sleeps == [3.0]
+
+
+def test_login_429_backoff_caps_and_reports_throttle(monkeypatch):
+    monkeypatch.setattr(config, "PORTAL_LOGIN_ATTEMPTS", 3)
+    monkeypatch.setattr(config, "PORTAL_LOGIN_BACKOFF_SECONDS", 2)
+    monkeypatch.setattr(config, "PORTAL_LOGIN_MAX_WAIT_SECONDS", 5)
+    portal = Portal()
+    calls = []
+    sleeps = []
+    monkeypatch.setattr(
+        portal, "_request",
+        lambda *a, **k: calls.append(a) or _LoginResponse(429, text="too many"))
+    monkeypatch.setattr("portal.time.sleep", sleeps.append)
+    try:
+        with pytest.raises(RuntimeError, match="throttled") as excinfo:
+            portal.login()
+    finally:
+        portal.session.close()
+    assert "429" in str(excinfo.value)
+    assert len(calls) == 3
+    assert sleeps == [2.0, 4.0]          # 8s capped? attempt 2 -> 4; attempt 3 not slept
+
+
 def test_request_does_not_retry_a_client_error(monkeypatch):
     portal = Portal()
     calls = []

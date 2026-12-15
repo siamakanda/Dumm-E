@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.0.2 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.0.3 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -429,8 +429,11 @@ Rate-diff reads use 500-row pages paced under the portal's 120 requests/min limi
 deck rows on disk under `data/diff_cache` (`DIFF_CACHE_SECONDS`, default 24h, validated against
 the deck's `rate_count`), run in a background worker thread with live progress shown on the job
 and Diff tabs, and automatically retry a transient unavailable diff after `DIFF_RETRY_SECONDS`
-(up to `DIFF_RETRY_ATTEMPTS`). Confirmation-only edits on Understood — or confirming an unchanged
-mapping on a ready job — keep the preview and diff instead of re-queueing.
+(up to `DIFF_RETRY_ATTEMPTS`); when retries are exhausted, the Diff tab's **Retry diff** button
+resets it without reconverting. Confirmation-only edits on Understood — or confirming an unchanged
+mapping on a ready job — keep the preview and diff instead of re-queueing. The worker reuses one
+portal session across ticks (re-login on 401) and retries a throttled 429 sign-in with bounded
+backoff (`PORTAL_LOGIN_ATTEMPTS`, `PORTAL_LOGIN_BACKOFF_SECONDS`, `PORTAL_LOGIN_MAX_WAIT_SECONDS`).
 
 Nightly backups use SQLite's online backup API. Install the example user timer and test a restore:
 

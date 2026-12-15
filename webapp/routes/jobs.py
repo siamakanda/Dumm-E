@@ -931,6 +931,34 @@ def job_diff(request: Request, job_id: int) -> HTMLResponse:
     })
 
 
+@router.post("/jobs/{job_id}/diff/retry", dependencies=[Depends(csrf_protect)])
+def job_diff_retry(request: Request, job_id: int) -> RedirectResponse:
+    """Clear a failed/unavailable diff so the worker recomputes it without reconverting."""
+    user = request.session.get("user") or "operator"
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if job["status"] != "ready_for_review":
+            raise HTTPException(
+                status_code=409,
+                detail=f"job is {job['status']} and cannot recompute its diff")
+        converted = [f for f in jobs.list_files(job_id, conn=conn)
+                     if f["role"] == "converted"]
+        if not converted:
+            raise HTTPException(status_code=409,
+                                detail="this job has no converted deck to diff")
+        prior = jobs.get_diff_summary(job_id, conn=conn)
+        counts = (prior or {}).get("counts") or {}
+        details = {"previous_error": counts.get("error"),
+                   "attempts": counts.get("attempts")}
+        jobs.clear_diff(job_id, conn=conn)
+        jobs.log_event(job_id, "diff_retry", actor=user, details=details,
+                       from_status=job["status"], to_status=job["status"], conn=conn)
+    finally:
+        conn.close()
+    return RedirectResponse(f"/jobs/{job_id}/diff", status_code=303)
+
+
 @router.get("/jobs/{job_id}/diff.csv")
 def job_diff_csv(request: Request, job_id: int) -> Response:
     conn = db.connect()

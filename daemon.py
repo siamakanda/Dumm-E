@@ -29,6 +29,46 @@ from portal import Portal
 from ui import console
 
 
+class PortalSession:
+    """Keep one logged-in Portal session alive across ticks (re-login happens on 401).
+
+    ``with session() as portal`` returns the same Portal instance and never closes it; call
+    ``close()`` at worker shutdown. Idle ticks never enter it, so no login happens until work.
+    """
+
+    def __init__(self, portal_factory=Portal):
+        self._factory = portal_factory
+        self._lock = threading.Lock()
+        self._cm = None
+        self._portal = None
+
+    def __call__(self):
+        return self
+
+    def __enter__(self):
+        with self._lock:
+            if self._portal is None:
+                cm = self._factory()
+                portal = cm.__enter__()
+                self._cm = cm
+                self._portal = portal
+            return self._portal
+
+    def __exit__(self, *_exc):
+        return False
+
+    def close(self) -> None:
+        with self._lock:
+            cm, portal = self._cm, self._portal
+            self._cm = None
+            self._portal = None
+        if cm is not None:
+            try:
+                cm.__exit__(None, None, None)
+            except Exception:  # noqa: BLE001 - shutdown must not fail
+                pass
+
+
 class DiffDispatcher:
     """Single background thread for rate diffs so slow active-deck reads never block a tick."""
 
@@ -332,12 +372,14 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
     seconds = config.WORKER_TICK_SECONDS if interval is None else interval
     stop_event = stop or threading.Event()
     restore = _install_signal_handlers(stop_event)
-    dispatcher = DiffDispatcher(portal_factory=portal_factory)
+    main_session = PortalSession(portal_factory=portal_factory)
+    diff_session = PortalSession(portal_factory=portal_factory)
+    dispatcher = DiffDispatcher(portal_factory=diff_session)
     try:
         while not stop_event.is_set():
             stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             try:
-                report = tick(portal_factory=portal_factory,
+                report = tick(portal_factory=main_session,
                               now=now_fn() if now_fn else None,
                               diff_manager=dispatcher)
                 _log_report(report, stamp)
@@ -352,6 +394,8 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
                 break
     finally:
         dispatcher.close()
+        main_session.close()
+        diff_session.close()
         if restore is not None:
             restore()
     return 0

@@ -12,6 +12,12 @@
     {% else %}
       <p class="muted">Not computed yet &mdash; the worker compares against the switch's active deck
         after conversion.</p>
+      {% if diff_progress and diff_progress.state == 'failed' %}
+        <form method="post" action="/jobs/{{ job.id }}/diff/retry" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit">Retry diff</button>
+        </form>
+      {% endif %}
     {% endif %}
   </section>
 {% elif unavailable %}
@@ -22,6 +28,10 @@
       Attempt {{ summary.counts.attempts }} made; the worker retries automatically.
     {% endif %}
   </div>
+  <form method="post" action="/jobs/{{ job.id }}/diff/retry" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">Retry diff</button>
+  </form>
 {% else %}
   <section class="card">
     <h2>Rate diff</h2>

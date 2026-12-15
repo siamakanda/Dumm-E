@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `3.0.2` · **1191 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `3.0.3` · **1196 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 12,461 lines across 60 Python files (+ webapp/ templates & static) |
-| Tests | 15,290 lines, 1191 tests, ~89 s |
+| Application | 12,568 lines across 60 Python files (+ webapp/ templates & static) |
+| Tests | 15,427 lines, 1196 tests, ~87 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -228,7 +228,8 @@ New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-bac
 foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (→ 1047), D3 adds
 13 more (→ 1060), D4 adds 31 more (→ 1091), D5 adds 22 more (→ 1113), D6 adds 25 more
 (→ 1138), D8 adds 35 more (→ 1173), the 3.0.1 diff rate-limit hotfix adds 7 more (→ 1180), and
-the 3.0.2 polish increment adds 11 more (→ 1191).
+the 3.0.2 polish increment adds 11 more (→ 1191), and the 3.0.3 gap-closure patch adds 5 more
+(→ 1196).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -538,6 +539,22 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   callback, stale-diff guard, dispatcher background/progress/non-blocking tick, pending-diff UI
   and status refresh, confirmation-only understood save, unchanged/changed mapping re-queue.
 - **Version:** 3.0.2 (`ui.py`, CHANGELOG, README).
+
+### 2.21 Gap closure 3.0.3 — manual diff retry + portal session reuse (2026-12-15)
+
+- **Retry diff:** `POST /jobs/{id}/diff/retry` (CSRF-protected) shown on the Diff tab for
+  unavailable/failed diffs; requires `ready_for_review` and converted files, clears diff
+  summary/rows/progress, logs `diff_retry`, redirects to the Diff tab. The worker computes the
+  diff again without reconverting; terminal states return 409.
+- **Portal login throttle:** `Portal.login()` retries `429` with numeric `Retry-After` (capped)
+  or bounded exponential backoff (`PORTAL_LOGIN_ATTEMPTS=3`, backoff `2s`, cap `10s`), raises a
+  readable “sign-in is throttled” error after the last attempt.
+- **Session reuse:** `daemon.PortalSession` keeps one Portal session for the main worker loop and
+  one for `DiffDispatcher` in `run_forever`; idle ticks don't log in, 401 triggers re-login, and
+  sessions close at shutdown.
+- **Tests (+5: 1191 → 1196):** diff-retry route/UI/guard/audit, login 429 retry + Retry-After,
+  exhausted-login error/backoff, PortalSession reuse across leases and work ticks.
+- **Version:** 3.0.3 (`ui.py`, CHANGELOG, README).
 
 ## 3. What is left
 

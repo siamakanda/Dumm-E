@@ -167,6 +167,40 @@ def test_confirmation_only_understood_save_keeps_ready_and_diff(client, tmp_path
     assert '"requeued": false' in event["details_json"]
 
 
+def test_retry_diff_clears_unavailable_summary_and_audits(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    jobs.save_diff(job_id, {
+        "active_deck_id": None,
+        "counts": {"unavailable": True, "error": "429 rate limit",
+                   "prefix_count": 2, "attempts": 3},
+        "avg_change_pct": None, "billing_terms_changed": 0,
+        "computed_at": "2026-12-15T10:00:00Z"}, [])
+    jobs.set_diff_progress(job_id, "unavailable", error="429 rate limit")
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/diff")
+    assert "Retry diff" in page.text
+    assert f"/jobs/{job_id}/diff/retry" in page.text
+    token = _token(page.text)
+
+    assert client.post(f"/jobs/{job_id}/diff/retry").status_code == 403
+    response = client.post(f"/jobs/{job_id}/diff/retry",
+                           data={"csrf_token": token})
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/jobs/{job_id}/diff"
+    assert jobs.get_diff_summary(job_id) is None
+    assert jobs.get_diff_progress(job_id) is None
+    event = jobs.events_for(job_id)[-1]
+    assert event["action"] == "diff_retry" and event["actor"] == "admin"
+    assert '"attempts": 3' in event["details_json"]
+
+    jobs.transition(job_id, "approved", action="approved", actor="admin")
+    blocked = client.post(f"/jobs/{job_id}/diff/retry",
+                          data={"csrf_token": token})
+    assert blocked.status_code == 409
+    assert "cannot recompute its diff" in blocked.text
+
+
 def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
     job_id = _make_job(tmp_path)
     jobs.set_diff_progress(job_id, "running", rows=1500,

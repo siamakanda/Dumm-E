@@ -17,6 +17,12 @@ BASE_URL = os.getenv("PORTAL_BASE_URL", "https://switchportal.instacall.digital"
 USERNAME = os.getenv("PORTAL_USERNAME", "")
 PASSWORD = os.getenv("PORTAL_PASSWORD", "")
 
+# The portal throttles repeated sign-ins; retry a 429 login with a short bounded backoff
+# (the worker also reuses its session across ticks so it does not sign in per tick).
+PORTAL_LOGIN_ATTEMPTS = int(os.getenv("PORTAL_LOGIN_ATTEMPTS", "3"))
+PORTAL_LOGIN_BACKOFF_SECONDS = float(os.getenv("PORTAL_LOGIN_BACKOFF_SECONDS", "2"))
+PORTAL_LOGIN_MAX_WAIT_SECONDS = float(os.getenv("PORTAL_LOGIN_MAX_WAIT_SECONDS", "10"))
+
 # ---- conversion defaults (AGENTS.md section 3) ---------------------------
 # ISO is what the switch's template CSV and upload form use.
 EFFECTIVE_DATE_FORMAT = os.getenv("EFFECTIVE_DATE_FORMAT", "%Y-%m-%d")

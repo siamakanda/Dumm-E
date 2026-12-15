@@ -240,3 +240,16 @@ answers to `DASHBOARD_PLAN.md` §12.
 - **Re-queue:** understood save skips the `ready_for_review → received` transition when trunk,
   effective date and billing cycle are unchanged (confirmation-only edit); mapping save does the
   same for identical column_map/transforms. Both audit `requeued: false/true`.
+
+## 3.0.3 gap closure — manual diff retry + portal session reuse (2026-12-15)
+- **Retry diff:** Diff tab shows `Retry diff` for unavailable/failed diffs
+  (`POST /jobs/{id}/diff/retry`). It verifies `ready_for_review` + converted files, clears
+  summary/rows/progress, logs `diff_retry` with prior error/attempts, and redirects back; the
+  worker's next tick recomputes without reconverting. Non-ready statuses → 409.
+- **Login throttling + reuse:** `Portal.login()` retries 429 (numeric Retry-After or bounded
+  exponential backoff, defaults 3 attempts / 2s backoff / 10s cap). `daemon.PortalSession` keeps
+  a logged-in session per consumer (main loop, diff thread) across ticks; idle ticks never enter
+  it; `Portal._request` still re-authenticates on 401; `run_forever` closes both on shutdown.
+- Live scheduler verification on BTCL TNT TRUNK (87) preceded this patch: deck #257 scheduled
+  21:15 UTC activated (readback #257, previous #250), rolled back to #250, deck deleted, job
+  cleaned; an extra verification login hit the switch's sign-in throttle, motivating this fix.

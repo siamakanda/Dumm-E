@@ -87,13 +87,42 @@ class Portal:
         raise last_error if last_error else RuntimeError(f"{method} {path} failed")
 
     def login(self) -> dict:
-        response = self._request(
-            "POST", "session/login", retry=True, _reauth=False,
-            json={"username": config.USERNAME, "password": config.PASSWORD},
-        )
-        if response.status_code != 200:
-            raise RuntimeError(f"Login failed ({response.status_code}): {response.text[:300]}")
-        return response.json()
+        attempts = max(1, int(config.PORTAL_LOGIN_ATTEMPTS))
+        response = None
+        for attempt in range(attempts):
+            response = self._request(
+                "POST", "session/login", retry=True, _reauth=False,
+                json={"username": config.USERNAME, "password": config.PASSWORD},
+            )
+            if response.status_code == 200:
+                return response.json()
+            if response.status_code == 429 and attempt < attempts - 1:
+                time.sleep(self._login_retry_delay(response, attempt))
+                continue
+            break
+        status = getattr(response, "status_code", None)
+        text = getattr(response, "text", "")
+        hint = (" - portal sign-in is throttled; wait a moment before retrying"
+                if status == 429 else "")
+        raise RuntimeError(f"Login failed ({status}): {text[:300]}{hint}")
+
+    @staticmethod
+    def _login_retry_delay(response, attempt: int) -> float:
+        """Honour a numeric Retry-After when small, otherwise bounded exponential backoff."""
+        limit = max(0.0, float(config.PORTAL_LOGIN_MAX_WAIT_SECONDS))
+        headers = getattr(response, "headers", {}) or {}
+        retry_after = None
+        try:
+            raw = headers.get("Retry-After") or headers.get("retry-after")
+            if raw is not None:
+                retry_after = float(str(raw).strip())
+        except (TypeError, ValueError):
+            retry_after = None
+        if retry_after is not None and retry_after >= 0:
+            delay = retry_after
+        else:
+            delay = float(config.PORTAL_LOGIN_BACKOFF_SECONDS) * (2 ** attempt)
+        return min(max(0.0, delay), limit)
 
     # ---- read ------------------------------------------------------------
     def _json_body(self, response, action: str) -> dict:
