@@ -10,6 +10,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import config
 import dumm_e
 import assignments
+import state
 from domain import Cancelled, Conversion
 from validator import Issue
 from ui import console
@@ -26,6 +27,7 @@ def teardown_function():
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 ANI = FIXTURES / "ANI_10_28_2026_rates.csv"
+BLC = FIXTURES / "BLC_Platinum_Plus_Q3_2026_11_02.csv"
 
 
 class FakePortal:
@@ -1710,4 +1712,17 @@ def test_a_short_deck_warns_it_may_be_a_delta(fake, tmp_path, capsys):
 
     assert code == 0
     assert "delta_as_full" in out
+
+
+# --- per-trunk billing cycle (§4.2) ----------------------------------------
+
+def test_the_billing_cycle_is_remembered_per_trunk(fake, tmp_path, answer):
+    bare = tmp_path / "bare.csv"
+    bare.write_text("Prefix,Inter Rate,Intra Rate\n1201200,0.0012,0.0012\n", encoding="utf-8")
+    answer("6/6")
+    code = run([str(bare), "--trunk", "BTCL TNT TRUNK", "--effective-date", "12/31/2028",
+                "--out-dir", str(tmp_path), "--no-assign"])
+
+    assert code == 0
+    assert state.get("billing_cycle:BTCL TNT TRUNK") == "6/6"
 

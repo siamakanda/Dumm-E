@@ -229,6 +229,7 @@ def _convert_and_upload(args: argparse.Namespace, ask) -> int:
             merge=args.merge,
             effective_date=args.effective_date,
             out_dir=args.out_dir,
+            trunk_key=trunk.get("name"),
         )
         result = _run_and_schedule(portal, trunk, carrier, conversion, ask, args)
     if result.exit_code == 0 and result.deck_id is not None:
@@ -249,6 +250,7 @@ def _dry_run(args: argparse.Namespace, inputs, ask) -> int:
         merge=args.merge,
         effective_date=args.effective_date,
         out_dir=args.out_dir,
+        trunk_key=args.trunk or None,
     )
     print_report(trunk, "", build_deck_name(trunk_name, conversion.effective_date), conversion)
     if _has_errors(conversion.issues) or not conversion.written_paths:

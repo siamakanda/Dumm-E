@@ -349,3 +349,59 @@ def test_no_prompt_when_the_file_supplies_the_cycle(tmp_path):
     convert_files([complete], effective_date="11/1/2026", out_dir=tmp_path)
 
     assert state.get("billing_cycle") == "12/6"
+
+
+# --- per-trunk memory ------------------------------------------------------
+
+def test_each_trunk_remembers_its_own_cycle(tmp_path):
+    convert_files([BARE], ask=RecordingAsk("6/6"), effective_date="11/2/2026",
+                  out_dir=tmp_path, trunk_key="BTCL TNT TRUNK")
+
+    ask = RecordingAsk("12/6")
+    convert_files([BARE], ask=ask, effective_date="11/2/2026",
+                  out_dir=tmp_path, trunk_key="USA CONVO (C)")
+
+    assert ask.questions[0]["options"][0] == "12/6"          # a different trunk is not taught 6/6
+    assert state.get("billing_cycle:BTCL TNT TRUNK") == "6/6"
+    assert state.get("billing_cycle") is None
+
+
+def test_the_same_trunk_is_prefilled_with_its_own_cycle(tmp_path):
+    convert_files([BARE], ask=RecordingAsk("6/6"), effective_date="11/2/2026",
+                  out_dir=tmp_path, trunk_key="BTCL TNT TRUNK")
+    ask = RecordingAsk("6/6")
+
+    convert_files([BARE], ask=ask, effective_date="11/2/2026",
+                  out_dir=tmp_path, trunk_key="BTCL TNT TRUNK")
+
+    assert ask.questions[0]["options"][0] == "6/6"
+    assert ask.questions[0]["custom_default"] == "6/6"
+
+
+def test_an_unseen_trunk_falls_back_to_the_global_cycle(tmp_path):
+    state.set_value("billing_cycle", "6/6")
+    ask = RecordingAsk("6/6")
+
+    convert_files([BARE], ask=ask, effective_date="11/2/2026",
+                  out_dir=tmp_path, trunk_key="NEW TRUNK")
+
+    assert ask.questions[0]["options"][0] == "6/6"
+
+
+def test_a_per_trunk_answer_leaves_the_global_value_alone(tmp_path):
+    state.set_value("billing_cycle", "12/6")
+
+    convert_files([BARE], ask=RecordingAsk("6/6"), effective_date="11/2/2026",
+                  out_dir=tmp_path, trunk_key="BTCL TNT TRUNK")
+
+    assert state.get("billing_cycle") == "12/6"
+    assert state.get("billing_cycle:BTCL TNT TRUNK") == "6/6"
+
+
+def test_an_explicit_flag_does_not_teach_any_trunk(tmp_path):
+    result = convert_files([BARE], billing_cycle="1/1", effective_date="11/2/2026",
+                           out_dir=tmp_path, trunk_key="BTCL TNT TRUNK")
+
+    written = pd.read_csv(result.written_paths[0], dtype=str)
+    assert set(written["init_duration"]) == {"1"}
+    assert state.get("billing_cycle:BTCL TNT TRUNK") is None

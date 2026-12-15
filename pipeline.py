@@ -44,6 +44,7 @@ def convert_files(
     merge: bool | None = None,
     effective_date: str | None = None,
     out_dir=None,
+    trunk_key=None,
 ) -> Conversion:
     """Convert one or more carrier files into the template and write the result(s)."""
     paths = [Path(p) for p in (paths or [])]
@@ -52,7 +53,7 @@ def convert_files(
 
     with console.spinner("reading rate deck(s)"):
         raw_frames = [_read_one(path, ask) for path in paths]
-    trunk_config = _billing_config(raw_frames, billing_cycle, ask)
+    trunk_config = _billing_config(raw_frames, billing_cycle, ask, trunk_key)
 
     with console.spinner("converting rates"):
         frames = [to_template(frame, trunk_config) for frame in raw_frames]
@@ -147,22 +148,24 @@ def _chooser_for(path: Path, ask):
     return choose
 
 
-def _billing_config(frames: list[pd.DataFrame], billing_cycle, ask) -> dict:
+def _billing_config(frames: list[pd.DataFrame], billing_cycle, ask, trunk_key=None) -> dict:
     """Trunk config carrying the billing cycle, only when a file is missing init/increment."""
     if not any(needs_billing_cycle(frame) for frame in frames):
         return {}
-    cycle = billing_cycle if billing_cycle is not None else _ask_billing_cycle(ask)
+    cycle = (billing_cycle if billing_cycle is not None
+             else _ask_billing_cycle(ask, trunk_key))
     init, increment = parse_billing_cycle(cycle)
     return {"default_init_duration": init, "default_increment": increment}
 
 
-def _ask_billing_cycle(ask) -> str:
-    """Ask for the cycle, defaulting to the last one used so a repeat run is one Enter.
+def _ask_billing_cycle(ask, trunk_key=None) -> str:
+    """Ask for the cycle, defaulting to the last one used for this trunk (one Enter).
 
-    The remembered value is pre-selected *and* first in the list, so pressing Enter keeps it
-    rather than quietly resetting to the built-in preset.
+    Each trunk remembers its own answer; a trunk with no history falls back to the last
+    global value (from older runs or a no-trunk dry run), then to the built-in preset.
+    The remembered value is pre-selected *and* first in the list.
     """
-    remembered = _remembered_cycle()
+    remembered = _remembered_cycle(trunk_key)
     # Put the remembered cycle first and drop any duplicate of it from the presets.
     presets = [remembered] if remembered else []
     presets += [preset for preset in config.BILLING_CYCLE_PRESETS if preset != remembered]
@@ -174,29 +177,43 @@ def _ask_billing_cycle(ask) -> str:
         custom_default=remembered or config.DEFAULT_BILLING_CYCLE,
         validate=parse_billing_cycle,
     )
-    _remember_cycle(cycle)
+    _remember_cycle(cycle, trunk_key)
     return cycle
 
 
-def _remembered_cycle() -> str | None:
-    """The last cycle the human chose, if it still parses."""
-    try:
-        saved = state.get("billing_cycle")
-    except Exception:  # noqa: BLE001 - an unreadable state file must not block a run
+def _cycle_key(trunk_key) -> str:
+    """The state key for a trunk's remembered cycle, or the global key without one."""
+    if trunk_key in (None, ""):
+        return "billing_cycle"
+    return f"billing_cycle:{trunk_key}"
+
+
+def _valid_cycle(value) -> str | None:
+    """The trimmed cycle text if it still parses, else ``None``."""
+    if not value:
         return None
-    if not saved:
-        return None
     try:
-        parse_billing_cycle(saved)
+        parse_billing_cycle(value)
     except ValueError:
         return None
-    return str(saved).strip()
+    return str(value).strip()
 
 
-def _remember_cycle(cycle: str) -> None:
-    """Save the chosen cycle; best-effort, because failing to remember must not fail a run."""
+def _remembered_cycle(trunk_key=None) -> str | None:
+    """The last cycle the human chose for this trunk (else globally), if it still parses."""
     try:
-        state.set_value("billing_cycle", str(cycle).strip())
+        saved = _valid_cycle(state.get(_cycle_key(trunk_key)))
+        if saved is None and trunk_key not in (None, ""):
+            saved = _valid_cycle(state.get("billing_cycle"))
+    except Exception:  # noqa: BLE001 - an unreadable state file must not block a run
+        return None
+    return saved
+
+
+def _remember_cycle(cycle: str, trunk_key=None) -> None:
+    """Save the chosen cycle for this trunk; best-effort, never fails a run."""
+    try:
+        state.set_value(_cycle_key(trunk_key), str(cycle).strip())
     except Exception:  # noqa: BLE001
         pass
 

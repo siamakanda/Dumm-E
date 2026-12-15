@@ -131,9 +131,10 @@ written to `inbox\converted\`. Other groups: **Scheduled Assignments** (view, ca
 roll back, or **change the date and time** of a queued job), **Worker Settings** (interval,
 self-check, install / remove), **Open Folders** (inbox, converted, processed, logs).
 
-The **billing cycle is remembered**: the last one you chose is pre-selected and listed first, so a
-repeat run is one Enter. It is saved in `data\state.json`; `--billing-cycle` always overrides it and
-does not change the remembered value.
+The **billing cycle is remembered per trunk**: each trunk's last choice is pre-selected and listed
+first, so a repeat run is one Enter (a trunk with no history falls back to the last global value).
+It is saved in `data\state.json`; `--billing-cycle` always overrides it and does not change the
+remembered value.
 
 ### Accepted file types
 

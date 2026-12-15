@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-14 · branch `main` · version `2.4.0` · **902 tests passing**
+**Last updated:** 2026-12-14 · branch `main` · version `2.4.0` · **908 tests passing**
 
 ---
 
@@ -16,7 +16,7 @@ headless Linux server, with the same code and the same commands.
 | | |
 |---|---|
 | Application | 6,820 lines across 27 modules |
-| Tests | 9,491 lines, 902 tests, ~55 s |
+| Tests | 9,562 lines, 908 tests, ~56 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`) |
 | Storage | SQLite queue (`data/dumm_e.db`), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (systemd user timer) |
@@ -173,8 +173,9 @@ path to a temp directory, so tests cannot pollute real data.
   the menu note leads with them. Previously a job that failed three times showed "Pending none".
 - **Terminology is capitalised** in titles, labels and status values; `▸` prompt questions stay
   lowercase.
-- **Billing cycle is remembered** — the last answer is listed first and pre-selected, so a repeat run
-  is one Enter. `--billing-cycle` overrides without teaching.
+- **Billing cycle is remembered per trunk** — each trunk's last answer is listed first and
+  pre-selected, so a repeat run is one Enter; an unseen trunk falls back to the global value.
+  `--billing-cycle` overrides without teaching.
 - `--version` prints one plain line.
 
 ### 2.7 Performance and correctness fixes made along the way
@@ -222,7 +223,7 @@ the source of truth.
 
 New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-back cases in
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
-`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 44 added (858 → 902).
+`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 50 added (858 → 908).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -311,7 +312,8 @@ The Linux backend is the one part never exercised against a real scheduler.
 - **Compare against the trunk's current deck** and show what changes — how many prefixes added,
   removed, how many rates moved up or down, and the largest move. That turns "13,000 rows" into a
   reviewable summary and would catch a carrier sending the wrong file.
-- **A per-trunk default billing cycle**, instead of one global remembered value.
+- ~~**A per-trunk default billing cycle**, instead of one global remembered value.~~ **Done** —
+  each trunk remembers its own (`billing_cycle:<trunk>` in `state.json`), global as fallback.
 - **Warn when a deck's effective date is in the past** — a frequent cause of a deck that never takes
   effect.
 
@@ -344,7 +346,7 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 902 passed
+python -m pytest -q                  # 908 passed
 python dumm_e.py --version           # Dumm-E CLI 2.4.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
