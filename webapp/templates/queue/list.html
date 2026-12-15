@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager %}
+{% block title %}Queue &mdash; Dumm-E{% endblock %}
+{% block content %}
+<h1>Queue</h1>
+
+<form method="get" action="/queue" class="filters card">
+  <fieldset class="status-filter">
+    <legend>Status</legend>
+    {% for s in status_options %}
+      <label class="check"><input type="checkbox" name="status" value="{{ s }}"
+        {% if s in statuses %}checked{% endif %}> {{ s }}</label>
+    {% endfor %}
+  </fieldset>
+  <div class="filter-row">
+    <label for="trunk">Trunk</label>
+    <select id="trunk" name="trunk">
+      <option value="">All trunks</option>
+      {% for t in trunks %}
+        <option value="{{ t.id }}" {% if trunk_id == t.id %}selected{% endif %}>
+          {{ t.name }}{% if t.carrier_name %} — {{ t.carrier_name }}{% endif %}
+        </option>
+      {% endfor %}
+    </select>
+    <label for="q">Search</label>
+    <input id="q" name="q" value="{{ q }}" placeholder="id, carrier, file name">
+    <button type="submit">Filter</button>
+    <span class="muted">{{ total }} job(s)</span>
+  </div>
+</form>
+
+<div class="table-wrap">
+  <table class="data">
+    <caption>Jobs</caption>
+    <thead>
+      <tr>
+        <th scope="col">ID</th>
+        <th scope="col">Created (UTC)</th>
+        <th scope="col">Source</th>
+        <th scope="col">Carrier</th>
+        <th scope="col">Trunk</th>
+        <th scope="col">Effective date</th>
+        <th scope="col">Status</th>
+        <th scope="col">Next action</th>
+      </tr>
+    </thead>
+    {% include "queue/_rows.html" %}
+  </table>
+</div>
+
+{{ pager(page, pages, base_query) }}
+{% endblock %}

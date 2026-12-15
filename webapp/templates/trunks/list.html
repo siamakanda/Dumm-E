@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Trunks &mdash; Dumm-E{% endblock %}
+{% block content %}
+<h1>Trunks</h1>
+
+<section class="card">
+  <form method="post" action="/trunks/sync" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">Sync now</button>
+  </form>
+  {% if latest_sync %}
+    <p class="muted">
+      Last sync: <strong>{{ latest_sync.status }}</strong>
+      &mdash; requested {{ latest_sync.requested_at | utc }}
+      {% if latest_sync.result %}
+        ({{ latest_sync.result.carriers }} carriers, {{ latest_sync.result.trunks }} trunks)
+      {% endif %}
+    </p>
+  {% endif %}
+</section>
+
+{% if trunks %}
+  <div class="table-wrap">
+    <table class="data">
+      <caption>Synced trunks</caption>
+      <thead>
+        <tr>
+          <th scope="col">ID</th>
+          <th scope="col">Carrier</th>
+          <th scope="col">Trunk</th>
+          <th scope="col">Active deck</th>
+          <th scope="col">Synced (UTC)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in trunks %}
+          <tr>
+            <td class="mono">{{ t.id }}</td>
+            <td>{{ t.carrier_name or "—" }}</td>
+            <td>{{ t.name }}</td>
+            <td class="mono">{{ t.active_deck_id if t.active_deck_id is not none else "—" }}</td>
+            <td>{{ t.synced_at | utc }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="muted">No trunks synced yet. Press Sync now; the worker will populate them shortly.</p>
+{% endif %}
+{% endblock %}

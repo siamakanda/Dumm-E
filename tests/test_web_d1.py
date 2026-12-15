@@ -1,0 +1,293 @@
+"""D1 web screens: queue filters/polling, trunks sync, upload/archive/duplicates."""
+import hashlib
+import pathlib
+import re
+import sys
+
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+
+import commands
+import config
+import directory
+import jobs
+from webapp import security
+from webapp.app import create_app
+
+PASSWORD_HASH = security.hash_password("s3cret")
+TOKEN_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
+CSV = b"Prefix,Inter Rate,Intra Rate\n1201200,0.001,0.001\n"
+
+
+class _DirPortal:
+    def list_carriers(self):
+        return [{"id": 59, "name": "BTCL Test Carrier"}]
+
+    def list_trunks(self):
+        return [{"id": 87, "carrier_id": 59, "name": "BTCL TNT TRUNK",
+                 "rate_deck_id": 203}]
+
+
+def _seed_trunk():
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+
+
+@pytest.fixture
+def app(monkeypatch):
+    monkeypatch.setattr(config, "WEB_USERNAME", "admin")
+    monkeypatch.setattr(config, "WEB_PASSWORD_HASH", PASSWORD_HASH)
+    monkeypatch.setattr(config, "WEB_SECRET_KEY", "test-secret-key")
+    monkeypatch.setattr(config, "WEB_COOKIE_SECURE", False)
+    monkeypatch.setattr(security, "login_throttle", security.LoginThrottle())
+    return create_app()
+
+
+@pytest.fixture
+def client(app):
+    return TestClient(app, follow_redirects=False)
+
+
+def _token(html: str) -> str:
+    match = TOKEN_RE.search(html)
+    assert match, "no csrf_token field in the page"
+    return match.group(1)
+
+
+def _login(client) -> None:
+    page = client.get("/login")
+    response = client.post("/login", data={
+        "username": "admin", "password": "s3cret", "csrf_token": _token(page.text)})
+    assert response.status_code == 303
+
+
+def _upload(client, token, *, files, trunk_id="87", confirm=None):
+    data = {"trunk_id": trunk_id, "csrf_token": token}
+    if confirm is not None:
+        data["confirm_duplicate"] = confirm
+    return client.post("/upload", data=data, files=files)
+
+
+# --- queue ------------------------------------------------------------------
+
+def test_queue_lists_jobs_in_attention_order(client):
+    _login(client)
+    received = jobs.create_job(status="received")
+    ready = jobs.create_job(status="ready_for_review")
+    needs = jobs.create_job(status="needs_input")
+
+    page = client.get("/queue")
+
+    assert page.status_code == 200
+    html = page.text
+    assert f"#{needs}" in html and f"#{ready}" in html and f"#{received}" in html
+    assert html.index(f"#{needs}") < html.index(f"#{ready}") < html.index(f"#{received}")
+
+
+def test_queue_filters_and_partial_poll(client):
+    _login(client)
+    _seed_trunk()
+    received = jobs.create_job(status="received", trunk_id=87)
+    ready = jobs.create_job(status="ready_for_review", trunk_id=87)
+    jobs.add_file(ready, role="original", path="/x", sha256="1", size_bytes=1,
+                  original_name="golden-deck.csv")
+
+    filtered = client.get("/queue?status=ready_for_review")
+    assert filtered.status_code == 200
+    assert f"#{ready}" in filtered.text and f"#{received}" not in filtered.text
+
+    searched = client.get("/queue?q=golden")
+    assert f"#{ready}" in searched.text and f"#{received}" not in searched.text
+
+    partial = client.get("/queue/partial/rows?status=ready_for_review")
+    assert partial.status_code == 200
+    assert "<html" not in partial.text
+    assert 'id="queue-rows"' in partial.text
+    assert 'hx-trigger="every 10s"' in partial.text
+    assert "status=ready_for_review" in partial.text
+
+
+def test_queue_paginates(client, monkeypatch):
+    from webapp.routes import queue as queue_module
+
+    monkeypatch.setattr(queue_module, "PAGE_SIZE", 2)
+    _login(client)
+    ids = [jobs.create_job(status="received") for _ in range(3)]
+
+    first = client.get("/queue")
+    assert "Page 1 of 2" in first.text
+    second = client.get("/queue?page=2")
+    assert "Page 2 of 2" in second.text
+    shown_first = {i for i in ids if f"#{i}" in first.text}
+    shown_second = {i for i in ids if f"#{i}" in second.text}
+    assert len(shown_first) == 2 and len(shown_second) == 1
+    assert shown_first.isdisjoint(shown_second)
+
+
+# --- trunks -----------------------------------------------------------------
+
+def test_trunks_page_sync_button_enqueues_command(client):
+    _login(client)
+    empty = client.get("/trunks")
+    assert empty.status_code == 200
+    assert "No trunks synced yet" in empty.text
+
+    token = _token(empty.text)
+    assert client.post("/trunks/sync").status_code == 403
+    response = client.post("/trunks/sync", data={"csrf_token": token})
+    assert response.status_code == 303 and response.headers["location"] == "/trunks"
+
+    pending = commands.list_all()
+    assert len(pending) == 1
+    assert pending[0]["kind"] == "sync_trunks"
+    assert pending[0]["status"] == commands.PENDING
+    assert pending[0]["requested_by"] == "admin"
+
+    _seed_trunk()
+    listed = client.get("/trunks")
+    assert "BTCL TNT TRUNK" in listed.text
+    assert "203" in listed.text
+
+
+# --- upload -----------------------------------------------------------------
+
+def test_upload_creates_job_and_archives_the_file(client):
+    _seed_trunk()
+    _login(client)
+    page = client.get("/upload")
+    assert "Choose a trunk" in page.text
+
+    response = _upload(client, _token(page.text),
+                       files=[("files", ("deck.csv", CSV, "text/csv"))])
+
+    assert response.status_code == 303
+    location = response.headers["location"]
+    assert location.startswith("/jobs/")
+    job_id = int(location.rsplit("/", 1)[1])
+
+    job = jobs.get_job(job_id)
+    assert job["status"] == "received"
+    assert job["source"] == "upload"
+    assert job["trunk_id"] == 87
+    files = jobs.list_files(job_id)
+    assert len(files) == 1
+    assert files[0]["original_name"] == "deck.csv"
+    assert files[0]["sha256"] == hashlib.sha256(CSV).hexdigest()
+    stored = pathlib.Path(files[0]["path"])
+    assert stored.is_file()
+    assert stored.read_bytes() == CSV
+    assert stored.is_relative_to(pathlib.Path(config.ARCHIVE_DIR))
+
+    queue_page = client.get("/queue")
+    assert f"#{job_id}" in queue_page.text
+    detail = client.get(f"/jobs/{job_id}")
+    assert detail.status_code == 200
+    assert "deck.csv" in detail.text and "received" in detail.text
+
+
+def test_upload_multiple_files_attach_to_one_job(client):
+    _seed_trunk()
+    _login(client)
+    token = _token(client.get("/upload").text)
+    files = [
+        ("files", ("a.csv", b"Prefix,Inter Rate,Intra Rate\n1201200,0.001,0.001\n", "text/csv")),
+        ("files", ("b.csv", b"Prefix,Inter Rate,Intra Rate\n1201201,0.002,0.002\n", "text/csv")),
+    ]
+
+    response = _upload(client, token, files=files)
+
+    assert response.status_code == 303
+    all_jobs = jobs.list_jobs()
+    assert len(all_jobs) == 1
+    assert len(jobs.list_files(all_jobs[0]["id"])) == 2
+
+
+def test_upload_rejects_bad_extension(client):
+    _seed_trunk()
+    _login(client)
+    token = _token(client.get("/upload").text)
+
+    response = _upload(client, token,
+                       files=[("files", ("virus.exe", b"MZ...", "application/octet-stream"))])
+
+    assert response.status_code == 400
+    assert "unsupported file type" in response.text
+    assert jobs.list_jobs() == []
+
+
+def test_upload_rejects_oversize(client, monkeypatch):
+    _seed_trunk()
+    _login(client)
+    monkeypatch.setattr(config, "MAX_UPLOAD_MB", 1)
+    token = _token(client.get("/upload").text)
+
+    response = _upload(client, token,
+                       files=[("files", ("big.csv", b"x" * (1024 * 1024 + 1), "text/csv"))])
+
+    assert response.status_code == 400
+    assert "larger than" in response.text
+    assert jobs.list_jobs() == []
+    archive = pathlib.Path(config.ARCHIVE_DIR)
+    assert not archive.exists() or not any(p.is_file() for p in archive.rglob("*"))
+
+
+def test_upload_validates_trunk(client):
+    _login(client)
+    token = _token(client.get("/upload").text)
+
+    missing = _upload(client, token, trunk_id="",
+                      files=[("files", ("deck.csv", CSV, "text/csv"))])
+    assert missing.status_code == 400
+    assert "Choose a trunk" in missing.text
+
+    unknown = _upload(client, token, trunk_id="999",
+                      files=[("files", ("deck.csv", CSV, "text/csv"))])
+    assert unknown.status_code == 400
+    assert "Choose a trunk" in unknown.text
+
+
+def test_duplicate_upload_prompts_then_confirm_creates_another(client):
+    _seed_trunk()
+    _login(client)
+    token = _token(client.get("/upload").text)
+    first = _upload(client, token, files=[("files", ("deck.csv", CSV, "text/csv"))])
+    first_id = int(first.headers["location"].rsplit("/", 1)[1])
+
+    prompt = _upload(client, token, files=[("files", ("deck.csv", CSV, "text/csv"))])
+    assert prompt.status_code == 200
+    assert "already uploaded" in prompt.text
+    assert f"#{first_id}" in prompt.text
+    assert len(jobs.list_jobs()) == 1
+
+    confirmed = _upload(client, token, files=[("files", ("deck.csv", CSV, "text/csv"))],
+                        confirm="1")
+    assert confirmed.status_code == 303
+    assert len(jobs.list_jobs()) == 2
+
+
+# --- job detail + smoke -----------------------------------------------------
+
+def test_missing_job_is_a_404_page(client):
+    _login(client)
+    response = client.get("/jobs/999")
+
+    assert response.status_code == 404
+    assert "Job not found" in response.text
+
+
+def test_every_job_page_renders_for_every_status(client):
+    _login(client)
+    for status in jobs.STATUSES:
+        job_id = jobs.create_job(status=status)
+        response = client.get(f"/jobs/{job_id}")
+        assert response.status_code == 200, status
+        assert not re.search(r"<script(?![^>]*\bsrc=)", response.text)
+        assert not re.search(r"\sstyle=", response.text)
+
+    queue = client.get("/queue")
+    assert queue.status_code == 200
+    for page in ("/upload", "/trunks", "/queue"):
+        html = client.get(page).text
+        assert not re.search(r"<script(?![^>]*\bsrc=)", html)
+        assert not re.search(r"\sstyle=", html)

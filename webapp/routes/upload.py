@@ -1,0 +1,110 @@
+"""Upload screen: multi-file CSV/XLSX upload -> archive + job_files + jobs row."""
+from __future__ import annotations
+
+import datetime as dt
+import shutil
+import tempfile
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+import config
+import db
+import directory
+import jobs
+import uploads
+from webapp.deps import csrf_protect, render
+
+router = APIRouter()
+
+
+def _form_context(request: Request, *, errors=None, duplicate_files=None,
+                  trunk_id=None) -> dict:
+    return {
+        "trunks": directory.list_trunks(),
+        "errors": errors or [],
+        "duplicate_files": duplicate_files or [],
+        "trunk_id": str(trunk_id or ""),
+        "max_upload_mb": config.MAX_UPLOAD_MB,
+        "accepted": ",".join(uploads.ALLOWED_EXTENSIONS),
+    }
+
+
+@router.get("/upload", response_class=HTMLResponse)
+def upload_form(request: Request) -> HTMLResponse:
+    return render(request, "upload/form.html", _form_context(request))
+
+
+@router.post("/upload", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+def upload_submit(
+    request: Request,
+    trunk_id: str = Form(""),
+    confirm_duplicate: str = Form(""),
+    files: list[UploadFile] | None = File(default=None),
+) -> HTMLResponse:
+    user = request.session.get("user") or "operator"
+    errors: list[str] = []
+    chosen_trunk = (directory.get_trunk(int(trunk_id))
+                    if str(trunk_id).isdigit() else None)
+    if chosen_trunk is None:
+        errors.append("Choose a trunk from the list.")
+    selected = [item for item in (files or []) if item and item.filename]
+    if not selected:
+        errors.append("Choose at least one CSV or XLSX file.")
+    if errors:
+        return render(request, "upload/form.html",
+                      _form_context(request, errors=errors, trunk_id=trunk_id),
+                      status_code=400)
+
+    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
+    staging_dir = Path(tempfile.mkdtemp(prefix="dumme-upload-"))
+    try:
+        staged = []
+        for item in selected:
+            try:
+                staged.append(uploads.stage_upload(
+                    item.file, item.filename, staging_dir=staging_dir,
+                    max_bytes=max_bytes))
+            except uploads.UploadError as exc:
+                errors.append(str(exc))
+        if errors:
+            return render(request, "upload/form.html",
+                          _form_context(request, errors=errors, trunk_id=trunk_id),
+                          status_code=400)
+
+        duplicates = uploads.find_duplicates([s.sha256 for s in staged])
+        if duplicates and confirm_duplicate != "1":
+            dup_files = [
+                {"name": s.original_name, "job_id": duplicates[s.sha256]}
+                for s in staged if s.sha256 in duplicates]
+            return render(request, "upload/form.html",
+                          _form_context(request, duplicate_files=dup_files,
+                                        trunk_id=trunk_id))
+
+        moment = dt.datetime.now(dt.timezone.utc)
+        committed = [(s, uploads.commit(s, when=moment)) for s in staged]
+        job_id = _create_upload_job(int(trunk_id), committed, actor=user,
+                                    trunk_name=chosen_trunk["name"])
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+
+
+def _create_upload_job(trunk_id: int, committed, *, actor: str,
+                       trunk_name: str) -> int:
+    conn = db.connect()
+    try:
+        job_id = jobs.create_job(
+            trunk_id=trunk_id, source="upload", actor=actor,
+            extracted=[{"field": "trunk", "value": trunk_name,
+                        "source": "operator", "confidence": 1.0}],
+            conn=conn)
+        for staged, path in committed:
+            jobs.add_file(job_id, role="original", path=str(path),
+                          sha256=staged.sha256, size_bytes=staged.size_bytes,
+                          original_name=staged.original_name, conn=conn)
+        return job_id
+    finally:
+        conn.close()

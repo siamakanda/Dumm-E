@@ -170,3 +170,52 @@ def events_for(job_id: int, *, conn: sqlite3.Connection | None = None) -> list[d
         rows = active.execute(
             "SELECT * FROM job_events WHERE job_id=? ORDER BY id", (job_id,)).fetchall()
         return [dict(row) for row in rows]
+
+
+_ATTENTION_ORDER = (
+    "CASE j.status"
+    " WHEN 'needs_input' THEN 0 WHEN 'failed' THEN 0"
+    " WHEN 'ready_for_review' THEN 1"
+    " WHEN 'scheduled' THEN 2 WHEN 'uploaded' THEN 2"
+    " ELSE 3 END"
+)
+
+
+def queue_jobs(*, statuses=None, trunk_id=None, q=None, page: int = 1,
+               page_size: int = 100,
+               conn: sqlite3.Connection | None = None) -> tuple[list[dict], int]:
+    """Filtered, attention-ordered, paginated queue rows; returns ``(rows, total)``."""
+    statuses = [s for s in (statuses or []) if s in STATUSES]
+    page = max(1, int(page or 1))
+    page_size = min(500, max(1, int(page_size or 100)))
+    clauses: list[str] = []
+    params: list = []
+    if statuses:
+        clauses.append("j.status IN (" + ",".join("?" * len(statuses)) + ")")
+        params.extend(statuses)
+    if trunk_id is not None:
+        clauses.append("j.trunk_id = ?")
+        params.append(int(trunk_id))
+    text = str(q or "").strip()
+    if text:
+        like = f"%{text}%"
+        clauses.append(
+            "(CAST(j.id AS TEXT) LIKE ? OR COALESCE(j.requested_deck_name,'') LIKE ?"
+            " OR COALESCE(t.name,'') LIKE ? OR COALESCE(c.name,'') LIKE ?"
+            " OR EXISTS (SELECT 1 FROM job_files jf WHERE jf.job_id = j.id"
+            "            AND COALESCE(jf.original_name,'') LIKE ?))")
+        params.extend([like] * 5)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    base_from = (" FROM jobs j"
+                 " LEFT JOIN trunks t ON t.id = j.trunk_id"
+                 " LEFT JOIN carriers c ON c.id = t.carrier_id")
+    with _conn(conn) as active:
+        total = int(active.execute(
+            "SELECT COUNT(*)" + base_from + where, params).fetchone()[0])
+        rows = active.execute(
+            "SELECT j.*, t.name AS trunk_name, c.name AS carrier_name,"
+            " (SELECT COUNT(*) FROM job_files jf WHERE jf.job_id = j.id) AS file_count"
+            + base_from + where
+            + f" ORDER BY {_ATTENTION_ORDER}, j.id DESC LIMIT ? OFFSET ?",
+            [*params, page_size, (page - 1) * page_size]).fetchall()
+        return [dict(row) for row in rows], total

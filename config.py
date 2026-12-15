@@ -44,6 +44,8 @@ for _directory in (DATA_DIR, INBOX_DIR, CONVERTED_DIR, PROCESSED_DIR):
 
 # Raw responses from deck creation, kept for further processing.
 DECK_RESPONSES = DATA_DIR / "deck_responses.jsonl"
+# Dashboard uploads are archived here as <yyyy>/<mm>/<sha-prefix>_<safe-name>.
+ARCHIVE_DIR = Path(os.getenv("ARCHIVE_DIR", str(DATA_DIR / "archive")))
 # CSV run-log exports (assignments + deck responses) written on request from the panel.
 EXPORTS_DIR = Path(os.getenv("EXPORTS_DIR", str(DATA_DIR / "exports")))
 # Last-used choices (trunk etc.) so the UI can pre-select them.

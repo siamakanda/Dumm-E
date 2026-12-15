@@ -5,6 +5,7 @@ Middleware order matters: Security headers wraps Session, which wraps Auth, so e
 """
 from __future__ import annotations
 
+import datetime as dt
 import secrets
 from pathlib import Path
 
@@ -21,7 +22,11 @@ import config
 from webapp import security
 from webapp.deps import render
 from webapp.routes import auth as auth_routes
+from webapp.routes import jobs as jobs_routes
+from webapp.routes import queue as queue_routes
 from webapp.routes import system as system_routes
+from webapp.routes import trunks as trunks_routes
+from webapp.routes import upload as upload_routes
 
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_PATHS = {"/login", "/healthz"}
@@ -53,13 +58,45 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
+def _utc_filter(value) -> str:
+    if not value:
+        return "—"
+    text = str(value)
+    try:
+        moment = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(dt.timezone.utc)
+    return moment.strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _bytesize_filter(value) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    for unit in ("B", "KB", "MB", "GB"):
+        if number < 1024 or unit == "GB":
+            return f"{number:.0f} {unit}" if unit == "B" else f"{number:.1f} {unit}"
+        number /= 1024
+    return f"{number:.1f} GB"
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="Dumm-E Dashboard", docs_url=None, redoc_url=None,
                   openapi_url=None)
-    app.state.templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+    templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+    templates.env.filters["utc"] = _utc_filter
+    templates.env.filters["bytesize"] = _bytesize_filter
+    app.state.templates = templates
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
     app.include_router(auth_routes.router)
     app.include_router(system_routes.router)
+    app.include_router(queue_routes.router)
+    app.include_router(upload_routes.router)
+    app.include_router(trunks_routes.router)
+    app.include_router(jobs_routes.router)
 
     # add_middleware inserts at the front: build order is right-to-left -> auth inner,
     # session middle, security outermost.

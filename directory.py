@@ -71,3 +71,12 @@ def list_trunks(*, conn: sqlite3.Connection | None = None) -> list[dict]:
             " LEFT JOIN carriers c ON c.id = t.carrier_id"
             " ORDER BY t.name, t.id").fetchall()
         return [dict(row) for row in rows]
+
+
+def get_trunk(trunk_id: int, *, conn: sqlite3.Connection | None = None) -> dict | None:
+    with _conn(conn) as active:
+        row = active.execute(
+            "SELECT t.*, c.name AS carrier_name FROM trunks t"
+            " LEFT JOIN carriers c ON c.id = t.carrier_id"
+            " WHERE t.id=?", (trunk_id,)).fetchone()
+        return dict(row) if row else None

@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge %}
+{% block title %}Job #{{ job.id }} &mdash; Dumm-E{% endblock %}
+{% block content %}
+<p><a href="/queue">&larr; Queue</a></p>
+<h1>Job #{{ job.id }} {{ status_badge(job.status) }}</h1>
+
+<section class="card">
+  <dl class="facts">
+    <dt>Created</dt><dd>{{ job.created_at | utc }}</dd>
+    <dt>Source</dt><dd>{{ job.source }}</dd>
+    <dt>Trunk</dt>
+    <dd>
+      {% if trunk %}
+        {{ trunk.name }}{% if trunk.carrier_name %} ({{ trunk.carrier_name }}){% endif %}
+      {% else %}
+        {{ job.trunk_id or "—" }}
+      {% endif %}
+    </dd>
+    <dt>Effective date</dt><dd>{{ job.effective_date or "—" }}</dd>
+    <dt>Deck name</dt><dd>{{ job.requested_deck_name or "—" }}</dd>
+    {% if job.failure_reason %}
+      <dt>Failure</dt><dd class="error">{{ job.failure_reason }}</dd>
+    {% endif %}
+  </dl>
+</section>
+
+<section class="card">
+  <h2>Files</h2>
+  {% if files %}
+    <div class="table-wrap">
+      <table class="data">
+        <caption>Job files</caption>
+        <thead>
+          <tr>
+            <th scope="col">Role</th>
+            <th scope="col">Name</th>
+            <th scope="col">Size</th>
+            <th scope="col">SHA-256</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in files %}
+            <tr>
+              <td>{{ f.role }}</td>
+              <td>{{ f.original_name or "—" }}</td>
+              <td>{{ f.size_bytes | bytesize }}</td>
+              <td class="mono">{{ f.sha256[:16] }}&hellip;</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">No files attached.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>History</h2>
+  {% if events %}
+    <ul class="events">
+      {% for e in events %}
+        <li>
+          <span class="mono">{{ e.ts | utc }}</span>
+          &mdash; {{ e.action }} ({{ e.actor }})
+          {% if e.from_status or e.to_status %}: {{ e.from_status or "—" }} &rarr; {{ e.to_status or "—" }}{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">No events yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

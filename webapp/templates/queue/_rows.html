@@ -1,0 +1,22 @@
+{% from "_macros.html" import status_badge, next_action %}
+<tbody id="queue-rows" hx-get="{{ rows_url }}" hx-trigger="every 10s"
+       hx-swap="outerHTML" aria-live="polite">
+{% for job in rows %}
+  <tr>
+    <td class="mono"><a href="/jobs/{{ job.id }}">#{{ job.id }}</a></td>
+    <td>{{ job.created_at | utc }}</td>
+    <td>{{ job.source }}</td>
+    <td>{{ job.carrier_name or "—" }}</td>
+    <td>{{ job.trunk_name or "—" }}</td>
+    <td>{{ job.effective_date or "—" }}</td>
+    <td>{{ status_badge(job.status) }}</td>
+    <td><a href="/jobs/{{ job.id }}">{{ next_action(job.status) }}</a></td>
+  </tr>
+{% else %}
+  <tr>
+    <td colspan="8" class="muted">
+      No jobs match. <a href="/upload">Upload a deck</a> or clear the filters.
+    </td>
+  </tr>
+{% endfor %}
+</tbody>

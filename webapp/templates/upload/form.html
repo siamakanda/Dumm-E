@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Upload &mdash; Dumm-E{% endblock %}
+{% block content %}
+<h1>Upload</h1>
+
+<section class="card">
+  {% if errors %}
+    <div role="alert" class="error">
+      <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+    </div>
+  {% endif %}
+  {% if duplicate_files %}
+    <div role="alert" class="warning">
+      <p>These files were already uploaded:</p>
+      <ul>
+        {% for d in duplicate_files %}
+          <li>{{ d.name }} &mdash; job <a href="/jobs/{{ d.job_id }}">#{{ d.job_id }}</a></li>
+        {% endfor %}
+      </ul>
+      <p>Tick &ldquo;Upload anyway&rdquo; and submit again to create another job.</p>
+    </div>
+  {% endif %}
+  {% if not trunks %}
+    <p class="muted">No trunks are synced yet. <a href="/trunks">Sync trunks</a> first.</p>
+  {% endif %}
+  <form method="post" action="/upload" enctype="multipart/form-data" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="trunk_id">Trunk</label>
+    <select id="trunk_id" name="trunk_id" required>
+      <option value="">Choose a trunk&hellip;</option>
+      {% for t in trunks %}
+        <option value="{{ t.id }}" {% if trunk_id == t.id|string %}selected{% endif %}>
+          {{ t.carrier_name or "?" }} &mdash; {{ t.name }}
+        </option>
+      {% endfor %}
+    </select>
+    <label for="files">Files ({{ accepted }}; each up to {{ max_upload_mb }} MB)</label>
+    <div class="dropzone">
+      <input id="files" name="files" type="file" multiple accept="{{ accepted }}" required>
+    </div>
+    {% if duplicate_files %}
+      <label class="check"><input type="checkbox" name="confirm_duplicate" value="1"> Upload anyway</label>
+    {% endif %}
+    <button type="submit">Upload</button>
+  </form>
+</section>
+{% endblock %}

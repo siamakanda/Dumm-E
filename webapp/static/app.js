@@ -1,4 +1,6 @@
-// Minimal client helper: surface HTMX request failures in the global alert banner.
+// Minimal client helpers (DASHBOARD_PLAN §8):
+// 1. surface HTMX request failures in the global alert banner;
+// 2. highlight the upload dropzone and accept dropped files.
 document.addEventListener("htmx:responseError", function (event) {
   var target = document.getElementById("global-error");
   if (!target) {
@@ -8,3 +10,28 @@ document.addEventListener("htmx:responseError", function (event) {
   target.textContent = "Request failed (" + status + "). Please try again.";
   target.hidden = false;
 });
+
+(function () {
+  var input = document.querySelector(".dropzone input[type=file]");
+  if (!input) {
+    return;
+  }
+  var zone = input.parentElement;
+  ["dragenter", "dragover"].forEach(function (name) {
+    zone.addEventListener(name, function (event) {
+      event.preventDefault();
+      zone.classList.add("dragover");
+    });
+  });
+  ["dragleave", "drop"].forEach(function (name) {
+    zone.addEventListener(name, function (event) {
+      event.preventDefault();
+      zone.classList.remove("dragover");
+    });
+  });
+  zone.addEventListener("drop", function (event) {
+    if (event.dataTransfer && event.dataTransfer.files.length) {
+      input.files = event.dataTransfer.files;
+    }
+  });
+})();

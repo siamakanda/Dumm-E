@@ -1,0 +1,22 @@
+{% macro status_badge(status) -%}
+<span class="badge status-{{ status }}">{{ status }}</span>
+{%- endmacro %}
+
+{% macro next_action(status) -%}
+{%- if status == 'needs_input' -%}Fix what's missing
+{%- elif status == 'ready_for_review' -%}Review &amp; approve
+{%- elif status == 'uploaded' -%}Schedule activation
+{%- elif status == 'scheduled' -%}View schedule
+{%- elif status == 'failed' -%}Retry
+{%- else -%}View{%- endif -%}
+{%- endmacro %}
+
+{% macro pager(page, pages, base_query) -%}
+{% if pages > 1 %}
+<nav class="pager" aria-label="Pagination">
+  {% if page > 1 %}<a href="?{{ base_query }}{% if base_query %}&amp;{% endif %}page={{ page - 1 }}">Previous</a>{% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a href="?{{ base_query }}{% if base_query %}&amp;{% endif %}page={{ page + 1 }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{%- endmacro %}
