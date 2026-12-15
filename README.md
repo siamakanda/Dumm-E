@@ -428,8 +428,10 @@ The dashboard serves `/login`, `/system` (worker heartbeat, DB, disk, version), 
 (filterable, attention-ordered, HTMX-polled job list), `/upload` (CSV/XLSX, archived under
 `data/archive/`, duplicate SHA-256 prompt), `/trunks` (+ Sync now), and `/jobs/{id}` with
 **Understood** (extracted fields with provenance + edit/confirm), **Preview** (findings + streamed
-paginated rows), **Files** (authenticated downloads), **History**, a polling progress panel, and
-Retry for failed jobs. The worker converts/validates new uploads automatically.
+paginated rows), **Diff** (rate diff against the switch's active deck: cards, Full-vs-Delta banner,
+filter/sort/search/paginated rows, CSV download), **Files** (authenticated downloads), **History**,
+a polling progress panel, and Retry for failed jobs. The worker converts/validates new uploads and
+computes the diff automatically.
 It runs as its own process on `127.0.0.1` behind nginx/TLS.
 
 1. Add to `.env` (never commit):

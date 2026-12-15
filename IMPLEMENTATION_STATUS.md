@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **1047 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **1060 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 9,647 lines across 50 Python files (+ webapp/ templates & static) |
-| Tests | 11,663 lines, 1047 tests, ~72 s |
+| Application | 10,086 lines across 52 Python files (+ webapp/ templates & static) |
+| Tests | 12,163 lines, 1060 tests, ~71 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (continuous systemd user service) |
@@ -225,7 +225,8 @@ the source of truth.
 New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-back cases in
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
 `test_validator.py`, and `get_deck_rows` in `test_portal.py` — 64 added (858 → 922); the dashboard
-foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), and D2 adds 40 more (→ 1047).
+foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (→ 1047), and D3 adds
+13 more (→ 1060).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -278,7 +279,7 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   for `https://dumm-e.autovoiceintegration.com`; `/healthz` 200, unauth `/system` → login, logged-in
   `/system` shows Worker OK. `--test-worker` all OK; `--status` exit 0. Dashboard login credentials
   are in root-only `data/dashboard_login.txt` (mode 600, git-ignored).
-- **Next increments:** D3 diff, D4 approve + deck creation/upload, D5 schedule/rollback UI,
+- **Next increments:** D4 approve + deck creation/upload, D5 schedule/rollback UI,
   D6 learning/mapping/audit, D7 email/AI.
 
 ### 2.11 Dashboard D1 — queue, trunks, upload (2026-12-15)
@@ -332,6 +333,31 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   carrier/date/source → status partial while waiting returned 286 → Preview showed rows + `0.0070`
   → edited effective date + confirmed billing cycle → re-queued → worker reprocessed (2027-02-02)
   → converted CSV downloaded → test job/files cleaned up.
+
+### 2.13 Dashboard D3 — rate diff against the switch's active deck (2026-12-15)
+
+- **Diff runner (`diff_runner.py`):** the worker compares converted CSV(s) against the trunk's
+  currently assigned deck (`portal.get_trunk_active_deck_id` + `portal.get_deck_rows`, which now
+  also fetches connect_fee/init_duration/increment/grace_time) and persists `job_diff_rows`
+  (new/removed/increase/decrease/unchanged/unchanged_rate_changed_terms, old/new rates, signed
+  `% inter` as Decimal text) + `job_diff_summary` (counts incl. prefix/active prefix counts,
+  average % change per rate column, billing-term change count, active deck id, computed_at).
+  Unreadable active deck stores `{unavailable:true, error}`; no deck assigned marks all prefixes new.
+  Diff is cleared and recomputed when a job is re-queued.
+- **Daemon:** after processing received jobs, any `ready_for_review` job without a summary gets its
+  diff computed in the same portal session.
+- **Diff tab (`/jobs/{id}/diff`):** header naming the active deck/trunk + computed_at (UTC), summary
+  cards, average % change, Full-vs-Delta amber banner below `PREFIX_COUNT_FULL_WARN`, red banner +
+  approval-block note when the active deck was unreadable; filter chips (All/New/Removed/Increase/
+  Decrease), prefix search, prefix/% sort toggle, server-side pagination (100/page),
+  up/down arrows + text + colour. **`/jobs/{id}/diff.csv`** downloads the full diff as
+  formula-guarded CSV.
+- **Shared CSV guard:** new `csvsafe.py` used by export, downloads and diff CSV.
+- **Tests (+13: 1047 → 1060):** `test_diff_runner`, `test_diff_store`, `test_web_d3`; daemon/portal
+  tests updated. 100k-row diff query and page render stay under the 300 ms budget.
+- **Live VPS (2026-12-15, HTTPS):** uploaded a test CSV → worker converted and diffed against the
+  real active deck #250 (~29k prefixes) → Diff tab showed header, cards, Full-vs-Delta banner, rows
+  and download link → filter and `diff.csv` worked → test job/diff/archive cleaned up.
 
 ## 3. What is left
 

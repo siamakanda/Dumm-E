@@ -69,3 +69,24 @@ answers to `DASHBOARD_PLAN.md` §12.
   separately and the Preview tab offers a converted-file selector. Merge choice stays for D4.
 - **Retry:** POST `/jobs/{id}/retry` accepts `failed`/`needs_input` → `received`; the status panel
   shows the button for `failed` jobs (`needs_input` uses the Understood form).
+
+## D3 — rate diff against the switch's active deck (built 2026-12-15)
+- **Computed in the worker**, right after conversion in the same tick (one portal session). The
+  active deck comes from the trunk's `rate_deck_id`; `portal.get_deck_rows` was extended to fetch
+  billing terms (`connect_fee`, `init_duration`, `increment`, `grace_time`) alongside the three
+  rates so billing-term changes can be counted (missing terms in older/fake data are treated as
+  unknown, not changed).
+- **Classification:** one row per prefix (PK `job_id, prefix`): `new`, `removed`, `increase`,
+  `decrease` (mixed column moves follow the sign of the total delta), `unchanged`, or
+  `unchanged_rate_changed_terms`. `pct_inter` is `(new-old)/old*100` to 2 decimals as text (NULL
+  for new/removed/zero-old). `counts_json` also carries `prefix_count`, `active_prefix_count`, and
+  `terms_changed`; averages per rate column are stored in `avg_change_pct_json`.
+- **Unavailable vs no deck:** an exception reading the active deck stores `{unavailable: true,
+  error}` and the Diff tab shows a red approval-blocking banner. A trunk with no assigned deck is a
+  valid comparison where every prefix is new.
+- **Full-vs-Delta banner** uses the converted deck's total `prefix_count` against
+  `active_prefix_count` and `PREFIX_COUNT_FULL_WARN`; approval-time acknowledgement arrives in D4.
+- **CSV guard:** the formula-injection guard now lives in `csvsafe.py` and is shared by the
+  run-log export, file downloads and `diff.csv`.
+- **100k rows:** diff query sort/filter stays under 300 ms in tests (indexed by
+  `(job_id, change)` + PK `(job_id, prefix)`); the page renders 100 rows at a time.

@@ -48,8 +48,10 @@ sitting and has its own test file.
 | `directory.py` | `sync_trunks(portal)` upserts carriers/trunks into the DB; `list_trunks` reads them. |
 | `uploads.py` | Web upload staging/validation/archiving: CSV/XLSX whitelist, streaming SHA-256 with size cap, `ARCHIVE_DIR/<yyyy>/<mm>/<sha16>_<safe-name>`, duplicate lookup on non-failed jobs. |
 | `job_runner.py` | Worker-side processing of `received` jobs: read/convert/validate original files with the CLI modules, resolve date/cycle, write converted CSV(s) to archive, store findings + provenance in the DB, transition to `ready_for_review`/`needs_input`. |
+| `diff_runner.py` | Worker-side rate diff vs the trunk's active deck: fetches active rows, compares rates/billing terms per prefix with Decimal, stores `job_diff_rows` + `job_diff_summary` (or an `unavailable` summary when the deck cannot be read). |
 | `preview.py` | Streamed CSV paging (`read_page`) with an optional total hint so large decks are never loaded whole. |
-| `webapp/` | FastAPI dashboard shell: `app.py` (middleware order security→session→auth, error pages, Jinja `utc`/`bytesize` filters), `security.py` (scrypt, throttle, CSRF, CSP), `deps.py` (CSRF dependency, template render), routes: `auth` (`/login`, `/logout`), `system` (`/healthz`, `/`, `/system`), `queue` (`/queue`, `/queue/partial/rows`), `upload` (`/upload`), `trunks` (`/trunks`, `/trunks/sync`), `jobs` (`/jobs/{id}`, `/understood` GET/POST, `/preview`, `/files`, `/files/{file_id}` download, `/history`, `/partial/status`, `/retry`), Jinja templates (macros, queue, upload, trunks, jobs with tabs + status partial) + vendored HTMX/CSS/JS. |
+| `csvsafe.py` | Shared formula-injection guard (`safe_cell`, `sanitize_csv_text`) used by exports, file downloads and `diff.csv`. |
+| `webapp/` | FastAPI dashboard shell: `app.py` (middleware order security→session→auth, error pages, Jinja `utc`/`bytesize` filters), `security.py` (scrypt, throttle, CSRF, CSP), `deps.py` (CSRF dependency, template render), routes: `auth` (`/login`, `/logout`), `system` (`/healthz`, `/`, `/system`), `queue` (`/queue`, `/queue/partial/rows`), `upload` (`/upload`), `trunks` (`/trunks`, `/trunks/sync`), `jobs` (`/jobs/{id}`, `/understood` GET/POST, `/preview`, `/diff`, `/diff.csv`, `/files`, `/files/{file_id}` download, `/history`, `/partial/status`, `/retry`), Jinja templates (macros, queue, upload, trunks, jobs with tabs + status partial) + vendored HTMX/CSS/JS. |
 | `export.py` | `export_run_log()` — writes `assignments.csv` + `deck_responses.csv` into `data/exports/` (PROJECT_PLAN §4.1), prefixing any formula-like cell with `'`. Read-only on the data dir. |
 | `prompting.py` | `make_ask()`, `ask_required()`, `ask_confirm()`, `ask_choice()`, and `ask_prefilled()`. The selector is a boxed panel (notes right-aligned to the border, selected row filled edge-to-edge) with a footer advertising only bindings that work: arrows/j/k, Home/End, 1-9, Enter, `Q` (the Quit row when the menu has one, else abort), `H`/`?` for a help overlay, Ctrl-C. There is also a pre-filled line editor, a `_select_many`/`ask_many` picker for the inbox, and non-tty/EOF → `MissingInput`. ESC/Q raise `domain.Cancelled` (deliberately not a `ValueError`, so it is never confused with `MissingInput`). All prompts lead with `▸` (`console.lead`); none use `?`. |
 | `inputs.py` | `resolve_inputs(files)` — the named paths, or every deck in `inbox/` — and `scan_folder()`. |
@@ -162,6 +164,9 @@ Details and sample payloads: `docs/Learnings.md`.
 | `test_job_runner.py` | conversion/findings/understood fields, needs_input cases, reprocessing |
 | `test_preview.py` | CSV paging, bounds, total hint, 100k-row speed budget |
 | `test_web_d2.py` | status polling/286/retry, Understood edits+requeue, Preview/findings/rows, downloads, history, escaping |
+| `test_diff_runner.py` | diff counts/terms/averages, unavailable active deck, no active deck |
+| `test_diff_store.py` | diff query filters/sort/pagination and 100k-row speed budget |
+| `test_web_d3.py` | diff page header/cards/banner/filters/sort/pagination, CSV guard, 100k speed |
 | `test_inputs.py` | named paths, drop-folder scan, empty-inbox message |
 | `test_prompting.py` | non-tty / EOF → `MissingInput` |
 | `test_trunks.py` | exact match, menu fallback, ambiguous names, refusals |
