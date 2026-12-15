@@ -85,6 +85,7 @@ CONVERT_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 ASSIGNMENTS_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("View / cancel pending", ("assignments", "manage")),
+    ("Export run log (CSV)", ("assignments", "export")),
     ("Back", ("back",)),
 )
 
@@ -446,7 +447,10 @@ def _perform(action: tuple[str, ...], ask) -> bool:
     """The leaf actions reachable from a submenu; True when it printed something."""
     key, verb = action[0], (action[1] if len(action) > 1 else "")
     if key == "assignments":
-        _manage_assignments(ask)
+        if verb == "export":
+            _export_run_log()
+        else:
+            _manage_assignments(ask)
         return True
     if key == "worker":
         return _worker_action(verb, ask)
@@ -582,6 +586,16 @@ def _choose_files(ask) -> int:
 def _whats_live() -> None:
     """One screen answering "what is on the switch": our decks, and what each trunk points at."""
     panel.whats_live(Portal)
+
+
+def _export_run_log() -> None:
+    """Write assignments + deck responses to data/exports/*.csv and show where they went."""
+    from export import export_run_log
+
+    paths = export_run_log()
+    console.section("Run Log Exported")
+    for path in paths:
+        console.bullet(str(path))
 
 
 def _open_folder(folder) -> int:

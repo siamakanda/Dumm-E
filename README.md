@@ -129,7 +129,8 @@ all/none, and **Enter** converts only the ticked files — the rest stay in `inb
 **Choose files from another folder...** opens a native file dialog when the desktop has one, and
 otherwise asks for a file or folder path. Converted files are
 written to `inbox\converted\`. Other groups: **Scheduled Assignments** (view, cancel, retry,
-roll back, or **change the date and time** of a queued job), **Worker Settings** (interval,
+roll back, **change the date and time** of a queued job, or **Export run log (CSV)** to
+`data\exports\`), **Worker Settings** (interval,
 self-check, install / remove), **Open Folders** (inbox, converted, processed, logs).
 
 The **billing cycle is remembered per trunk**: each trunk's last choice is pre-selected and listed

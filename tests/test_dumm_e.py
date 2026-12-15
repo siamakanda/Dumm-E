@@ -1764,3 +1764,28 @@ def test_the_billing_cycle_is_remembered_per_trunk(fake, tmp_path, answer):
     assert code == 0
     assert state.get("billing_cycle:BTCL TNT TRUNK") == "6/6"
 
+
+# --- run-log export (§4.1) --------------------------------------------------
+
+def test_assignments_menu_offers_run_log_export():
+    labels = [label for label, _ in dumm_e.ASSIGNMENTS_MENU]
+
+    assert "Export run log (CSV)" in labels
+
+
+def test_export_run_log_prints_the_written_paths(capsys):
+    dumm_e._export_run_log()
+
+    out = capsys.readouterr().out
+    assert "Run Log Exported" in out
+    assert "assignments.csv" in out
+    assert "deck_responses.csv" in out
+
+
+def test_perform_dispatches_the_export_action(monkeypatch):
+    calls = []
+    monkeypatch.setattr(dumm_e, "_export_run_log", lambda: calls.append(True))
+
+    assert dumm_e._perform(("assignments", "export"), lambda _q: "") is True
+    assert calls == [True]
+

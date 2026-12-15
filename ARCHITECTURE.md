@@ -40,6 +40,7 @@ sitting and has its own test file.
 | `domain.py` | The vocabulary the rest shares: `Conversion`, `UnknownLayout`, `MissingInput`, `build_deck_name`, `parse_billing_cycle`, `needs_billing_cycle`. No I/O. |
 | `diff.py` | `compare_files` / `delta_warning` — the rate diff between the converted CSV(s) and the deck currently assigned to the trunk (PROJECT_PLAN I4). Counts new/removed/changed prefixes and up/down rate cells, keeps the largest moves as `Decimal`, and warns (`delta_as_full`) when the new deck covers less than `PREFIX_COUNT_FULL_WARN` of the active one. Pure and offline; the caller supplies the active rows. |
 | `operations.py` | Append-only intent log (`data/operations.jsonl`). A `pending` `create_deck` line written before the create call, and read back by `publish`, is what stops a crashed run from creating a second deck (PROJECT_PLAN I5). |
+| `export.py` | `export_run_log()` — writes `assignments.csv` + `deck_responses.csv` into `data/exports/` (PROJECT_PLAN §4.1), prefixing any formula-like cell with `'`. Read-only on the data dir. |
 | `prompting.py` | `make_ask()`, `ask_required()`, `ask_confirm()`, `ask_choice()`, and `ask_prefilled()`. The selector is a boxed panel (notes right-aligned to the border, selected row filled edge-to-edge) with a footer advertising only bindings that work: arrows/j/k, Home/End, 1-9, Enter, `Q` (the Quit row when the menu has one, else abort), `H`/`?` for a help overlay, Ctrl-C. There is also a pre-filled line editor, a `_select_many`/`ask_many` picker for the inbox, and non-tty/EOF → `MissingInput`. ESC/Q raise `domain.Cancelled` (deliberately not a `ValueError`, so it is never confused with `MissingInput`). All prompts lead with `▸` (`console.lead`); none use `?`. |
 | `inputs.py` | `resolve_inputs(files)` — the named paths, or every deck in `inbox/` — and `scan_folder()`. |
 | `trunks.py` | `choose_trunk(portal, wanted, ask)` → `(trunk, carrier_name)`: exact name match, else a numbered menu. Ambiguous names always reach the menu. |
@@ -137,6 +138,7 @@ Details and sample payloads: `docs/Learnings.md`.
 | `test_diff.py` | rate diff counts, Decimal equality/moves, largest-move order, Full/Delta warning |
 | `test_golden.py` | each real fixture converts byte-for-byte to `tests/golden/**/expected.csv` |
 | `test_operations.py` | the create-deck intent log and resuming an interrupted create (no duplicate) |
+| `test_export.py` | CSV run-log export: headers, rows, formula-safe cells, empty logs |
 | `test_inputs.py` | named paths, drop-folder scan, empty-inbox message |
 | `test_prompting.py` | non-tty / EOF → `MissingInput` |
 | `test_trunks.py` | exact match, menu fallback, ambiguous names, refusals |

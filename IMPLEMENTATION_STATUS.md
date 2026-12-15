@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-14 · branch `main` · version `2.4.0` · **911 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **918 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 6,820 lines across 27 modules |
-| Tests | 9,600 lines, 911 tests, ~56 s |
+| Application | 7,364 lines across 30 modules |
+| Tests | 9,703 lines, 918 tests, ~56 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`) |
 | Storage | SQLite queue (`data/dumm_e.db`), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (systemd user timer) |
@@ -223,7 +223,7 @@ the source of truth.
 
 New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-back cases in
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
-`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 53 added (858 → 911).
+`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 60 added (858 → 918).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -302,8 +302,9 @@ The Linux backend is the one part never exercised against a real scheduler.
 - **Verify on the actual VPS**, then close out §3.1 #1.
 - **A `--self-test` that runs end to end** against a scratch deck name and rolls itself back, so a
   new deployment can be proven without touching BTCL.
-- **Export the run log** (assignments + deck responses) as CSV from the panel, for when someone asks
-  "what changed last Tuesday".
+- ~~**Export the run log** (assignments + deck responses) as CSV from the panel, for when someone
+  asks "what changed last Tuesday".~~ **Done** — **Scheduled Assignments → Export run log (CSV)**
+  writes `data/exports/assignments.csv` and `deck_responses.csv` (`export.py`), formula-safe.
 
 ### 4.2 Reduce the chance of a wrong upload
 
@@ -346,7 +347,7 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 911 passed
+python -m pytest -q                  # 918 passed
 python dumm_e.py --version           # Dumm-E CLI 2.4.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands

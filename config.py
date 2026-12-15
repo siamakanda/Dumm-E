@@ -44,6 +44,8 @@ for _directory in (DATA_DIR, INBOX_DIR, CONVERTED_DIR, PROCESSED_DIR):
 
 # Raw responses from deck creation, kept for further processing.
 DECK_RESPONSES = DATA_DIR / "deck_responses.jsonl"
+# CSV run-log exports (assignments + deck responses) written on request from the panel.
+EXPORTS_DIR = Path(os.getenv("EXPORTS_DIR", str(DATA_DIR / "exports")))
 # Last-used choices (trunk etc.) so the UI can pre-select them.
 STATE_FILE = Path(os.getenv("STATE_FILE", str(DATA_DIR / "state.json")))
 # Held while the TUI or the tray daemon is alive. The Windows worker runs only then.
