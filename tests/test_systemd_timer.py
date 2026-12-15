@@ -1,5 +1,4 @@
-"""The Linux backend: systemd user timer units, and reading real state back from systemd."""
-import datetime as dt
+"""The Linux backend: the continuous systemd user service, and reading real state back."""
 import pathlib
 import sys
 
@@ -29,18 +28,17 @@ def units(tmp_path, monkeypatch):
 
 # --- unit contents ----------------------------------------------------------
 
-def test_service_unit_runs_the_worker_absolutely(tmp_path):
-    """Type=oneshot + an absolute ExecStart: systemd has no shell and no cwd of its own."""
+def test_service_unit_runs_the_worker_continuously(tmp_path):
     text = systemd_timer.service_unit(tmp_path)
 
-    assert "Type=oneshot" in text
+    assert "Type=simple" in text
+    assert "Restart=on-failure" in text
     assert f"WorkingDirectory={tmp_path}" in text
-    assert "dumm_e.py --run-scheduled" in text
-    assert str(tmp_path) in text
+    assert "dumm_e.py --worker" in text
+    assert "WantedBy=default.target" in text
 
 
 def test_service_unit_uses_the_current_interpreter(tmp_path):
-    """Whatever venv installed the units must be the one the timer runs under."""
     text = systemd_timer.service_unit(tmp_path)
 
     assert systemd_timer.python_exe()
@@ -64,11 +62,11 @@ def test_service_unit_quotes_paths_with_spaces(tmp_path):
     assert f'"{root / "dumm_e.py"}"' in text
 
 
-def test_service_unit_writes_to_the_scheduler_log(tmp_path):
+def test_service_unit_writes_to_the_worker_log(tmp_path):
     text = systemd_timer.service_unit(tmp_path)
 
     assert "StandardOutput=append:" in text
-    assert "scheduler.log" in text
+    assert "worker.log" in text
 
 
 def test_install_creates_the_logs_directory(tmp_path, units, monkeypatch):
@@ -79,22 +77,13 @@ def test_install_creates_the_logs_directory(tmp_path, units, monkeypatch):
     assert (tmp_path / "logs").is_dir()
 
 
-def test_timer_unit_is_hourly_and_persistent():
-    """Persistent=true means a run missed while the host was down still happens."""
-    text = systemd_timer.timer_unit()
-
-    assert "OnCalendar=hourly" in text
-    assert "Persistent=true" in text
-    assert "WantedBy=timers.target" in text
-
-
-def test_timer_unit_accepts_a_custom_schedule():
-    assert "OnCalendar=*-*-* 03:00:00" in systemd_timer.timer_unit("*-*-* 03:00:00")
-
-
 # --- install / remove -------------------------------------------------------
 
-def test_install_writes_both_units_and_starts_the_timer(tmp_path, units, monkeypatch):
+def test_install_writes_and_enables_the_service_and_retires_the_old_timer(
+        tmp_path, units, monkeypatch):
+    units.mkdir(parents=True)
+    (units / systemd_timer.LEGACY_TIMER_FILE).write_text("x", encoding="utf-8")
+    (units / systemd_timer.LEGACY_SERVICE_FILE).write_text("x", encoding="utf-8")
     calls = []
     monkeypatch.setattr(systemd_timer, "_systemctl",
                         lambda *args, check=True: calls.append(args) or _Result(0))
@@ -102,10 +91,11 @@ def test_install_writes_both_units_and_starts_the_timer(tmp_path, units, monkeyp
     written = systemd_timer.install(tmp_path)
 
     assert (units / systemd_timer.SERVICE_FILE).is_file()
-    assert (units / systemd_timer.TIMER_FILE).is_file()
-    assert len(written) == 2
+    assert not (units / systemd_timer.LEGACY_TIMER_FILE).exists()
+    assert not (units / systemd_timer.LEGACY_SERVICE_FILE).exists()
+    assert len(written) == 1
     assert ("daemon-reload",) in calls
-    assert ("enable", "--now", systemd_timer.TIMER_FILE) in calls
+    assert ("enable", "--now", systemd_timer.SERVICE_FILE) in calls
 
 
 def test_install_raises_when_systemctl_fails(tmp_path, units, monkeypatch):
@@ -125,21 +115,22 @@ def test_install_without_systemd_raises(tmp_path, monkeypatch):
         systemd_timer.install(tmp_path)
 
 
-def test_remove_deletes_both_units(tmp_path, units, monkeypatch):
+def test_remove_deletes_the_service_and_any_legacy_units(units, monkeypatch):
     monkeypatch.setattr(systemd_timer, "_systemctl",
                         lambda *args, check=True: _Result(0))
     units.mkdir(parents=True)
-    (units / systemd_timer.SERVICE_FILE).write_text("x", encoding="utf-8")
-    (units / systemd_timer.TIMER_FILE).write_text("x", encoding="utf-8")
+    for name in (systemd_timer.SERVICE_FILE, systemd_timer.LEGACY_SERVICE_FILE,
+                 systemd_timer.LEGACY_TIMER_FILE):
+        (units / name).write_text("x", encoding="utf-8")
 
     systemd_timer.remove()
 
     assert not (units / systemd_timer.SERVICE_FILE).exists()
-    assert not (units / systemd_timer.TIMER_FILE).exists()
+    assert not (units / systemd_timer.LEGACY_SERVICE_FILE).exists()
+    assert not (units / systemd_timer.LEGACY_TIMER_FILE).exists()
 
 
 def test_remove_tolerates_units_that_were_never_installed(units, monkeypatch):
-    """Removing a worker that is not there is a no-op, not an error the panel must handle."""
     monkeypatch.setattr(systemd_timer, "_systemctl", lambda *a, check=True: _Result(0))
 
     systemd_timer.remove()
@@ -150,9 +141,9 @@ def test_remove_tolerates_units_that_were_never_installed(units, monkeypatch):
 SHOW_OUTPUT = """\
 UnitFileState=enabled
 ActiveState=active
-NextElapseUSecRealtime=1765267200000000
+SubState=running
 ExecMainStatus=0
-ExecMainExitTimestamp=1765224000000000
+ExecMainStartTimestamp=1765224000000000
 """
 
 
@@ -167,16 +158,31 @@ def fake_show(monkeypatch, output=SHOW_OUTPUT, linger="Linger=yes", code=0):
     monkeypatch.setattr(systemd_timer.subprocess, "run", run)
 
 
-def test_task_status_reads_real_systemd_fields(monkeypatch):
+def test_task_status_reads_real_systemd_fields(monkeypatch, tmp_path):
+    (tmp_path / systemd_timer.SERVICE_FILE).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(systemd_timer, "unit_dir", lambda: tmp_path)
     fake_show(monkeypatch)
 
     status = systemd_timer.task_status()
 
     assert status["enabled"] is True
-    assert status["last_result"] == 0
+    assert status["last_result"] == 267009              # running sentinel -> worker_health ok
     assert status["last_run"].startswith("2025-12-08")
-    assert status["next_run"].startswith("2025-12-09")
-    assert status["next_run"] > status["last_run"]
+    assert status["next_run"] is None
+    assert scheduler.worker_health(status)[0] == "ok"
+
+
+def test_task_status_reports_a_failed_service(monkeypatch, tmp_path):
+    (tmp_path / systemd_timer.SERVICE_FILE).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(systemd_timer, "unit_dir", lambda: tmp_path)
+    output = SHOW_OUTPUT.replace("ActiveState=active", "ActiveState=failed").replace(
+        "SubState=running", "SubState=failed").replace("ExecMainStatus=0", "ExecMainStatus=1")
+    fake_show(monkeypatch, output=output)
+
+    status = systemd_timer.task_status()
+
+    assert status["last_result"] == 1
+    assert scheduler.worker_health(status)[0] == "fail"
 
 
 def test_task_status_marks_installed_only_when_the_unit_file_exists(monkeypatch, tmp_path):
@@ -186,9 +192,7 @@ def test_task_status_marks_installed_only_when_the_unit_file_exists(monkeypatch,
     assert systemd_timer.task_status()["installed"] is False
 
 
-def test_task_status_flags_a_timer_that_will_die_at_logout(monkeypatch):
-    """No lingering: the timer stops when the SSH session ends - exactly like the Windows
-    interactive-only task, and it must not look healthy either."""
+def test_task_status_flags_a_service_that_will_die_at_logout(monkeypatch):
     fake_show(monkeypatch, linger="Linger=no")
 
     assert systemd_timer.task_status()["interactive_only"] is True
@@ -224,15 +228,13 @@ def test_install_refuses_when_the_user_bus_is_unreachable(tmp_path, units, monke
         systemd_timer.install(tmp_path)
 
 
-# --- the epoch parsing systemd actually hands back --------------------------
+# --- timestamp parsing ------------------------------------------------------
 
 def test_epoch_parses_seconds():
     assert systemd_timer._epoch("@1765224000").startswith("2025-12-08")
 
 
 def test_epoch_treats_microseconds_as_microseconds():
-    """systemd reports most timestamp properties in microseconds; reading them as seconds
-    would land the 'last run' in the year 58000."""
     value = systemd_timer._epoch("@1765224000000000")
 
     assert value.startswith("2025-12-08")
@@ -241,15 +243,6 @@ def test_epoch_treats_microseconds_as_microseconds():
 @pytest.mark.parametrize("raw", [None, "", "n/a", "0", "@0", "garbage", "-5"])
 def test_epoch_rejects_anything_that_is_not_a_real_time(raw):
     assert systemd_timer._epoch(raw) is None
-
-
-def test_first_epoch_ignores_the_monotonic_property():
-    """Monotonic time is seconds since boot, not an epoch - it must not become 1970."""
-    assert systemd_timer._first_epoch("", "@1765224000000000") is None
-
-
-def test_first_epoch_uses_the_realtime_property():
-    assert systemd_timer._first_epoch("@1765224000000000") is not None
 
 
 def test_exit_code_reads_a_real_number():
@@ -284,17 +277,17 @@ def test_backend_is_unsupported_without_any_scheduler(monkeypatch):
     assert scheduler.backend() == "unsupported"
 
 
-def test_install_delegates_to_systemd_on_linux(monkeypatch, tmp_path):
+def test_install_delegates_to_systemd_on_linux(monkeypatch):
     monkeypatch.setattr(scheduler.os, "name", "posix")
     monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: True)
     monkeypatch.setattr(scheduler, "_remember_interval", lambda _m: None)
     called = []
     monkeypatch.setattr(scheduler.systemd_timer, "install",
-                        lambda root, **kwargs: called.append((root, kwargs.get("on_calendar"))))
+                        lambda root: called.append(root))
 
     scheduler.install(15)
 
-    assert called == [(scheduler.ROOT, "*-*-* *:00/15:00")]
+    assert called == [scheduler.ROOT]
 
 
 def test_remove_delegates_to_systemd_on_linux(monkeypatch):
@@ -309,7 +302,6 @@ def test_remove_delegates_to_systemd_on_linux(monkeypatch):
 
 
 def test_health_on_a_linux_host_never_mentions_windows(monkeypatch):
-    """The old message was Windows-specific; on Linux the panel must not talk about Windows."""
     monkeypatch.setattr(scheduler.os, "name", "posix")
     monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: True)
 

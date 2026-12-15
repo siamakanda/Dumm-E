@@ -108,6 +108,19 @@ def test_session_lock_is_not_required_on_a_headless_host(healthy, monkeypatch):
     assert "unattended" in checks["Session"].detail
 
 
+def test_systemd_worker_is_checked_by_heartbeat(healthy):
+    import db
+    import health
+
+    healthy.setattr(scheduler, "backend", lambda: "systemd")
+    health.write_heartbeat(db.now_utc())
+
+    checks = _by_name(worker_check.run(portal_factory=_Portal))
+
+    assert checks["Heartbeat"].level == worker_check.OK
+    assert "Next Run" not in checks
+
+
 def test_a_missing_windows_launcher_is_a_failure(healthy, tmp_path):
     healthy.setattr(scheduler, "ROOT", tmp_path)
 

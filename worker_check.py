@@ -91,7 +91,7 @@ def _scheduler_checks(status: dict | None) -> list[Check]:
 def _backend_detail(backend: str) -> str:
     return {
         "windows": "Windows Task Scheduler (schtasks)",
-        "systemd": "systemd user timer",
+        "systemd": "systemd user service (continuous worker)",
     }.get(backend, backend)
 
 
@@ -127,6 +127,8 @@ def _linger_fix() -> str:
 def _schedule_checks(status: dict | None) -> list[Check]:
     if status is None:
         return []
+    if scheduler.backend() == "systemd":
+        return [_heartbeat_check()]
     checks = [_next_run_check(status)]
     interval = _configured_interval()
     reported = status.get("interval_minutes")
@@ -148,6 +150,18 @@ def _configured_interval() -> int:
         return worker_schedule.normalise(scheduler.configured_interval())
     except Exception:  # noqa: BLE001 - an unreadable state file must not fail the check
         return worker_schedule.normalise(config.WORKER_INTERVAL_MINUTES)
+
+
+def _heartbeat_check() -> Check:
+    """The continuous Linux worker proves itself with the DB heartbeat, not a next-run time."""
+    import health
+
+    try:
+        level, message, _age = health.worker_state()
+    except Exception as exc:  # noqa: BLE001 - a broken DB is exactly what this must report
+        return Check("Heartbeat", FAIL, f"cannot read the worker heartbeat: {exc}")
+    mapped = {"ok": OK, "warn": WARN, "fail": FAIL}.get(level, WARN)
+    return Check("Heartbeat", mapped, message)
 
 
 def _next_run_check(status: dict) -> Check:

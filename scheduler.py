@@ -3,7 +3,7 @@
 Two backends behind one interface, so the control panel and the CLI never branch on OS:
 
     Windows  ``schtasks``            -> ``run-hidden.vbs`` -> ``run.bat --run-scheduled``
-    Linux    systemd user timer      -> ``dumm_e.py --run-scheduled`` (see ``systemd_timer.py``)
+    Linux    systemd user service    -> continuous ``dumm_e.py --worker`` (see ``systemd_timer.py``)
 
 Both accept the same configurable interval (see ``worker_schedule.py``), defaulting to whatever
 the panel last saved.
@@ -168,7 +168,7 @@ def install(interval_minutes: int | None = None) -> None:
     minutes = worker_schedule.normalise(
         interval_minutes if interval_minutes is not None else configured_interval())
     if backend() == "systemd":
-        systemd_timer.install(ROOT, on_calendar=worker_schedule.on_calendar(minutes))
+        systemd_timer.install(ROOT)
         _remember_interval(minutes)
         return
     if os.name != "nt":
@@ -329,10 +329,12 @@ def main(argv: list[str] | None = None) -> int:
         elif action == "install":
             minutes = worker_schedule.normalise(interval) if interval else configured_interval()
             install(minutes)
-            print(f"Installed '{TASK_NAME}' - {worker_schedule.label(minutes)}.")
             if backend() == "systemd":
-                print("User timers only fire while you are logged in unless lingering is on.")
+                print(f"Installed '{TASK_NAME}' - continuous worker.")
+                print("A user service stops at logout unless lingering is on.")
                 print(f"To keep it running after logout:  loginctl enable-linger {_user()}")
+            else:
+                print(f"Installed '{TASK_NAME}' - {worker_schedule.label(minutes)}.")
         elif action == "status":
             status = task_status()
             level, message = worker_health(status)
