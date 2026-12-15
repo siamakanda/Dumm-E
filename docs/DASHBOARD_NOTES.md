@@ -47,3 +47,25 @@ answers to `DASHBOARD_PLAN.md` §12.
   block a retry.
 - **Sync:** the web process only enqueues `sync_trunks`; the continuous worker performs the portal
   calls and writes `carriers`/`trunks`.
+
+## D2 — job processing, Understood, Preview, Files, History (built 2026-12-15)
+- **Job processing** runs in the continuous worker (`job_runner.process_job`), reusing the CLI's
+  cleaner/mapper/validator with no prompts. Converted CSV(s) are stored under `ARCHIVE_DIR` and
+  recorded as `job_files.role='converted'`; findings carry the converted file id and 0-based row
+  refs. Re-running replaces converted files/findings rather than duplicating them.
+- **Effective date/billing cycle:** CSV values win when present (date source `csv`); otherwise the
+  job's own edited values (`operator`) or defaults (`default`, 12/6). Several distinct dates on a
+  file stop in `needs_input` with the reason. Billing cycle still requires the operator's
+  confirmation checkbox before approval (D4 enforces it).
+- **Understood editing:** one form per job (pre-filled with all editable fields) rather than an
+  HTMX swap per cell; saving sets source `operator`/confidence 1.0, logs `understood_saved`, and
+  re-queues to `received` (added `ready_for_review → received` to the state table).
+- **Preview:** converted CSV is streamed page-by-page; pages with a known total hint stop reading
+  at the page boundary. 100k-row page read is well under 300 ms in tests.
+- **Files/downloads:** CSVs are re-encoded through a formula-cell guard (`'` prefix) on download;
+  xlsx files are served as attachments. `needs_input` reasons are stored in `failure_reason` too,
+  not just `failed`.
+- **Merge-vs-separate** for multi-file jobs is not wired into the UI yet; each file converts
+  separately and the Preview tab offers a converted-file selector. Merge choice stays for D4.
+- **Retry:** POST `/jobs/{id}/retry` accepts `failed`/`needs_input` → `received`; the status panel
+  shows the button for `failed` jobs (`needs_input` uses the Understood form).

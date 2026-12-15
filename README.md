@@ -426,7 +426,10 @@ run the one-shot worker from cron:
 
 The dashboard serves `/login`, `/system` (worker heartbeat, DB, disk, version), `/queue`
 (filterable, attention-ordered, HTMX-polled job list), `/upload` (CSV/XLSX, archived under
-`data/archive/`, duplicate SHA-256 prompt), `/trunks` (+ Sync now), and a minimal `/jobs/{id}`.
+`data/archive/`, duplicate SHA-256 prompt), `/trunks` (+ Sync now), and `/jobs/{id}` with
+**Understood** (extracted fields with provenance + edit/confirm), **Preview** (findings + streamed
+paginated rows), **Files** (authenticated downloads), **History**, a polling progress panel, and
+Retry for failed jobs. The worker converts/validates new uploads automatically.
 It runs as its own process on `127.0.0.1` behind nginx/TLS.
 
 1. Add to `.env` (never commit):

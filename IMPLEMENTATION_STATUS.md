@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **1007 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **1047 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 8,920 lines across 48 Python files (+ webapp/ templates & static) |
-| Tests | 10,979 lines, 1007 tests, ~63 s |
+| Application | 9,647 lines across 50 Python files (+ webapp/ templates & static) |
+| Tests | 11,663 lines, 1047 tests, ~72 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (continuous systemd user service) |
@@ -225,7 +225,7 @@ the source of truth.
 New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-back cases in
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
 `test_validator.py`, and `get_deck_rows` in `test_portal.py` — 64 added (858 → 922); the dashboard
-foundation adds 62 more (→ 984), and D1 adds 23 more (→ 1007).
+foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), and D2 adds 40 more (→ 1047).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -278,8 +278,8 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   for `https://dumm-e.autovoiceintegration.com`; `/healthz` 200, unauth `/system` → login, logged-in
   `/system` shows Worker OK. `--test-worker` all OK; `--status` exit 0. Dashboard login credentials
   are in root-only `data/dashboard_login.txt` (mode 600, git-ignored).
-- **Next increments:** D2 Understood/Preview, D3 diff, D4 approve + job runner, D5
-  schedule/rollback UI, D6 learning/mapping/audit, D7 email/AI.
+- **Next increments:** D3 diff, D4 approve + deck creation/upload, D5 schedule/rollback UI,
+  D6 learning/mapping/audit, D7 email/AI.
 
 ### 2.11 Dashboard D1 — queue, trunks, upload (2026-12-15)
 
@@ -302,6 +302,36 @@ Notes: `docs/DASHBOARD_NOTES.md`.
 - **Live VPS (2026-12-15, HTTPS):** signed in, pressed Sync now → worker executed `sync_trunks`
   (done, trunks listed), uploaded a CSV → job created + archived + shown in queue/job page/partial,
   duplicate upload showed the confirm prompt; test job and archived file cleaned up afterwards.
+
+### 2.12 Dashboard D2 — job processing, Understood, Preview, Files, History (2026-12-15)
+
+- **Job runner (`job_runner.py`):** the continuous worker picks up `received` jobs, reads the
+  original file(s) with `cleaner`, converts with `mapper.to_template`, validates with `validator`,
+  resolves effective date/billing cycle (CSV value else job/default), writes converted CSV(s) to
+  `data/archive/<yyyy>/<mm>/<jobid>_<n>_<stem>.converted.csv`, stores findings in
+  `job_validation_findings` (with row refs + converted `file_id`), stores extracted fields with
+  provenance in `jobs.extracted_json`, and moves the job to `ready_for_review` (or `needs_input`
+  with a stored reason for unknown layouts, several dates, missing files). Reprocessing replaces
+  old converted files and findings. `ready_for_review → received` added for re-queue.
+- **Status panel (`/jobs/{id}/partial/status`):** 10-step progress list, 5 s HTMX polling, polling
+  stops with HTTP **286** for waiting/terminal statuses; failed jobs show `failure_reason` + Retry
+  (POST `/jobs/{id}/retry`, CSRF, 409 for non-retryable states).
+- **Job tabs:** **Understood** (extracted table with source/confidence + edit form for
+  trunk/effective date/billing cycle + "Confirm billing cycle" checkbox; saving marks fields
+  operator-sourced, logs `understood_saved` and re-queues), **Preview** (summary, findings with
+  row refs + "show rows" link, streamed paginated converted rows with file selector for multi-file
+  jobs, page beyond/100k budget), **Files** (authenticated downloads with CSRF-free GET; CSV
+  downloads sanitize formula cells), **History** (audit events). Old minimal `jobs/detail.html`
+  removed.
+- **Store helpers:** `preview.py` (streamed CSV paging with optional total hint),
+  `jobs.update_job_fields`, `jobs.log_event`, `jobs.replace_findings`/`list_findings`,
+  `jobs.remove_files_by_role` (clears dependent findings first to respect the FK).
+- **Tests (+40: 1007 → 1047):** `test_job_runner`, `test_preview`, `test_web_d2`; D1/daemon/jobs
+  tests updated.
+- **Live VPS (2026-12-15, HTTPS):** uploaded a CSV → worker converted it → Understood showed
+  carrier/date/source → status partial while waiting returned 286 → Preview showed rows + `0.0070`
+  → edited effective date + confirmed billing cycle → re-queued → worker reprocessed (2027-02-02)
+  → converted CSV downloaded → test job/files cleaned up.
 
 ## 3. What is left
 
