@@ -60,6 +60,20 @@ DIFF_MAX_ROWS = int(os.getenv("DIFF_MAX_ROWS", "1000000"))
 # A per-minute rate above this is almost certainly a typo or a wrong file (PROJECT_PLAN 4.4).
 MAX_RATE_WARN = float(os.getenv("MAX_RATE_WARN", "0.50"))
 
+# ---- dashboard web shell + continuous worker (DASHBOARD_PLAN D0) ---------
+# Single-operator login: username + scrypt hash (generate with --hash-password).
+WEB_USERNAME = os.getenv("WEB_USERNAME", "")
+WEB_PASSWORD_HASH = os.getenv("WEB_PASSWORD_HASH", "")
+WEB_SECRET_KEY = os.getenv("WEB_SECRET_KEY", "")
+WEB_COOKIE_SECURE = os.getenv("WEB_COOKIE_SECURE", "1").strip().lower() not in ("0", "false", "no")
+WEB_HOST = os.getenv("WEB_HOST", "127.0.0.1")
+WEB_PORT = int(os.getenv("WEB_PORT", "8000"))
+MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "50"))
+# Continuous worker tick + the heartbeat thresholds the dashboard reads.
+WORKER_TICK_SECONDS = int(os.getenv("WORKER_TICK_SECONDS", "15"))
+HEARTBEAT_OK_SECONDS = int(os.getenv("HEARTBEAT_OK_SECONDS", "120"))
+HEARTBEAT_WARN_SECONDS = int(os.getenv("HEARTBEAT_WARN_SECONDS", "300"))
+
 # ---- create-deck intent log (PROJECT_PLAN I5) ----------------------------
 # Written before and after a deck create, so a process crash cannot lead to a duplicate deck.
 OPERATIONS_LOG = Path(os.getenv("OPERATIONS_LOG", str(DATA_DIR / "operations.jsonl")))
