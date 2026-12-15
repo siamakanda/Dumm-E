@@ -15,13 +15,15 @@ def test_fresh_database_migrates_the_dashboard_tables(tmp_path):
             "SELECT name FROM sqlite_master WHERE type='table'")}
         versions = [row[0] for row in conn.execute(
             "SELECT version FROM schema_migrations ORDER BY version")]
+        job_columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
     finally:
         conn.close()
 
     assert {"settings", "carriers", "trunks", "jobs", "job_files", "job_events",
             "commands", "job_diff_summary", "job_diff_rows",
-            "job_validation_findings"} <= tables
-    assert versions == [1]
+            "job_validation_findings", "trunk_alias", "header_profile"} <= tables
+    assert {"column_map_json", "transforms_json"} <= job_columns
+    assert versions == [1, 2]
 
 
 def test_migrations_are_idempotent_on_reconnect(tmp_path):
@@ -35,7 +37,7 @@ def test_migrations_are_idempotent_on_reconnect(tmp_path):
     finally:
         second.close()
 
-    assert versions == 1
+    assert versions == 2
 
 
 def test_pragmas_are_enabled(tmp_path):

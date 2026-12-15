@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}Learning &mdash; Dumm-E{% endblock %}
+{% block content %}
+<h1>Learning</h1>
+
+{% if errors %}
+  <div role="alert" class="error">
+    <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+  </div>
+{% endif %}
+
+<section class="card">
+  <h2>Header profiles</h2>
+  {% if profiles %}
+    <div class="table-wrap">
+      <table class="data">
+        <caption>Learned column mappings (scoped to a carrier)</caption>
+        <thead>
+          <tr>
+            <th scope="col">Carrier</th>
+            <th scope="col">Fingerprint</th>
+            <th scope="col">Mapping</th>
+            <th scope="col">Confirmed</th>
+            <th scope="col">Source job</th>
+            <th scope="col">State</th>
+            <th scope="col">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in profiles %}
+            <tr>
+              <td>{{ p.carrier_name or p.carrier_id }}</td>
+              <td class="mono">{{ p.fingerprint[:12] }}&hellip;</td>
+              <td class="mono">{{ p.map_summary }}</td>
+              <td>{{ p.confirmed_by }} &mdash; {{ p.confirmed_at | utc }}</td>
+              <td class="mono">
+                {% if p.source_job_id %}<a href="/jobs/{{ p.source_job_id }}">#{{ p.source_job_id }}</a>{% else %}—{% endif %}
+              </td>
+              <td>
+                {{ "active" if p.active else "disabled" }}
+                {% if p.review_needed %}<span class="badge severity-warn">review needed</span>{% endif %}
+              </td>
+              <td>
+                <form method="post" action="/learning/profile/{{ p.id }}/toggle" class="inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit">{{ "Disable" if p.active else "Enable" }}</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">No learned header profiles yet. Map an unknown file to learn one.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Trunk aliases</h2>
+  {% if aliases %}
+    <div class="table-wrap">
+      <table class="data">
+        <caption>Learned aliases (carrier or sender-domain scoped)</caption>
+        <thead>
+          <tr>
+            <th scope="col">Alias</th>
+            <th scope="col">Scope</th>
+            <th scope="col">Trunk</th>
+            <th scope="col">Confirmed</th>
+            <th scope="col">State</th>
+            <th scope="col">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for a in aliases %}
+            <tr>
+              <td>{{ a.alias }}</td>
+              <td>
+                {% if a.carrier_name %}carrier: {{ a.carrier_name }}{% endif %}
+                {% if a.sender_domain %}{% if a.carrier_name %} / {% endif %}domain: {{ a.sender_domain }}{% endif %}
+              </td>
+              <td>{{ a.trunk_name or a.trunk_id }}</td>
+              <td>{{ a.confirmed_by }} &mdash; {{ a.confirmed_at | utc }}</td>
+              <td>
+                {{ "active" if a.active else "disabled" }}
+                {% if a.review_needed %}<span class="badge severity-warn">review needed</span>{% endif %}
+              </td>
+              <td>
+                <form method="post" action="/learning/alias/{{ a.id }}/toggle" class="inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit">{{ "Disable" if a.active else "Enable" }}</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">No learned aliases yet.</p>
+  {% endif %}
+
+  <h2>Remember an alias</h2>
+  <form method="post" action="/learning/aliases" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="alias">Alias</label>
+    <input id="alias" name="alias" required>
+    <label for="alias-trunk">Trunk</label>
+    <select id="alias-trunk" name="trunk_id" required>
+      <option value="">Choose a trunk&hellip;</option>
+      {% for t in trunks %}
+        <option value="{{ t.id }}">{{ t.name }}{% if t.carrier_name %} &mdash; {{ t.carrier_name }}{% endif %}</option>
+      {% endfor %}
+    </select>
+    <label for="alias-carrier">Carrier scope</label>
+    <select id="alias-carrier" name="carrier_id">
+      <option value="">&mdash;</option>
+      {% for c in carriers %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
+    </select>
+    <label for="alias-domain">Sender domain scope (alternative)</label>
+    <input id="alias-domain" name="sender_domain" placeholder="carrier.example">
+    <button type="submit">Remember alias</button>
+  </form>
+  <p class="muted">An alias needs a carrier or a sender domain &mdash; aliases are never global.</p>
+</section>
+{% endblock %}

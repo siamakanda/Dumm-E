@@ -1,0 +1,70 @@
+{% extends "jobs/base.html" %}
+{% block tab_content %}
+<section class="card">
+  <h2>Column mapping</h2>
+  <p class="muted">Map the carrier file's columns onto the template. Required targets are marked *.</p>
+  {% if headers %}
+    <div class="table-wrap">
+      <table class="data">
+        <caption>Source sample (first 10 rows)</caption>
+        <thead>
+          <tr>
+            <th scope="col">#</th>
+            {% for header in headers %}<th scope="col">{{ header }}</th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in sample_rows %}
+            <tr>
+              <td class="mono">{{ loop.index0 }}</td>
+              {% for cell in row %}<td class="mono">{{ cell }}</td>{% endfor %}
+            </tr>
+          {% else %}
+            <tr><td colspan="{{ headers | length + 1 }}" class="muted">No rows.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+
+  <form method="post" action="/jobs/{{ job.id }}/mapping" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div id="mapping-fields"
+         hx-get="/jobs/{{ job.id }}/partial/mapping-preview"
+         hx-trigger="change, keyup changed delay:400ms"
+         hx-target="#mapping-preview" hx-swap="innerHTML"
+         hx-include="closest form">
+      {% for target in targets %}
+        <div class="filter-row">
+          <label for="map-{{ target }}">{{ target }}{% if target in required_targets %} *{% endif %}</label>
+          <select id="map-{{ target }}" name="map_{{ target }}">
+            <option value="">&mdash; none &mdash;</option>
+            {% for header in headers %}
+              <option value="{{ header }}" {% if map_values[target] == header %}selected{% endif %}>{{ header }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      {% endfor %}
+      <label class="check">
+        <input type="checkbox" name="strip_currency" value="1"
+               {% if strip_currency %}checked{% endif %}>
+        Strip currency symbols and commas
+      </label>
+      <label for="rate_scale">Rate scale multiplier (e.g. 0.01 for cents &rarr; dollars)</label>
+      <input id="rate_scale" name="rate_scale" value="{{ rate_scale }}">
+    </div>
+    <div id="mapping-preview" aria-live="polite">
+      {% include "jobs/_mapping_preview.html" %}
+    </div>
+    {% if carrier_id %}
+      <label class="check">
+        <input type="checkbox" name="remember" value="1" checked>
+        Remember this mapping for this carrier
+      </label>
+    {% else %}
+      <p class="muted">This trunk has no carrier; the mapping will apply to this job only.</p>
+    {% endif %}
+    <button type="submit">Confirm &amp; re-queue</button>
+  </form>
+</section>
+{% endblock %}

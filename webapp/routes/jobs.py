@@ -7,6 +7,7 @@ import io
 import json
 import math
 import re
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -23,8 +24,11 @@ import dates
 import db
 import directory
 import jobs
+import learning
 import preview
+from cleaner import read_clean
 from domain import parse_billing_cycle
+from mapper import resolve_columns, to_template
 from webapp.deps import csrf_protect, render
 
 router = APIRouter()
@@ -189,6 +193,9 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood") -> dic
         "default_date": default_date,
         "default_time": default_time,
         "schedule_echo": echo_text,
+        "show_mapping": (job["status"] == "needs_input"
+                         or bool(job.get("column_map_json")))
+                        and any(f["role"] == "original" for f in files),
     }
 
 
@@ -384,6 +391,194 @@ def job_reject(request: Request, job_id: int,
         jobs.transition(job_id, "failed", action="rejected", actor=user,
                         failure_reason=f"Rejected: {text}",
                         details={"reason": text}, conn=conn)
+    finally:
+        conn.close()
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+
+
+def _parse_mapping(source) -> tuple[dict, dict, list[str]]:
+    errors: list[str] = []
+    column_map: dict[str, str | None] = {}
+    for target in learning.MAPPING_TARGETS:
+        value = str(source.get(f"map_{target}") or "").strip()
+        column_map[target] = value or None
+    missing = [target for target in learning.REQUIRED_TARGETS if not column_map.get(target)]
+    if missing:
+        errors.append(f"Map the required target(s): {', '.join(missing)}.")
+    transforms: dict = {}
+    if str(source.get("strip_currency") or "").strip().lower() in ("1", "on", "true", "yes"):
+        transforms["strip_currency"] = True
+    rate_scale = str(source.get("rate_scale") or "").strip()
+    if rate_scale:
+        try:
+            factor = Decimal(rate_scale)
+            if not factor.is_finite() or factor <= 0:
+                raise InvalidOperation
+            transforms["rate_scale"] = rate_scale
+        except (InvalidOperation, ValueError):
+            errors.append("rate scale must be a positive number.")
+    return column_map, transforms, errors
+
+
+def _source_preview(job_id: int) -> tuple[list[str], list[list[str]], str | None]:
+    conn = db.connect()
+    try:
+        files = jobs.list_files(job_id, conn=conn)
+    finally:
+        conn.close()
+    original = next((f for f in files if f["role"] == "original"), None)
+    if original is None:
+        return [], [], "this job has no original file to read"
+    try:
+        frame = read_clean(Path(original["path"]))
+    except Exception as exc:  # noqa: BLE001 - show the message instead of crashing
+        return [], [], f"could not read the source file: {exc}"
+    headers = [str(header) for header in frame.columns]
+    sample = frame.head(10).astype("string").fillna("")
+    rows = [[str(cell) for cell in row] for row in sample.itertuples(index=False, name=None)]
+    return headers, rows, None
+
+
+def _mapping_context(job_id: int, *, errors=None, values=None) -> dict:
+    context = _context(job_id, errors=errors, active_tab="mapping")
+    context["show_mapping"] = True
+    job = context["job"]
+    headers, sample_rows, read_error = _source_preview(job_id)
+    all_errors = list(errors or [])
+    if read_error:
+        all_errors.append(read_error)
+    transform_values = job.get("transforms_json")
+    transforms = {}
+    if transform_values:
+        try:
+            transforms = json.loads(transform_values) or {}
+        except ValueError:
+            transforms = {}
+    column_map: dict = {}
+    if job.get("column_map_json"):
+        try:
+            column_map = json.loads(job["column_map_json"]) or {}
+        except ValueError:
+            column_map = {}
+    if not column_map and headers:
+        trunk = context.get("trunk")
+        profile = learning.get_active_profile(
+            trunk.get("carrier_id") if trunk else None, headers)
+        if profile:
+            column_map = profile.get("column_map") or {}
+            transforms = profile.get("transforms") or transforms
+    if not column_map and headers:
+        resolved = resolve_columns(headers)
+        column_map = {target: (headers[resolved[target]]
+                               if target in resolved and resolved[target] < len(headers)
+                               else None)
+                      for target in learning.MAPPING_TARGETS}
+    if values:
+        column_map = values.get("column_map") or column_map
+        transforms = values.get("transforms") or transforms
+    context.update({
+        "headers": headers,
+        "sample_rows": sample_rows,
+        "map_values": {target: column_map.get(target) or ""
+                       for target in learning.MAPPING_TARGETS},
+        "targets": learning.MAPPING_TARGETS,
+        "required_targets": learning.REQUIRED_TARGETS,
+        "strip_currency": bool(transforms.get("strip_currency")),
+        "rate_scale": str(transforms.get("rate_scale") or ""),
+        "carrier_id": context["trunk"].get("carrier_id") if context.get("trunk") else None,
+        "errors": all_errors,
+    })
+    return context
+
+
+@router.get("/jobs/{job_id}/mapping", response_class=HTMLResponse)
+def job_mapping(request: Request, job_id: int) -> HTMLResponse:
+    return render(request, "jobs/mapping.html", _mapping_context(job_id))
+
+
+@router.get("/jobs/{job_id}/partial/mapping-preview", response_class=HTMLResponse)
+def mapping_preview(request: Request, job_id: int) -> HTMLResponse:
+    query = request.query_params
+    column_map, transforms, errors = _parse_mapping(query)
+    if errors:
+        return render(request, "jobs/_mapping_preview.html",
+                      {"preview_error": " ".join(errors)})
+    headers, _, read_error = _source_preview(job_id)
+    if read_error:
+        return render(request, "jobs/_mapping_preview.html",
+                      {"preview_error": read_error})
+    job = jobs.get_job(job_id)
+    base_cycle = str((job or {}).get("billing_cycle") or config.DEFAULT_BILLING_CYCLE)
+    try:
+        init, increment = parse_billing_cycle(base_cycle)
+    except ValueError:
+        init, increment = config.DEFAULT_INIT_DURATION, config.DEFAULT_INCREMENT
+    try:
+        frame = read_clean(Path(next(
+            f["path"] for f in jobs.list_files(job_id) if f["role"] == "original")))
+        converted = to_template(frame, {
+            "column_map": column_map, "transforms": transforms,
+            "default_init_duration": init, "default_increment": increment})
+        rows = converted.head(5).astype("string").fillna("").values.tolist()
+        columns = list(converted.columns)
+    except Exception as exc:  # noqa: BLE001
+        return render(request, "jobs/_mapping_preview.html",
+                      {"preview_error": f"preview failed: {exc}"})
+    return render(request, "jobs/_mapping_preview.html",
+                  {"preview_columns": columns, "preview_rows": rows})
+
+
+@router.post("/jobs/{job_id}/mapping", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+async def job_mapping_save(request: Request, job_id: int) -> HTMLResponse:
+    user = request.session.get("user") or "operator"
+    form = await request.form()
+    column_map, transforms, errors = _parse_mapping(form)
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if job["status"] not in EDITABLE_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail=f"job is {job['status']} and can no longer be edited")
+        trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
+                 if job.get("trunk_id") is not None else None)
+        carrier_id = trunk.get("carrier_id") if trunk else None
+        headers, _, read_error = _source_preview(job_id)
+        if read_error:
+            errors.append(read_error)
+        known = {learning.normalize_header(header) for header in headers}
+        for target, source_name in column_map.items():
+            if source_name and learning.normalize_header(source_name) not in known:
+                errors.append(f"Unknown source column '{source_name}' for {target}.")
+        remember = str(form.get("remember") or "").strip().lower() in (
+            "1", "on", "true", "yes")
+        if remember and carrier_id is None:
+            errors.append("Mapping can only be remembered for a carrier-scoped trunk.")
+        if errors:
+            context = _mapping_context(
+                job_id, errors=errors,
+                values={"column_map": column_map, "transforms": transforms})
+            return render(request, "jobs/mapping.html", context, status_code=400)
+        profile_id = None
+        if remember:
+            profile_id = learning.save_profile(
+                carrier_id=carrier_id, headers=headers, column_map=column_map,
+                transforms=transforms, confirmed_by=user, source_job_id=job_id,
+                conn=conn)
+        jobs.update_job_fields(
+            job_id, conn=conn, column_map_json=json.dumps(column_map),
+            transforms_json=json.dumps(transforms) if transforms else None)
+        details = {"remember": remember, "profile_id": profile_id,
+                   "targets": {key: value for key, value in column_map.items() if value}}
+        current = job["status"]
+        if (current != "received"
+                and "received" in jobs.ALLOWED_TRANSITIONS.get(current, frozenset())):
+            jobs.transition(job_id, "received", action="mapping_saved", actor=user,
+                            details=details, conn=conn)
+        else:
+            jobs.log_event(job_id, "mapping_saved", actor=user, details=details,
+                           from_status=current, to_status=current, conn=conn)
     finally:
         conn.close()
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)

@@ -6,6 +6,7 @@ and validator; stores converted files under ARCHIVE_DIR and findings in the DB.
 from __future__ import annotations
 
 import datetime as dt
+import json
 from pathlib import Path
 
 import config
@@ -13,6 +14,7 @@ import dates
 import db
 import directory
 import jobs
+import learning
 import uploads
 from cleaner import read_clean
 from domain import UnknownLayout, needs_billing_cycle, parse_billing_cycle
@@ -53,11 +55,13 @@ def _process(job: dict, conn, *, now: str | None = None) -> str:
 
     trunk = directory.get_trunk(job["trunk_id"], conn=conn) if job.get("trunk_id") else None
     carrier_name = trunk.get("carrier_name") if trunk else None
+    carrier_id = trunk.get("carrier_id") if trunk else None
     trunk_name = (trunk.get("name") if trunk
                   else (f"trunk {job['trunk_id']}" if job.get("trunk_id") else None))
 
     try:
-        prepared = [_convert_one(original, job) for original in originals]
+        prepared = [_convert_one(original, job, carrier_id=carrier_id, conn=conn)
+                    for original in originals]
         chosen_date, date_source = _resolve_date(job, [item["frame"] for item in prepared])
         for item in prepared:
             if chosen_date:
@@ -109,22 +113,81 @@ def _process(job: dict, conn, *, now: str | None = None) -> str:
         return "needs_input"
 
 
-def _convert_one(original: dict, job: dict) -> dict:
+def _convert_one(original: dict, job: dict, *, carrier_id=None, conn=None) -> dict:
     path = Path(original["path"])
     name = original.get("original_name") or path.name
     if not path.is_file():
         raise UnknownLayout(f"{name}: source file is missing")
     frame = read_clean(path)
-    missing = missing_required_columns(list(frame.columns))
-    if missing:
-        raise UnknownLayout(
-            f"{name}: cannot find the {', '.join(missing)} column(s) in this layout")
-    cycle, cycle_source = _billing_cycle(frame, job)
-    init, increment = parse_billing_cycle(cycle)
-    converted = to_template(frame, {"default_init_duration": init,
-                                    "default_increment": increment})
+    headers = list(frame.columns)
+    mapping = _mapping_for(job, carrier_id, headers, conn=conn)
+    if mapping is None:
+        missing = missing_required_columns(headers)
+        if missing:
+            raise UnknownLayout(
+                f"{name}: cannot find the {', '.join(missing)} column(s) in this layout - "
+                "map them on the Mapping tab")
+        cycle, cycle_source = _billing_cycle(frame, job)
+        init, increment = parse_billing_cycle(cycle)
+        converted = to_template(frame, {"default_init_duration": init,
+                                        "default_increment": increment})
+    else:
+        column_map, transforms = mapping
+        cycle, cycle_source = _mapped_cycle(frame, column_map, job)
+        init, increment = parse_billing_cycle(cycle)
+        converted = to_template(frame, {
+            "column_map": column_map, "transforms": transforms,
+            "default_init_duration": init, "default_increment": increment})
     return {"original": original, "frame": converted, "cycle": cycle,
             "cycle_source": cycle_source}
+
+
+def _mapping_for(job: dict, carrier_id, headers, *, conn=None):
+    raw_map = job.get("column_map_json")
+    if raw_map:
+        try:
+            column_map = json.loads(raw_map)
+        except ValueError:
+            column_map = None
+        if isinstance(column_map, dict) and column_map:
+            transforms = {}
+            if job.get("transforms_json"):
+                try:
+                    transforms = json.loads(job["transforms_json"]) or {}
+                except ValueError:
+                    transforms = {}
+            return column_map, transforms
+    profile = learning.get_active_profile(carrier_id, headers, conn=conn)
+    if profile:
+        return profile["column_map"], profile.get("transforms") or {}
+    return None
+
+
+def _mapped_cycle(frame, column_map: dict, job: dict) -> tuple[str, str]:
+    lookup = {learning.normalize_header(header): index
+              for index, header in enumerate(frame.columns)}
+
+    def values(source_name):
+        if not source_name:
+            return []
+        index = lookup.get(learning.normalize_header(source_name))
+        if index is None:
+            return []
+        series = frame.iloc[:, index].astype("string").fillna("").str.strip()
+        return [str(value) for value in series if str(value)]
+
+    inits = values(column_map.get("init_duration"))
+    increments = values(column_map.get("increment"))
+    if (inits and increments and len(set(inits)) == 1 and len(set(increments)) == 1):
+        cycle = f"{inits[0]}/{increments[0]}"
+        try:
+            parse_billing_cycle(cycle)
+            return cycle, "csv"
+        except ValueError:
+            pass
+    if job.get("billing_cycle"):
+        return str(job["billing_cycle"]), "operator"
+    return config.DEFAULT_BILLING_CYCLE, "default"
 
 
 def _billing_cycle(frame, job: dict) -> tuple[str, str]:

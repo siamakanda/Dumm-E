@@ -1,0 +1,25 @@
+{% if preview_error %}
+  <p role="alert" class="error">{{ preview_error }}</p>
+{% elif preview_rows %}
+  <div class="table-wrap">
+    <table class="data preview">
+      <caption>Preview (first 5 converted rows)</caption>
+      <thead>
+        <tr>
+          <th scope="col">#</th>
+          {% for column in preview_columns %}<th scope="col">{{ column }}</th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in preview_rows %}
+          <tr>
+            <td class="mono">{{ loop.index0 }}</td>
+            {% for cell in row %}<td class="mono">{{ cell }}</td>{% endfor %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <span class="muted">Change a mapping to preview the first rows.</span>
+{% endif %}

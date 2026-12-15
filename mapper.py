@@ -92,18 +92,35 @@ def missing_required_columns(headers, extra_aliases: Mapping[str, Iterable[str]]
 def to_template(df: pd.DataFrame, trunk_config: Mapping | None = None) -> pd.DataFrame:
     """Convert a cleaned carrier frame into the fixed template (all cells strings)."""
     cfg = trunk_config or {}
-    columns = resolve_columns(list(df.columns), cfg.get("header_aliases"))
+    column_map = cfg.get("column_map")
+    if column_map is not None:
+        lookup = {}
+        for index, header in enumerate(df.columns):
+            lookup.setdefault(_norm(header), index)
 
-    def source(canonical: str) -> pd.Series:
-        """The named source column as trimmed text, or blanks when the carrier omits it."""
-        index = columns.get(canonical)
-        if index is None:
-            return pd.Series([""] * len(df), index=df.index, dtype="string")
-        return df.iloc[:, index].astype("string").fillna("").str.strip()
+        def source(canonical: str) -> pd.Series:
+            target = column_map.get(canonical)
+            if not target:
+                return pd.Series([""] * len(df), index=df.index, dtype="string")
+            index = lookup.get(_norm(target))
+            if index is None:
+                return pd.Series([""] * len(df), index=df.index, dtype="string")
+            return df.iloc[:, index].astype("string").fillna("").str.strip()
+    else:
+        columns = resolve_columns(list(df.columns), cfg.get("header_aliases"))
 
-    inter = source("inter_rate")
-    intra = source("intra_rate")
-    indeterminate = _indeterminate_max(inter, intra, source("indeterminate_rate"))
+        def source(canonical: str) -> pd.Series:
+            """The named source column as trimmed text, or blanks when the carrier omits it."""
+            index = columns.get(canonical)
+            if index is None:
+                return pd.Series([""] * len(df), index=df.index, dtype="string")
+            return df.iloc[:, index].astype("string").fillna("").str.strip()
+
+    transforms = cfg.get("transforms") or {}
+    inter = _apply_transforms(source("inter_rate"), transforms)
+    intra = _apply_transforms(source("intra_rate"), transforms)
+    indet_source = _apply_transforms(source("indeterminate_rate"), transforms)
+    indeterminate = _indeterminate_max(inter, intra, indet_source)
 
     out = pd.DataFrame({
         "prefix": normalize_prefix(source("prefix")),
@@ -111,7 +128,8 @@ def to_template(df: pd.DataFrame, trunk_config: Mapping | None = None) -> pd.Dat
         "inter_rate": inter,
         "intra_rate": intra,
         "indeterminate_rate": indeterminate,
-        "connect_fee": _default_when_blank(source("connect_fee"), "0"),
+        "connect_fee": _default_when_blank(
+            _apply_transforms(source("connect_fee"), transforms), "0"),
         "init_duration": _default_when_blank(
             source("init_duration"), cfg.get("default_init_duration") or config.DEFAULT_INIT_DURATION),
         "increment": _default_when_blank(
@@ -120,6 +138,25 @@ def to_template(df: pd.DataFrame, trunk_config: Mapping | None = None) -> pd.Dat
         "effective_date": _format_dates(source("effective_date")),
     })
     return out[TEMPLATE_COLUMNS]
+
+
+def _apply_transforms(series: pd.Series, transforms: Mapping) -> pd.Series:
+    """Apply the optional mapping transforms (strip currency, scale rates) to money text."""
+    text = series
+    if transforms.get("strip_currency"):
+        text = text.str.replace(r"[$£€,]", "", regex=True).str.strip()
+    scale = transforms.get("rate_scale")
+    if scale not in (None, ""):
+        factor = _decimal(str(scale))
+        if factor is not None:
+            def scale_value(value: str) -> str:
+                number = _decimal(value)
+                if number is None:
+                    return value
+                return format(number * factor, "f")
+
+            text = text.map(scale_value)
+    return text.astype("string")
 
 
 def _default_when_blank(series: pd.Series, default) -> pd.Series:

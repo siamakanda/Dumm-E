@@ -179,7 +179,7 @@ _MUTABLE_FIELDS = {
     "trunk_id", "effective_date", "billing_cycle", "billing_cycle_confirmed",
     "extracted_json", "deck_type", "requested_deck_name", "switch_deck_id",
     "previous_deck_id", "converted_row_count", "approved_by", "approved_at",
-    "ai_used", "failure_reason",
+    "ai_used", "failure_reason", "column_map_json", "transforms_json",
 }
 
 
@@ -386,6 +386,41 @@ def list_diff_rows(job_id: int, *,
             " old_indet, new_indet, pct_inter FROM job_diff_rows"
             " WHERE job_id=? ORDER BY prefix", (job_id,)).fetchall()
         return [dict(row) for row in rows]
+
+
+def query_events(*, job_id: int | None = None, actor: str | None = None,
+                 action: str | None = None, ts_from: str | None = None,
+                 ts_to: str | None = None, page: int = 1, page_size: int = 100,
+                 conn: sqlite3.Connection | None = None) -> tuple[list[dict], int]:
+    """Filtered, newest-first audit rows; ``ts_from`` inclusive, ``ts_to`` exclusive."""
+    page = max(1, int(page or 1))
+    page_size = min(500, max(1, int(page_size or 100)))
+    clauses = ["1=1"]
+    params: list = []
+    if job_id is not None:
+        clauses.append("job_id = ?")
+        params.append(int(job_id))
+    if actor:
+        clauses.append("actor LIKE ?")
+        params.append(f"%{actor}%")
+    if action:
+        clauses.append("action LIKE ?")
+        params.append(f"%{action}%")
+    if ts_from:
+        clauses.append("ts >= ?")
+        params.append(str(ts_from))
+    if ts_to:
+        clauses.append("ts < ?")
+        params.append(str(ts_to))
+    where = " WHERE " + " AND ".join(clauses)
+    with _conn(conn) as active:
+        total = int(active.execute(
+            "SELECT COUNT(*) FROM job_events" + where, params).fetchone()[0])
+        rows = active.execute(
+            "SELECT * FROM job_events" + where
+            + " ORDER BY id DESC LIMIT ? OFFSET ?",
+            [*params, page_size, (page - 1) * page_size]).fetchall()
+        return [dict(row) for row in rows], total
 
 
 _ATTENTION_ORDER = (

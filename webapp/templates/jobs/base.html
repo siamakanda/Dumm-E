@@ -51,6 +51,9 @@
 
 <nav class="tabs" aria-label="Job sections">
   <a href="/jobs/{{ job.id }}/understood" {% if active_tab == 'understood' %}aria-current="page"{% endif %}>Understood</a>
+  {% if show_mapping %}
+    <a href="/jobs/{{ job.id }}/mapping" {% if active_tab == 'mapping' %}aria-current="page"{% endif %}>Mapping</a>
+  {% endif %}
   <a href="/jobs/{{ job.id }}/preview" {% if active_tab == 'preview' %}aria-current="page"{% endif %}>Preview</a>
   <a href="/jobs/{{ job.id }}/diff" {% if active_tab == 'diff' %}aria-current="page"{% endif %}>Diff</a>
   <a href="/jobs/{{ job.id }}/files" {% if active_tab == 'files' %}aria-current="page"{% endif %}>Files</a>

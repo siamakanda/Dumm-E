@@ -21,8 +21,10 @@ from starlette.responses import RedirectResponse
 import config
 from webapp import security
 from webapp.deps import render
+from webapp.routes import audit as audit_routes
 from webapp.routes import auth as auth_routes
 from webapp.routes import jobs as jobs_routes
+from webapp.routes import learning as learning_routes
 from webapp.routes import queue as queue_routes
 from webapp.routes import system as system_routes
 from webapp.routes import trunks as trunks_routes
@@ -97,6 +99,8 @@ def create_app() -> FastAPI:
     app.include_router(upload_routes.router)
     app.include_router(trunks_routes.router)
     app.include_router(jobs_routes.router)
+    app.include_router(learning_routes.router)
+    app.include_router(audit_routes.router)
 
     # add_middleware inserts at the front: build order is right-to-left -> auth inner,
     # session middle, security outermost.

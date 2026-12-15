@@ -64,6 +64,12 @@ def sync_trunks(portal, *, conn: sqlite3.Connection | None = None,
     return {"carriers": len(carriers), "trunks": len(trunks), "synced_at": stamp}
 
 
+def list_carriers(*, conn: sqlite3.Connection | None = None) -> list[dict]:
+    with _conn(conn) as active:
+        rows = active.execute("SELECT * FROM carriers ORDER BY name, id").fetchall()
+        return [dict(row) for row in rows]
+
+
 def list_trunks(*, conn: sqlite3.Connection | None = None) -> list[dict]:
     with _conn(conn) as active:
         rows = active.execute(
