@@ -1,0 +1,147 @@
+"""The continuous dashboard worker tick and loop."""
+import json
+import pathlib
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+
+import assignments
+import commands
+import daemon
+import directory
+import health
+
+
+class FakePortal:
+    def __init__(self, *, carriers=None, trunks=None):
+        self.carriers = carriers or [{"id": 59, "name": "BTCL Test Carrier"}]
+        self.trunks = trunks or [
+            {"id": 87, "carrier_id": 59, "name": "BTCL TNT TRUNK", "rate_deck_id": 203}]
+        self.deck = {"id": 412, "enabled": True, "rate_count": 10}
+        self.trunk_state = {"id": 87, "name": "BTCL TNT TRUNK", "rate_deck_id": 203}
+        self.assigned = []
+        self.opened = False
+
+    def __enter__(self):
+        self.opened = True
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def list_carriers(self):
+        return self.carriers
+
+    def list_trunks(self, carrier_id=None):
+        return self.trunks
+
+    def get_deck(self, deck_id):
+        return self.deck
+
+    def get_trunk(self, trunk_id):
+        return dict(self.trunk_state)
+
+    def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False, trunk=None):
+        self.assigned.append((trunk_id, deck_id))
+        self.trunk_state = {**self.trunk_state, "rate_deck_id": deck_id}
+        return {"id": trunk_id, "rate_deck_id": deck_id}
+
+
+def test_idle_tick_writes_the_heartbeat_without_opening_the_portal():
+    def no_portal():
+        raise AssertionError("the portal must not be opened when there is no work")
+
+    report = daemon.tick(portal_factory=no_portal, now="2026-12-15T10:00:00Z")
+
+    assert health.heartbeat() == "2026-12-15T10:00:00Z"
+    assert report["assignments"] == []
+    assert report["commands"] == []
+
+
+def test_tick_runs_due_assignments():
+    assignments.schedule(deck_id=412, deck_name="D", trunk_id=87,
+                         trunk_name="BTCL TNT TRUNK", run_at="2026-12-01T00:00:00Z")
+    portal = FakePortal()
+
+    report = daemon.tick(portal_factory=lambda: portal, now="2026-12-02T00:00:00Z")
+
+    assert report["assignments"][0]["status"] == assignments.DONE
+    assert portal.assigned == [(87, 412)]
+
+
+def test_sync_trunks_command_populates_the_directory():
+    cmd_id = commands.enqueue("sync_trunks")
+    portal = FakePortal()
+
+    report = daemon.tick(portal_factory=lambda: portal, now="2026-12-15T10:00:00Z")
+
+    assert report["commands"][0]["status"] == commands.DONE
+    assert commands.get(cmd_id)["status"] == commands.DONE
+    trunks = directory.list_trunks()
+    assert trunks[0]["id"] == 87
+    assert trunks[0]["active_deck_id"] == 203
+    assert trunks[0]["carrier_name"] == "BTCL Test Carrier"
+
+
+def _completed_assignment(previous=203, deck=412):
+    job_id = assignments.schedule(deck_id=deck, deck_name="D", trunk_id=87,
+                                  trunk_name="BTCL TNT TRUNK",
+                                  run_at="2026-12-01T00:00:00Z")
+    conn = assignments.connect()
+    try:
+        assignments.set_previous_deck(job_id, previous, conn=conn)
+        assignments.claim(job_id, "2026-12-01T00:00:00Z", conn=conn)
+        assignments.finish(job_id, assignments.DONE, conn=conn)
+    finally:
+        conn.close()
+    return job_id
+
+
+def test_rollback_command_restores_the_previous_deck():
+    assignment_id = _completed_assignment()
+    cmd_id = commands.enqueue("rollback", payload={"assignment_id": assignment_id})
+    portal = FakePortal()
+    portal.trunk_state = {**portal.trunk_state, "rate_deck_id": 412}
+
+    report = daemon.tick(portal_factory=lambda: portal, now="2026-12-15T10:00:00Z")
+
+    assert report["commands"][0]["status"] == commands.DONE
+    assert commands.get(cmd_id)["status"] == commands.DONE
+    assert portal.assigned == [(87, 203)]
+    assert assignments.get(assignment_id)["rolled_back_at"] is not None
+
+
+def test_unknown_command_fails_without_killing_the_tick():
+    cmd_id = commands.enqueue("mystery")
+    portal = FakePortal()
+
+    report = daemon.tick(portal_factory=lambda: portal, now="2026-12-15T10:00:00Z")
+
+    assert report["commands"][0]["status"] == commands.FAILED
+    assert commands.get(cmd_id)["status"] == commands.FAILED
+    assert "unknown command kind" in commands.get(cmd_id)["result_json"]
+
+
+def test_run_forever_survives_a_raising_tick(monkeypatch, capsys):
+    calls = []
+
+    class Stop:
+        def is_set(self):
+            return len(calls) >= 2
+
+        def wait(self, _seconds):
+            return self.is_set()
+
+    def fake_tick(**_kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        return {"heartbeat": "x", "assignments": [], "commands": []}
+
+    monkeypatch.setattr(daemon, "tick", fake_tick)
+
+    assert daemon.run_forever(interval=0, stop=Stop()) == 0
+    assert len(calls) == 2
+    assert "boom" in capsys.readouterr().out

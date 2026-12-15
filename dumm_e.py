@@ -114,6 +114,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{APP_NAME} {APP_VERSION}")
         return 0
 
+    if args.hash_password:
+        return _hash_password()
+
     if args.status:
         # A monitoring probe: plain lines (or JSON), no banner, no prompt, no portal login.
         return _status(as_json=args.json)
@@ -133,6 +136,11 @@ def main(argv: list[str] | None = None) -> int:
         # gets one timestamped line instead of another banner. Without this, `logs/scheduler.log`
         # is a wall of identical boxes with no way to tell when anything happened.
         return _run_scheduled_logged()
+
+    if args.worker:
+        from daemon import run_forever
+
+        return run_forever()
 
     console.banner("carrier rate deck converter")
     try:
@@ -176,7 +184,7 @@ def _is_interactive_conversion(args: argparse.Namespace) -> bool:
     """The one path that cannot work without credentials."""
     return not any((args.install_scheduler, args.remove_scheduler, args.list_assignments,
                     args.cancel_assignment is not None, args.run_scheduled, args.test_worker,
-                    args.version, args.status, args.tray, args.dry_run))
+                    args.version, args.status, args.tray, args.dry_run, args.worker))
 
 
 def _paint_setup() -> None:
@@ -768,6 +776,28 @@ def _set_interval(ask) -> int:
     return 0
 
 
+def _hash_password() -> int:
+    """Print a ``WEB_PASSWORD_HASH=scrypt$...`` line for ``.env`` (never echoes the password)."""
+    import getpass
+
+    from webapp.security import hash_password
+
+    if sys.stdin.isatty():
+        first = getpass.getpass("Dashboard password: ")
+        second = getpass.getpass("Repeat password: ")
+        if first != second:
+            print("passwords do not match", file=sys.stderr)
+            return 2
+        password = first
+    else:
+        password = sys.stdin.readline().rstrip("\n")
+    if not password:
+        print("empty password", file=sys.stderr)
+        return 2
+    print(f"WEB_PASSWORD_HASH={hash_password(password)}")
+    return 0
+
+
 def _status(*, as_json: bool = False) -> int:
     """A worker probe for scripts and SSH, without the panel or a login.
 
@@ -1145,6 +1175,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="skip the rate diff against the trunk's active deck")
     parser.add_argument("--run-scheduled", action="store_true",
                         help="worker mode: assign every due deck and exit")
+    parser.add_argument("--worker", action="store_true",
+                        help="continuous dashboard worker: tick assignments and commands")
     parser.add_argument("--test-worker", action="store_true",
                         help="self-check the worker (scheduler, schedule, queue, login) and exit")
     parser.add_argument("--status", action="store_true",
@@ -1155,6 +1187,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="keep the Windows worker alive with a system-tray icon")
     parser.add_argument("--version", action="store_true",
                         help="print the version and exit")
+    parser.add_argument("--hash-password", action="store_true",
+                        help="print a WEB_PASSWORD_HASH line for the dashboard login")
     parser.add_argument("--menu", action="store_true",
                         help="show the interactive control panel")
     parser.add_argument("--install-scheduler", action="store_true",

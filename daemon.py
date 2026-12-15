@@ -1,0 +1,166 @@
+"""The continuous dashboard worker (DASHBOARD_PLAN §2.2, adapted).
+
+One tick: heartbeat, reclaim stale work, run due deck assignments, and execute queued
+commands. The web process only writes DB rows; this loop is what touches the switch.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import signal
+import threading
+
+import assignments
+import commands
+import config
+import db
+import directory
+import health
+import worker
+from portal import Portal
+from ui import console
+
+
+def tick(portal_factory=Portal, now: str | None = None) -> dict:
+    """Run one worker iteration and return what happened (used by the loop and tests)."""
+    stamp = now or db.now_utc()
+    health.write_heartbeat(stamp)
+
+    report: dict = {"heartbeat": stamp, "assignments": [], "commands": []}
+
+    conn = assignments.connect()
+    try:
+        assignments.reclaim_stale(stamp, stale_after_minutes=config.ASSIGN_STALE_MINUTES,
+                                  conn=conn)
+        due_jobs = assignments.due(stamp, conn=conn)
+    finally:
+        conn.close()
+
+    cmd_conn = db.connect()
+    try:
+        commands.reclaim_stale(stamp, conn=cmd_conn)
+        has_commands = bool(commands.list_all(status=commands.PENDING, conn=cmd_conn))
+    finally:
+        cmd_conn.close()
+
+    if not due_jobs and not has_commands:
+        return report
+
+    with portal_factory() as portal:
+        if due_jobs:
+            report["assignments"] = worker.run_due(portal, now=stamp)
+        while True:
+            cmd = commands.claim_next(stamp)
+            if cmd is None:
+                break
+            report["commands"].append(_execute_command(portal, cmd, stamp))
+    return report
+
+
+def _execute_command(portal, cmd: dict, now: str) -> dict:
+    """Run one claimed command and record its outcome; never raises."""
+    kind = cmd["kind"]
+    try:
+        payload = json.loads(cmd["payload_json"]) if cmd.get("payload_json") else {}
+        if kind == "sync_trunks":
+            result = directory.sync_trunks(portal, now=now)
+            commands.finish(cmd["id"], commands.DONE, result=result, now=now)
+            return {"id": cmd["id"], "kind": kind, "status": commands.DONE,
+                    "result": result}
+        if kind == "rollback":
+            assignment_id = payload.get("assignment_id")
+            if assignment_id is None:
+                raise ValueError("rollback command needs assignment_id")
+            outcome = worker.rollback_job(portal, int(assignment_id), now=now)
+            ok = bool(outcome.get("rolled_back"))
+            commands.finish(cmd["id"], commands.DONE if ok else commands.FAILED,
+                            result=outcome, now=now)
+            return {"id": cmd["id"], "kind": kind,
+                    "status": commands.DONE if ok else commands.FAILED,
+                    "result": outcome}
+        raise ValueError(f"unknown command kind: {kind}")
+    except Exception as exc:  # noqa: BLE001 - a command failure must not kill the tick
+        failure = {"error": str(exc)}
+        try:
+            commands.finish(cmd["id"], commands.FAILED, result=failure, now=now)
+        except Exception:  # noqa: BLE001 - the DB may be the reason it failed
+            pass
+        return {"id": cmd["id"], "kind": kind, "status": commands.FAILED,
+                "result": failure}
+
+
+def run_forever(*, interval: int | None = None, portal_factory=Portal,
+                stop=None, now_fn=None) -> int:
+    """Tick until ``stop`` is set (default: SIGTERM/SIGINT). Logs only activity and errors."""
+    seconds = config.WORKER_TICK_SECONDS if interval is None else interval
+    stop_event = stop or threading.Event()
+    restore = _install_signal_handlers(stop_event)
+    try:
+        while not stop_event.is_set():
+            stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            try:
+                report = tick(portal_factory=portal_factory,
+                              now=now_fn() if now_fn else None)
+                _log_report(report, stamp)
+            except KeyboardInterrupt:
+                break
+            except Exception as exc:  # noqa: BLE001 - one bad tick must not end the worker
+                console.line(f"{stamp}  failed  {exc}")
+            if stop_event.wait(seconds):
+                break
+    finally:
+        if restore is not None:
+            restore()
+    return 0
+
+
+def _log_report(report: dict, stamp: str) -> None:
+    parts: list[str] = []
+    assignments_done = report.get("assignments") or []
+    if assignments_done:
+        done = sum(1 for item in assignments_done if item.get("status") == assignments.DONE)
+        failed = len(assignments_done) - done
+        parts.append(f"{done} assigned" + (f", {failed} failed" if failed else ""))
+    commands_run = report.get("commands") or []
+    if commands_run:
+        ok = sum(1 for item in commands_run if item.get("status") == commands.DONE)
+        bad = len(commands_run) - ok
+        parts.append(f"{len(commands_run)} command(s)"
+                     + (f" ({bad} failed)" if bad else ""))
+    if not parts:
+        return                       # quiet idle ticks do not spam the log
+    console.line(f"{stamp}  ran  {', '.join(parts)}")
+    for item in assignments_done:
+        if item.get("status") != assignments.DONE:
+            console.line(f"{stamp}    deck {item.get('deck_id')} -> "
+                         f"'{item.get('trunk_name')}': {console.reason(item.get('error'))}")
+    for item in commands_run:
+        if item.get("status") == commands.FAILED:
+            detail = (item.get("result") or {}).get("error") or item.get("result")
+            console.line(f"{stamp}    command {item.get('kind')} failed: {detail}")
+
+
+def _install_signal_handlers(stop_event):
+    """Route SIGTERM/SIGINT to the stop event; ``None`` when not in the main thread."""
+    if threading.current_thread() is not threading.main_thread():
+        return None
+    previous = {}
+
+    def handler(_signum, _frame):
+        stop_event.set()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            previous[sig] = signal.getsignal(sig)
+            signal.signal(sig, handler)
+        except (ValueError, OSError):
+            return None
+
+    def restore():
+        for sig, old in previous.items():
+            try:
+                signal.signal(sig, old)
+            except (ValueError, OSError):
+                pass
+
+    return restore

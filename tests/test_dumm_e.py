@@ -1805,3 +1805,13 @@ def test_perform_dispatches_the_export_action(monkeypatch):
     assert dumm_e._perform(("assignments", "export"), lambda _q: "") is True
     assert calls == [True]
 
+
+def test_worker_flag_runs_the_continuous_loop(monkeypatch):
+    import daemon as daemon_module
+
+    calls = []
+    monkeypatch.setattr(daemon_module, "run_forever", lambda: calls.append(True) or 0)
+
+    assert dumm_e.main(["--worker"]) == 0
+    assert calls == [True]
+
