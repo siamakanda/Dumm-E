@@ -229,6 +229,13 @@ New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-bac
 as strings; the diff of the BLC fixture reported 5 new / 29,479 removed / 0 changed and fired
 `delta_as_full` at 0.02% coverage. Nothing on the switch was changed.
 
+**Live end-to-end (2026-12-15, BTCL TNT TRUNK only):** converted the ANI fixture (13 rows) →
+created deck **252** `BTCL TNT 12/31/2028` → uploaded and verified 13/13 rates → diffed against
+#250 → queued a schedule → worker assigned and read-back confirmed #252 → rolled back and read-back
+confirmed #250 → deleted deck 252. Final state: trunk on #250, test deck gone. Audit written to
+`operations.jsonl`, `deck_responses.jsonl`, `assignments.jsonl`, and the queue row marked done and
+rolled back.
+
 ## 3. What is left
 
 ### 3.1 Known gaps, in priority order
