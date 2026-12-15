@@ -6,9 +6,14 @@ deck cannot be read, the summary records ``unavailable`` + the error so the web 
 from __future__ import annotations
 
 import csv
+import gzip
+import hashlib
 import inspect
+import json
+import os
 import time
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 import config
 import db
@@ -21,14 +26,84 @@ _ROWS_CACHE: dict[tuple[str, int], tuple[float, list[dict]]] = {}
 
 
 def clear_cache() -> None:
-    """Forget cached active-deck rows (used by tests and explicit refresh paths)."""
+    """Forget cached active-deck rows (memory only; disk cache persists for the worker)."""
     _ROWS_CACHE.clear()
 
 
+def _cache_path(base_url: str, deck_id: int) -> Path:
+    digest = hashlib.sha256(f"{base_url}|{int(deck_id)}".encode("utf-8")).hexdigest()[:20]
+    return Path(config.DIFF_CACHE_DIR) / f"rows-{digest}.json.gz"
+
+
+def _read_disk_cache(path: Path, ttl: int, now: float) -> tuple[float, list[dict]] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    if ttl <= 0 or now - stat.st_mtime >= ttl:
+        path.unlink(missing_ok=True)
+        return None
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError, EOFError):
+        path.unlink(missing_ok=True)
+        return None
+    if not isinstance(data, list):
+        path.unlink(missing_ok=True)
+        return None
+    return stat.st_mtime, data
+
+
+def _write_disk_cache(path: Path, rows: list[dict]) -> None:
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(temporary, "wt", encoding="utf-8") as handle:
+            json.dump(rows, handle, separators=(",", ":"))
+        os.replace(temporary, path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+
+
+def _prune_disk_cache(directory: Path, ttl: int, now: float) -> None:
+    if ttl <= 0:
+        return
+    try:
+        files = list(directory.glob("rows-*.json.gz"))
+    except OSError:
+        return
+    for file in files:
+        try:
+            if now - file.stat().st_mtime >= ttl:
+                file.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _cache_matches_deck(portal, deck_id: int, rows: list[dict]) -> bool:
+    """Invalidate a snapshot when the switch reports a different rate count for the deck."""
+    getter = getattr(portal, "get_deck_row_count", None)
+    if not callable(getter):
+        return True
+    try:
+        actual = getter(deck_id)
+    except Exception:  # noqa: BLE001 - keep the cache if the cheap check cannot run
+        return True
+    if actual is None:
+        return True
+    try:
+        return int(actual) == len(rows)
+    except (TypeError, ValueError):
+        return True
+
+
 def _active_rows(portal, deck_id: int, *, on_progress=None) -> list[dict]:
-    key = (str(getattr(config, "BASE_URL", "")), int(deck_id))
+    base_url = str(getattr(config, "BASE_URL", ""))
+    key = (base_url, int(deck_id))
     ttl = int(config.DIFF_CACHE_SECONDS)
-    now = time.monotonic()
+    now = time.time()
+    path = _cache_path(base_url, deck_id)
     if ttl > 0:
         for stale_key in [name for name, entry in _ROWS_CACHE.items()
                           if now - entry[0] >= ttl]:
@@ -36,12 +111,22 @@ def _active_rows(portal, deck_id: int, *, on_progress=None) -> list[dict]:
         cached = _ROWS_CACHE.get(key)
         if cached and now - cached[0] < ttl:
             return cached[1]
+        disk = _read_disk_cache(path, ttl, now)
+        if disk is not None:
+            mtime, rows = disk
+            if _cache_matches_deck(portal, deck_id, rows):
+                _ROWS_CACHE[key] = (mtime, rows)
+                return rows
+            path.unlink(missing_ok=True)
     if on_progress is not None and _supports_progress(portal):
         rows = portal.get_deck_rows(deck_id, on_progress=on_progress)
     else:
         rows = portal.get_deck_rows(deck_id)
     if ttl > 0 and rows is not None:
-        _ROWS_CACHE[key] = (now, list(rows))
+        rows_list = list(rows)
+        _ROWS_CACHE[key] = (now, rows_list)
+        _write_disk_cache(path, rows_list)
+        _prune_disk_cache(path.parent, ttl, now)
     return rows
 
 
@@ -52,7 +137,8 @@ def _supports_progress(portal) -> bool:
         return False
 
 
-def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None) -> dict:
+def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None,
+                 progress=None) -> dict:
     owned = conn is None
     active = conn or db.connect()
     try:
@@ -73,17 +159,27 @@ def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None) -> d
             attempts = int((prior.get("counts") or {}).get("attempts", 1)) + 1
         last_beat = [time.monotonic()]
 
-        def touch(_count=None):
+        def touch(count=None):
             moment = time.monotonic()
             if moment - last_beat[0] >= 15:
                 health.write_heartbeat(conn=active)
                 last_beat[0] = moment
+            if progress is not None:
+                try:
+                    progress(count)
+                except Exception:  # noqa: BLE001 - UI progress must never break the diff
+                    pass
 
         try:
             health.write_heartbeat(conn=active)
             active_id = _active_deck_id(portal, job.get("trunk_id"))
             if active_id is not None:
                 active_rows = _active_rows(portal, active_id, on_progress=touch)
+            if progress is not None:
+                try:
+                    progress(len(active_rows))
+                except Exception:  # noqa: BLE001
+                    pass
             health.write_heartbeat(conn=active)
         except Exception as exc:  # noqa: BLE001 - unreadable active deck blocks approval
             error = str(exc)
@@ -96,6 +192,9 @@ def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None) -> d
                 "avg_change_pct": None, "billing_terms_changed": 0,
                 "computed_at": stamp,
             }
+            if not _still_current(active, job_id, converted):
+                return {**summary, "stale": True,
+                        "counts": {**summary["counts"], "stale": True}}
             jobs.save_diff(job_id, summary, [], conn=active)
             return summary
 
@@ -104,11 +203,24 @@ def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None) -> d
         summary = {"active_deck_id": active_id, "counts": counts,
                    "avg_change_pct": avg, "billing_terms_changed": terms_changed,
                    "computed_at": stamp}
+        if not _still_current(active, job_id, converted):
+            return {**summary, "stale": True,
+                    "counts": {**summary["counts"], "stale": True}}
         jobs.save_diff(job_id, summary, rows, conn=active)
         return summary
     finally:
         if owned:
             active.close()
+
+
+def _still_current(conn, job_id: int, converted: list[str]) -> bool:
+    """Guard against a background diff overwriting a job re-queued while it was fetching."""
+    job = jobs.get_job(job_id, conn=conn)
+    if not job or job["status"] != "ready_for_review":
+        return False
+    current = [f["path"] for f in jobs.list_files(job_id, conn=conn)
+               if f["role"] == "converted"]
+    return current == list(converted)
 
 
 def compare(old_map: dict, new_map: dict) -> tuple[list[dict], dict, dict, int]:

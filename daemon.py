@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import queue
 import signal
 import threading
+import time
 
 import assignments
 import commands
@@ -27,13 +29,94 @@ from portal import Portal
 from ui import console
 
 
-def tick(portal_factory=Portal, now: str | None = None) -> dict:
+class DiffDispatcher:
+    """Single background thread for rate diffs so slow active-deck reads never block a tick."""
+
+    def __init__(self, portal_factory=Portal):
+        self.portal_factory = portal_factory
+        self._queue: queue.Queue = queue.Queue()
+        self._done: queue.Queue = queue.Queue()
+        self._pending: set[int] = set()
+        self._lock = threading.Lock()
+        self._thread = threading.Thread(target=self._loop, name="dumm-e-diff", daemon=True)
+        self._thread.start()
+
+    def submit(self, job_id: int, *, now: str) -> bool:
+        job_id = int(job_id)
+        with self._lock:
+            if job_id in self._pending:
+                return False
+            self._pending.add(job_id)
+        jobs.set_diff_progress(job_id, "queued", updated_at=now)
+        self._queue.put((job_id, now))
+        return True
+
+    def _loop(self) -> None:
+        while True:
+            item = self._queue.get()
+            if item is None:
+                return
+            job_id, now = item
+            self._done.put(self._run_one(job_id, now))
+
+    def _run_one(self, job_id: int, now: str) -> dict:
+        last_update = [0.0]
+
+        def on_progress(count):
+            moment = time.monotonic()
+            if moment - last_update[0] >= 2.0:
+                jobs.set_diff_progress(job_id, "running", rows=count,
+                                       updated_at=db.now_utc())
+                last_update[0] = moment
+
+        try:
+            jobs.set_diff_progress(job_id, "running", rows=0, updated_at=db.now_utc())
+            with self.portal_factory() as portal:
+                summary = diff_runner.compute_diff(portal, job_id, now=now,
+                                                   progress=on_progress)
+            counts = summary.get("counts") or {}
+            status = "unavailable" if counts.get("unavailable") else "computed"
+            jobs.set_diff_progress(
+                job_id, status, rows=counts.get("active_prefix_count"),
+                error=counts.get("error"), updated_at=db.now_utc())
+            result = {"id": job_id, "status": status}
+            if counts.get("error"):
+                result["error"] = counts.get("error")
+            return result
+        except Exception as exc:  # noqa: BLE001 - one bad diff must not kill the dispatcher
+            jobs.set_diff_progress(job_id, "failed", error=str(exc), updated_at=db.now_utc())
+            return {"id": job_id, "status": "failed", "error": str(exc)}
+
+    def drain(self) -> list[dict]:
+        out: list[dict] = []
+        while True:
+            try:
+                item = self._done.get_nowait()
+            except queue.Empty:
+                break
+            with self._lock:
+                self._pending.discard(int(item["id"]))
+            out.append(item)
+        return out
+
+    def pending(self) -> set[int]:
+        with self._lock:
+            return set(self._pending)
+
+    def close(self) -> None:
+        self._queue.put(None)
+        self._thread.join(timeout=1.0)
+
+
+def tick(portal_factory=Portal, now: str | None = None, diff_manager=None) -> dict:
     """Run one worker iteration and return what happened (used by the loop and tests)."""
     stamp = now or db.now_utc()
     health.write_heartbeat(stamp)
 
     report: dict = {"heartbeat": stamp, "assignments": [], "commands": [], "jobs": [],
                     "diffs": [], "publishes": []}
+    if diff_manager is not None:
+        report["diffs"].extend(diff_manager.drain())
 
     for job in jobs.list_jobs(status="received"):
         try:
@@ -61,6 +144,11 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
         summary = jobs.get_diff_summary(job["id"])
         if summary is None or _diff_retry_due(summary, now_moment):
             diff_jobs.append(job)
+    if diff_manager is not None and diff_jobs:
+        for job in diff_jobs:
+            if diff_manager.submit(job["id"], now=stamp):
+                report["diffs"].append({"id": job["id"], "status": "queued"})
+        diff_jobs = []
     approved_jobs = jobs.list_jobs(status="approved")
 
     conn = assignments.connect()
@@ -244,12 +332,14 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
     seconds = config.WORKER_TICK_SECONDS if interval is None else interval
     stop_event = stop or threading.Event()
     restore = _install_signal_handlers(stop_event)
+    dispatcher = DiffDispatcher(portal_factory=portal_factory)
     try:
         while not stop_event.is_set():
             stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             try:
                 report = tick(portal_factory=portal_factory,
-                              now=now_fn() if now_fn else None)
+                              now=now_fn() if now_fn else None,
+                              diff_manager=dispatcher)
                 _log_report(report, stamp)
             except KeyboardInterrupt:
                 break
@@ -261,6 +351,7 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
             if stop_event.wait(seconds):
                 break
     finally:
+        dispatcher.close()
         if restore is not None:
             restore()
     return 0

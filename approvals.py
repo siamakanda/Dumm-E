@@ -30,13 +30,19 @@ def deck_name_for(job: dict, trunk: dict | None) -> str | None:
 
 
 def checklist(job: dict, findings: list[dict], diff_summary: dict | None, *,
-              trunk: dict | None) -> list[str]:
+              trunk: dict | None, diff_progress: dict | None = None) -> list[str]:
     """Everything that blocks approval, in the order the operator should fix it."""
     blockers: list[str] = []
     if any(f["severity"] == "error" for f in findings):
         blockers.append("Fix the validation errors in Preview before approving.")
     if diff_summary is None or diff_summary["counts"].get("unavailable"):
-        blockers.append("Rate diff against the active deck is unavailable - approval is blocked.")
+        state = (diff_progress or {}).get("state")
+        if state in ("queued", "running"):
+            blockers.append(
+                "Rate diff is still computing - approval will unlock when it finishes.")
+        else:
+            blockers.append(
+                "Rate diff against the active deck is unavailable - approval is blocked.")
     if not job.get("billing_cycle_confirmed"):
         blockers.append("Confirm the billing cycle on the Understood tab.")
     if trunk is None:

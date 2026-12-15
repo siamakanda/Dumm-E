@@ -1,12 +1,18 @@
 <section id="job-status" class="card status-panel"
-         hx-get="/jobs/{{ job.id }}/partial/status" hx-trigger="every 5s"
-         hx-swap="outerHTML" aria-live="polite">
+         hx-get="/jobs/{{ job.id }}/partial/status{% if diff_progress %}?diff_state={{ diff_progress.state }}{% endif %}"
+         hx-trigger="every 5s" hx-swap="outerHTML" aria-live="polite">
   <h2>Progress</h2>
   <ol class="steps">
     {% for step in steps %}
       <li class="step step-{{ step.state }}">{{ step.label }}</li>
     {% endfor %}
   </ol>
+  {% if diff_pending %}
+    <p role="status" class="muted">
+      Rate diff computing{% if diff_progress and diff_progress.rows %}: {{ diff_progress.rows }}
+      active-deck row(s) read{% endif %} &mdash; approval unlocks when it finishes.
+    </p>
+  {% endif %}
   {% if job.failure_reason %}
     <p role="alert" class="error">{{ job.failure_reason }}</p>
   {% endif %}

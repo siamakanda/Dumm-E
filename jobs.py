@@ -326,6 +326,38 @@ def clear_diff(job_id: int, *, conn: sqlite3.Connection | None = None) -> None:
     with _conn(conn) as active, active:
         active.execute("DELETE FROM job_diff_rows WHERE job_id=?", (job_id,))
         active.execute("DELETE FROM job_diff_summary WHERE job_id=?", (job_id,))
+        active.execute("DELETE FROM settings WHERE key=?", (f"diff_progress:{job_id}",))
+
+
+_DIFF_PROGRESS_PREFIX = "diff_progress:"
+
+
+def set_diff_progress(job_id: int, state: str, *, rows: int | None = None,
+                      error: str | None = None, updated_at: str | None = None,
+                      conn: sqlite3.Connection | None = None) -> dict:
+    """Store a small UI progress record for the worker's background diff."""
+    record = {"state": str(state), "rows": rows, "error": error,
+              "updated_at": updated_at or db.now_utc()}
+    with _conn(conn) as active, active:
+        active.execute(
+            "INSERT INTO settings(key, value) VALUES(?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (f"{_DIFF_PROGRESS_PREFIX}{int(job_id)}", json.dumps(record)))
+    return record
+
+
+def get_diff_progress(job_id: int, *,
+                      conn: sqlite3.Connection | None = None) -> dict | None:
+    with _conn(conn) as active:
+        row = active.execute("SELECT value FROM settings WHERE key=?",
+                             (f"{_DIFF_PROGRESS_PREFIX}{int(job_id)}",)).fetchone()
+    if row is None:
+        return None
+    try:
+        item = json.loads(row[0])
+    except ValueError:
+        return None
+    return item if isinstance(item, dict) else None
 
 
 def get_diff_summary(job_id: int, *,

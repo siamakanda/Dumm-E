@@ -4,6 +4,9 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
+import os
+import time
+
 import config
 import diff_runner
 import job_runner
@@ -99,6 +102,119 @@ def test_active_rows_are_cached_across_repeated_diffs(tmp_path):
     assert not second["counts"].get("unavailable")
 
 
+def test_active_rows_persist_on_disk_across_memory_clear(tmp_path):
+    job_one = _processed_job(tmp_path)
+    job_two = _processed_job(tmp_path)
+
+    class CountingPortal(_Portal):
+        def __init__(self):
+            super().__init__(deck_id=7, rows=ACTIVE_ROWS)
+            self.calls = 0
+
+        def get_deck_rows(self, deck_id):
+            self.calls += 1
+            return super().get_deck_rows(deck_id)
+
+    portal = CountingPortal()
+    diff_runner.compute_diff(portal, job_one)
+    assert portal.calls == 1
+    assert list(pathlib.Path(config.DIFF_CACHE_DIR).glob("rows-*.json.gz"))
+
+    diff_runner.clear_cache()
+    diff_runner.compute_diff(portal, job_two)
+
+    assert portal.calls == 1
+
+
+def test_expired_disk_cache_is_refetched(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DIFF_CACHE_SECONDS", 60)
+    job_one = _processed_job(tmp_path)
+    job_two = _processed_job(tmp_path)
+
+    class CountingPortal(_Portal):
+        def __init__(self):
+            super().__init__(deck_id=7, rows=ACTIVE_ROWS)
+            self.calls = 0
+
+        def get_deck_rows(self, deck_id):
+            self.calls += 1
+            return super().get_deck_rows(deck_id)
+
+    portal = CountingPortal()
+    diff_runner.compute_diff(portal, job_one)
+    cache_file = next(pathlib.Path(config.DIFF_CACHE_DIR).glob("rows-*.json.gz"))
+    old = time.time() - 120
+    os.utime(cache_file, (old, old))
+    diff_runner.clear_cache()
+
+    diff_runner.compute_diff(portal, job_two)
+
+    assert portal.calls == 2
+
+
+def test_cached_rows_are_invalidated_when_the_deck_rate_count_changes(tmp_path):
+    job_one = _processed_job(tmp_path)
+    job_two = _processed_job(tmp_path)
+
+    class CountingPortal(_Portal):
+        def __init__(self):
+            super().__init__(deck_id=7, rows=ACTIVE_ROWS)
+            self.calls = 0
+            self.reported = len(ACTIVE_ROWS)
+
+        def get_deck_rows(self, deck_id):
+            self.calls += 1
+            return super().get_deck_rows(deck_id)
+
+        def get_deck_row_count(self, deck_id):
+            return self.reported
+
+    portal = CountingPortal()
+    diff_runner.compute_diff(portal, job_one)
+    assert portal.calls == 1
+    diff_runner.clear_cache()
+    portal.reported = len(ACTIVE_ROWS) + 5
+
+    diff_runner.compute_diff(portal, job_two)
+
+    assert portal.calls == 2
+
+
+def test_corrupt_disk_cache_is_ignored_and_refetched(tmp_path):
+    job_one = _processed_job(tmp_path)
+    job_two = _processed_job(tmp_path)
+
+    class CountingPortal(_Portal):
+        def __init__(self):
+            super().__init__(deck_id=7, rows=ACTIVE_ROWS)
+            self.calls = 0
+
+        def get_deck_rows(self, deck_id):
+            self.calls += 1
+            return super().get_deck_rows(deck_id)
+
+    portal = CountingPortal()
+    diff_runner.compute_diff(portal, job_one)
+    cache_file = next(pathlib.Path(config.DIFF_CACHE_DIR).glob("rows-*.json.gz"))
+    cache_file.write_text("not gzip", encoding="utf-8")
+    diff_runner.clear_cache()
+
+    diff_runner.compute_diff(portal, job_two)
+
+    assert portal.calls == 2
+
+
+def test_compute_diff_reports_progress(tmp_path):
+    job_id = _processed_job(tmp_path)
+    portal = _Portal(deck_id=7, rows=ACTIVE_ROWS)
+    seen = []
+
+    summary = diff_runner.compute_diff(portal, job_id, progress=seen.append)
+
+    assert not summary["counts"].get("unavailable")
+    assert len(ACTIVE_ROWS) in seen
+
+
 def test_diff_cache_can_be_disabled(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DIFF_CACHE_SECONDS", 0)
     job_id = _processed_job(tmp_path)
@@ -117,6 +233,17 @@ def test_diff_cache_can_be_disabled(tmp_path, monkeypatch):
     diff_runner.compute_diff(portal, job_id)
 
     assert portal.calls == 2
+
+
+def test_diff_is_not_saved_when_the_job_changed_during_fetch(tmp_path):
+    job_id = _processed_job(tmp_path)
+    jobs.transition(job_id, "failed", action="rejected", failure_reason="changed")
+    portal = _Portal(deck_id=7, rows=ACTIVE_ROWS)
+
+    summary = diff_runner.compute_diff(portal, job_id)
+
+    assert summary["stale"] is True
+    assert jobs.get_diff_summary(job_id) is None
 
 
 def test_unavailable_summary_counts_attempts(tmp_path):

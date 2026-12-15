@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `3.0.1` · **1180 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `3.0.2` · **1191 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 12,176 lines across 60 Python files (+ webapp/ templates & static) |
-| Tests | 14,976 lines, 1180 tests, ~87 s |
+| Application | 12,461 lines across 60 Python files (+ webapp/ templates & static) |
+| Tests | 15,290 lines, 1191 tests, ~89 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -227,7 +227,8 @@ New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-bac
 `test_validator.py`, and `get_deck_rows` in `test_portal.py` — 64 added (858 → 922); the dashboard
 foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (→ 1047), D3 adds
 13 more (→ 1060), D4 adds 31 more (→ 1091), D5 adds 22 more (→ 1113), D6 adds 25 more
-(→ 1138), D8 adds 35 more (→ 1173), and the 3.0.1 diff rate-limit hotfix adds 7 more (→ 1180).
+(→ 1138), D8 adds 35 more (→ 1173), the 3.0.1 diff rate-limit hotfix adds 7 more (→ 1180), and
+the 3.0.2 polish increment adds 11 more (→ 1191).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -515,6 +516,28 @@ Notes: `docs/DASHBOARD_NOTES.md`.
 - **Tests (+7: 1173 → 1180):** page size/progress pacing, row cache + disabled cache, unavailable
   attempt counts, daemon auto-retry boundaries.
 - **Version:** 3.0.1 (`ui.py`, CHANGELOG).
+
+### 2.20 Polish 3.0.2 — persistent diff cache, background diffs, smarter re-queue (2026-12-15)
+
+- **Persistent cache:** `diff_runner` stores compressed active-deck rows per deck in
+  `data/diff_cache` (`DIFF_CACHE_DIR`, default 24h `DIFF_CACHE_SECONDS`), validates cached row
+  count against the deck's `rate_count` before reuse, evicts expired entries, ignores corrupt
+  files and survives worker restarts.
+- **Background diffs + progress:** `daemon.DiffDispatcher` runs diffs in one daemon thread with
+  progress stored via `jobs.set_diff_progress`/`get_diff_progress` (`settings` key
+  `diff_progress:<job>`). `tick(diff_manager=...)` (used by `run_forever`) returns immediately
+  for diff work; uploads/commands/activations proceed. Job status panel + Diff tab show
+  “Rate diff computing — N active-deck row(s) read”; status polling stays live while computing
+  and sends `HX-Refresh` once when finished. Approval blocker reads “Rate diff is still
+  computing…”. A diff whose job changed during fetch is discarded (`stale`).
+- **Smart re-queue:** Understood save only transitions `ready_for_review → received` when trunk,
+  effective date or billing cycle changed; confirmation-only edits keep status/diff and log
+  `requeued: false`. Mapping save on a ready job skips re-queue when the map/transforms are
+  unchanged (changed mapping still re-queues). Understood button/helper copy updated.
+- **Tests (+11: 1180 → 1191):** disk cache persistence/expiry/invalidation/corruption, progress
+  callback, stale-diff guard, dispatcher background/progress/non-blocking tick, pending-diff UI
+  and status refresh, confirmation-only understood save, unchanged/changed mapping re-queue.
+- **Version:** 3.0.2 (`ui.py`, CHANGELOG, README).
 
 ## 3. What is left
 

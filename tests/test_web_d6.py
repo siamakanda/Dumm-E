@@ -198,6 +198,33 @@ def test_mapping_without_remember_applies_to_this_job_only(client, tmp_path):
     assert job_runner.process_job(second) == "needs_input"
 
 
+def test_unchanged_mapping_on_ready_job_keeps_diff_and_changed_mapping_requeues(client, tmp_path):
+    job_id = _job(tmp_path)
+    _login(client)
+    assert _post_mapping(client, job_id, remember=False).status_code == 303
+    assert job_runner.process_job(job_id) == "ready_for_review"
+    jobs.save_diff(job_id, {
+        "active_deck_id": 203,
+        "counts": {"prefix_count": 2, "active_prefix_count": 0, "new": 2,
+                   "removed": 0, "increase": 0, "decrease": 0, "unchanged": 0},
+        "avg_change_pct": None, "billing_terms_changed": 0,
+        "computed_at": "2026-12-15T10:00:00Z"}, [])
+
+    same = _post_mapping(client, job_id, remember=False)
+    assert same.status_code == 303
+    assert jobs.get_job(job_id)["status"] == "ready_for_review"
+    assert jobs.get_diff_summary(job_id) is not None
+    event = jobs.events_for(job_id)[-1]
+    assert event["action"] == "mapping_saved"
+    assert '"requeued": false' in event["details_json"]
+
+    changed = _post_mapping(client, job_id, remember=False,
+                            extra={"map_inter_rate": "ColC", "map_intra_rate": "ColB"})
+    assert changed.status_code == 303
+    assert jobs.get_job(job_id)["status"] == "received"
+    assert '"requeued": true' in jobs.events_for(job_id)[-1]["details_json"]
+
+
 def test_mapping_validation_errors(client, tmp_path):
     job_id = _job(tmp_path)
     _login(client)

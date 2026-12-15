@@ -139,6 +139,65 @@ def test_saving_understood_requeues_and_audits(client, tmp_path):
     assert events[-1]["to_status"] == "received"
 
 
+def test_confirmation_only_understood_save_keeps_ready_and_diff(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    jobs.update_job_fields(job_id, billing_cycle_confirmed=0)
+    jobs.save_diff(job_id, {
+        "active_deck_id": 203,
+        "counts": {"prefix_count": 2, "active_prefix_count": 2, "new": 0,
+                   "removed": 0, "increase": 0, "decrease": 0, "unchanged": 2},
+        "avg_change_pct": None, "billing_terms_changed": 0,
+        "computed_at": "2026-12-15T10:00:00Z"}, [])
+    _login(client)
+    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+
+    response = client.post(f"/jobs/{job_id}/understood", data={
+        "csrf_token": token, "trunk_id": "87", "effective_date": "2027-01-01",
+        "billing_cycle": "12/6", "confirm_billing_cycle": "1"})
+
+    assert response.status_code == 303
+    job = jobs.get_job(job_id)
+    assert job["status"] == "ready_for_review"
+    assert job["billing_cycle_confirmed"] == 1
+    assert jobs.get_diff_summary(job_id) is not None
+    event = jobs.events_for(job_id)[-1]
+    assert event["action"] == "understood_saved"
+    assert event["from_status"] == "ready_for_review"
+    assert event["to_status"] == "ready_for_review"
+    assert '"requeued": false' in event["details_json"]
+
+
+def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    jobs.set_diff_progress(job_id, "running", rows=1500,
+                           updated_at="2026-12-15T10:00:00Z")
+    _login(client)
+
+    job_page = client.get(f"/jobs/{job_id}").text
+    assert "Rate diff computing" in job_page
+    assert "Rate diff is still computing" in job_page
+    diff_page = client.get(f"/jobs/{job_id}/diff").text
+    assert "Rate diff computing" in diff_page and "1500" in diff_page
+
+    working = client.get(f"/jobs/{job_id}/partial/status")
+    assert working.status_code == 200
+    assert "Rate diff computing" in working.text
+
+    jobs.save_diff(job_id, {
+        "active_deck_id": 203,
+        "counts": {"prefix_count": 2, "active_prefix_count": 2, "new": 0,
+                   "removed": 0, "increase": 0, "decrease": 0, "unchanged": 2},
+        "avg_change_pct": None, "billing_terms_changed": 0,
+        "computed_at": "2026-12-15T10:05:00Z"}, [])
+    jobs.set_diff_progress(job_id, "computed", rows=2)
+    refreshed = client.get(f"/jobs/{job_id}/partial/status?diff_state=running")
+    assert refreshed.status_code == 200
+    assert refreshed.headers.get("HX-Refresh") == "true"
+
+    stopped = client.get(f"/jobs/{job_id}/partial/status?diff_state=computed")
+    assert stopped.status_code == 286
+
+
 def test_understood_rejects_invalid_values(client, tmp_path):
     job_id = _make_job(tmp_path)
     _login(client)

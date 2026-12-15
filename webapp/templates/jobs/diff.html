@@ -3,13 +3,24 @@
 {% if not summary %}
   <section class="card">
     <h2>Rate diff</h2>
-    <p class="muted">Not computed yet &mdash; the worker compares against the switch's active deck
-      after conversion.</p>
+    {% if diff_progress and diff_progress.state in ('queued', 'running') %}
+      <p role="status" class="muted">
+        Rate diff computing &mdash; {{ diff_progress.rows or 0 }} active-deck row(s) read so far.
+        The worker compares against the switch's active deck in the background; this tab will
+        refresh when it is ready.
+      </p>
+    {% else %}
+      <p class="muted">Not computed yet &mdash; the worker compares against the switch's active deck
+        after conversion.</p>
+    {% endif %}
   </section>
 {% elif unavailable %}
   <div role="alert" class="banner danger">
     Could not read the active deck: {{ summary.counts.error }} &mdash;
     approval is blocked until the diff can be computed.
+    {% if summary.counts.attempts %}
+      Attempt {{ summary.counts.attempts }} made; the worker retries automatically.
+    {% endif %}
   </div>
 {% else %}
   <section class="card">

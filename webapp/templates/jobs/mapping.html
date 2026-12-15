@@ -2,7 +2,10 @@
 {% block tab_content %}
 <section class="card">
   <h2>Column mapping</h2>
-  <p class="muted">Map the carrier file's columns onto the template. Required targets are marked *.</p>
+  <p class="muted">
+    Map the carrier file's columns onto the template. Required targets are marked *.
+    Confirming an unchanged mapping on a ready job keeps the existing preview and diff.
+  </p>
   {% if headers %}
     <div class="table-wrap">
       <table class="data">

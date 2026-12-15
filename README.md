@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.0.1 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.0.2 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -426,8 +426,11 @@ also notify one configured channel (`NOTIFY_CHANNEL` = `slack` / `discord` / `we
 or `none`; see `.env.example`). A pending assignment missed by more than
 `ASSIGN_MAX_LATENESS_HOURS` (default 24h) is marked failed for review instead of firing late.
 Rate-diff reads use 500-row pages paced under the portal's 120 requests/min limit, cache active
-deck rows in the worker (`DIFF_CACHE_SECONDS`, default 300s), and automatically retry a transient
-unavailable diff after `DIFF_RETRY_SECONDS` (up to `DIFF_RETRY_ATTEMPTS`).
+deck rows on disk under `data/diff_cache` (`DIFF_CACHE_SECONDS`, default 24h, validated against
+the deck's `rate_count`), run in a background worker thread with live progress shown on the job
+and Diff tabs, and automatically retry a transient unavailable diff after `DIFF_RETRY_SECONDS`
+(up to `DIFF_RETRY_ATTEMPTS`). Confirmation-only edits on Understood — or confirming an unchanged
+mapping on a ready job — keep the preview and diff instead of re-queueing.
 
 Nightly backups use SQLite's online backup API. Install the example user timer and test a restore:
 

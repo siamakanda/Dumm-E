@@ -44,7 +44,8 @@ sitting and has its own test file.
 | `jobs.py` | Job state machine: `ALLOWED_TRANSITIONS` table, `create_job`, `transition` (transactional update + `job_events` audit row), files and event helpers. |
 | `commands.py` | Web→worker command queue (`pending`→`running`→`done`/`failed`): atomic `claim_next`, `finish`, `reclaim_stale`. |
 | `health.py` | Worker heartbeat in `settings` (`write_heartbeat`/`heartbeat`), `worker_state` thresholds (ok <120 s, warn <300 s, fail), `system_info` for the System page. |
-| `daemon.py` | Continuous worker loop (`tick`, `run_forever`): heartbeat, received jobs (`job_runner`), rate diffs (`diff_runner`), approved jobs (`job_publisher`), due assignments via `worker.run_due`, command execution (`sync_trunks`, `rollback`). |
+| `daemon.py` | Continuous worker loop (`tick`, `run_forever`): heartbeat, received jobs (`job_runner`), rate diffs (`diff_runner`, background `DiffDispatcher` thread with per-job progress in `settings`), approved jobs (`job_publisher`), due assignments via `worker.run_due`, command execution (`sync_trunks`, `rollback`). |
+| `diff_runner.py` | Rate diff vs active deck with paced 500-row pages, gzip disk row cache (`data/diff_cache`, 24h, rate-count validated), progress callbacks, stale-result guard. |
 | `directory.py` | `sync_trunks(portal)` upserts carriers/trunks into the DB; `list_trunks` reads them. |
 | `uploads.py` | Web upload staging/validation/archiving: CSV/XLSX whitelist, streaming SHA-256 with size cap, `ARCHIVE_DIR/<yyyy>/<mm>/<sha16>_<safe-name>`, duplicate lookup on non-failed jobs. |
 | `job_runner.py` | Worker-side processing of `received` jobs: read/convert/validate original files with the CLI modules, resolve date/cycle, write converted CSV(s) to archive, store findings + provenance in the DB, transition to `ready_for_review`/`needs_input`. Consults job mapping → active carrier-scoped header profile → built-in aliases; applies mapping transforms. |
@@ -186,6 +187,8 @@ Details and sample payloads: `docs/Learnings.md`.
 | `test_notify.py` | Slack/Discord/webhook/Telegram payloads, secret redaction, best-effort error paths, rollback/publish hooks |
 | `test_missed_schedule.py` | 24h missed-schedule boundary, retry-time semantics, dashboard job return-to-uploaded, notice |
 | `test_worker_log.py` | JSONL emit/tail, malformed-line skipping, tick job/error/failure structured events |
+| `test_diff_runner.py` (extended) | disk cache persistence/expiry/count invalidation/corruption, progress callback, stale-diff guard |
+| `test_daemon.py` (extended) | `DiffDispatcher` background/progress/duplicate-submit, non-blocking tick with diff manager |
 | `test_web_d8.py` | Learning keep/disable prompt on rejected/rolled-back jobs, reject notification, system events, skip link/nav/CSS, alias note |
 | `test_inputs.py` | named paths, drop-folder scan, empty-inbox message |
 | `test_prompting.py` | non-tty / EOF → `MissingInput` |

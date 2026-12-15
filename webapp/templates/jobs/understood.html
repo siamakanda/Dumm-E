@@ -54,8 +54,12 @@
              {% if job.billing_cycle_confirmed %}checked{% endif %}>
       Confirm billing cycle {{ job.billing_cycle or "" }}
     </label>
-    <button type="submit">Save &amp; re-queue</button>
+    <button type="submit">Save changes</button>
   </form>
-  <p class="muted">Saving marks these fields as operator-sourced and re-queues the job.</p>
+  <p class="muted">
+    Saving marks these fields as operator-sourced. Changing the trunk, effective date or billing
+    cycle re-converts the deck and recomputes the diff; confirmation-only edits keep the existing
+    preview and diff.
+  </p>
 </section>
 {% endblock %}

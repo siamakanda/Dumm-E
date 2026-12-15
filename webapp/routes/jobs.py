@@ -145,6 +145,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood") -> dic
                  if job.get("trunk_id") is not None else None)
         trunks = directory.list_trunks(conn=conn)
         diff_summary = jobs.get_diff_summary(job_id, conn=conn)
+        diff_progress = jobs.get_diff_progress(job_id, conn=conn)
         learning_review = (learning.rows_for_job(job_id, conn=conn)
                            if job["status"] in ("failed", "rolled_back")
                            else {"profiles": [], "aliases": []})
@@ -179,16 +180,23 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood") -> dic
     default_date = job.get("effective_date") or now_moment.strftime("%Y-%m-%d")
     default_time = "00:00"
     echo_text, _ = _schedule_echo(default_date, default_time, now_moment)
+    diff_state = (diff_progress or {}).get("state")
+    diff_pending = bool(
+        diff_state in ("queued", "running")
+        or (job["status"] == "ready_for_review"
+            and bool(job.get("converted_row_count")) and diff_summary is None))
     return {
         "job": job, "files": files, "findings": findings, "events": events,
         "trunk": trunk, "trunks": trunks, "extracted": _extracted(job),
         "steps": _steps(job, files), "active_tab": active_tab,
         "retryable": job["status"] == "failed", "errors": errors or [],
         "diff_summary": diff_summary, "warnings": warnings,
+        "diff_progress": diff_progress, "diff_pending": diff_pending,
         "error_findings": error_findings,
         "deck_name": approvals.deck_name_for(job, trunk),
         "approve_blockers": approvals.checklist(job, findings, diff_summary,
-                                                trunk=trunk),
+                                                trunk=trunk,
+                                                diff_progress=diff_progress),
         "delta_ack_required": approvals.delta_full_warning(diff_summary),
         "pending_for_trunk": pending_on_trunk,
         "job_assignment": job_assignment,
@@ -302,6 +310,11 @@ def job_understood_save(
                               "source": "operator" if cycle_text else "missing",
                               "confidence": 1.0 if cycle_value else 0.0})
 
+        conversion_changed = (
+            new_trunk_id != job.get("trunk_id")
+            or date_value != job.get("effective_date")
+            or cycle_value != job.get("billing_cycle")
+        )
         jobs.update_job_fields(
             job_id, conn=conn, trunk_id=new_trunk_id, effective_date=date_value,
             billing_cycle=cycle_value, billing_cycle_confirmed=confirmed,
@@ -309,11 +322,16 @@ def job_understood_save(
         details = {"trunk_id": new_trunk_id, "effective_date": date_value,
                    "billing_cycle": cycle_value, "confirmed": bool(confirmed)}
         current = job["status"]
-        if "received" in jobs.ALLOWED_TRANSITIONS.get(current, frozenset()):
+        if current == "ready_for_review" and not conversion_changed:
+            jobs.log_event(job_id, "understood_saved", actor=user,
+                           details={**details, "requeued": False},
+                           from_status=current, to_status=current, conn=conn)
+        elif "received" in jobs.ALLOWED_TRANSITIONS.get(current, frozenset()):
             jobs.transition(job_id, "received", action="understood_saved", actor=user,
-                            details=details, conn=conn)
+                            details={**details, "requeued": True}, conn=conn)
         else:
-            jobs.log_event(job_id, "understood_saved", actor=user, details=details,
+            jobs.log_event(job_id, "understood_saved", actor=user,
+                           details={**details, "requeued": False},
                            from_status=current, to_status=current, conn=conn)
     finally:
         conn.close()
@@ -335,10 +353,12 @@ async def job_approve(request: Request, job_id: int,
                 detail=f"job is {job['status']} and cannot be approved")
         findings = jobs.list_findings(job_id, conn=conn)
         diff_summary = jobs.get_diff_summary(job_id, conn=conn)
+        diff_progress = jobs.get_diff_progress(job_id, conn=conn)
         trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
                  if job.get("trunk_id") is not None else None)
         deck_name = approvals.deck_name_for(job, trunk)
-        errors = approvals.checklist(job, findings, diff_summary, trunk=trunk)
+        errors = approvals.checklist(job, findings, diff_summary, trunk=trunk,
+                                     diff_progress=diff_progress)
         choice = str(deck_type or "").strip()
         if choice not in ("full", "delta"):
             errors.insert(0, "Choose a deck type (full replacement or delta).")
@@ -573,18 +593,27 @@ async def job_mapping_save(request: Request, job_id: int) -> HTMLResponse:
                 carrier_id=carrier_id, headers=headers, column_map=column_map,
                 transforms=transforms, confirmed_by=user, source_job_id=job_id,
                 conn=conn)
+        new_map_json = json.dumps(column_map)
+        new_transforms_json = json.dumps(transforms) if transforms else None
+        mapping_changed = (new_map_json != (job.get("column_map_json") or None)
+                           or new_transforms_json != (job.get("transforms_json") or None))
         jobs.update_job_fields(
-            job_id, conn=conn, column_map_json=json.dumps(column_map),
-            transforms_json=json.dumps(transforms) if transforms else None)
+            job_id, conn=conn, column_map_json=new_map_json,
+            transforms_json=new_transforms_json)
         details = {"remember": remember, "profile_id": profile_id,
                    "targets": {key: value for key, value in column_map.items() if value}}
         current = job["status"]
-        if (current != "received"
+        if current == "ready_for_review" and not mapping_changed:
+            jobs.log_event(job_id, "mapping_saved", actor=user,
+                           details={**details, "requeued": False},
+                           from_status=current, to_status=current, conn=conn)
+        elif (current != "received"
                 and "received" in jobs.ALLOWED_TRANSITIONS.get(current, frozenset())):
             jobs.transition(job_id, "received", action="mapping_saved", actor=user,
-                            details=details, conn=conn)
+                            details={**details, "requeued": True}, conn=conn)
         else:
-            jobs.log_event(job_id, "mapping_saved", actor=user, details=details,
+            jobs.log_event(job_id, "mapping_saved", actor=user,
+                           details={**details, "requeued": False},
                            from_status=current, to_status=current, conn=conn)
     finally:
         conn.close()
@@ -768,6 +797,7 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
         "file_names": {f["id"]: (f["original_name"] or Path(f["path"]).name)
                        for f in files},
         "steps": _steps(job, files), "active_tab": "preview",
+        "diff_progress": jobs.get_diff_progress(job_id), "diff_pending": False,
         "retryable": job["status"] == "failed", "errors": [],
     })
 
@@ -814,6 +844,7 @@ def job_diff(request: Request, job_id: int) -> HTMLResponse:
         trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
                  if job.get("trunk_id") is not None else None)
         summary = jobs.get_diff_summary(job_id, conn=conn)
+        diff_progress = jobs.get_diff_progress(job_id, conn=conn)
         change = request.query_params.get("change", "all").strip().lower()
         if change not in {key for key, _ in DIFF_CHANGES}:
             change = "all"
@@ -877,8 +908,14 @@ def job_diff(request: Request, job_id: int) -> HTMLResponse:
     chip_links = [{"key": key, "label": label,
                    "href": _url(change=key, page=1),
                    "active": key == change} for key, label in DIFF_CHANGES]
+    diff_state = (diff_progress or {}).get("state")
+    diff_pending = bool(
+        diff_state in ("queued", "running")
+        or (job["status"] == "ready_for_review"
+            and bool(job.get("converted_row_count")) and summary is None))
     return render(request, "jobs/diff.html", {
         "job": job, "files": files, "trunk": trunk, "summary": summary,
+        "diff_progress": diff_progress, "diff_pending": diff_pending,
         "unavailable": unavailable, "rows": rows, "total": total, "page": page,
         "pages": pages, "change": change, "q": q, "sort": sort, "order": order,
         "counts": summary["counts"] if summary else {},
@@ -925,7 +962,13 @@ def job_history(request: Request, job_id: int) -> HTMLResponse:
 def job_status_partial(request: Request, job_id: int) -> Response:
     ctx = _context(job_id, active_tab="understood")
     response = render(request, "jobs/_status.html", ctx)
-    if ctx["job"]["status"] in STOP_POLLING:
+    previous_state = request.query_params.get("diff_state", "")
+    job = ctx["job"]
+    refresh = (job["status"] == "ready_for_review" and not ctx["diff_pending"]
+               and previous_state in ("queued", "running"))
+    if refresh:
+        response.headers["HX-Refresh"] = "true"
+    elif job["status"] in STOP_POLLING and not ctx["diff_pending"]:
         response.status_code = 286
     return response
 

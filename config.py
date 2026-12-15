@@ -59,9 +59,10 @@ SESSION_LOCK = DATA_DIR / "session.lock"
 PREFIX_COUNT_FULL_WARN = float(os.getenv("PREFIX_COUNT_FULL_WARN", "0.70"))
 # Hard ceiling on how many active-deck rows the diff will download before giving up.
 DIFF_MAX_ROWS = int(os.getenv("DIFF_MAX_ROWS", "1000000"))
-# Reuse freshly fetched active-deck rows for repeated diffs (the rates endpoint allows
-# 120 requests/min per key; a 500-row page keeps one fetch to ~59 requests for 29k rows).
-DIFF_CACHE_SECONDS = int(os.getenv("DIFF_CACHE_SECONDS", "300"))
+# Cache active-deck rows on disk (data/diff_cache) and in memory so repeated diffs and worker
+# restarts do not refetch a huge deck; entries are validated against the deck's rate_count.
+DIFF_CACHE_DIR = Path(os.getenv("DIFF_CACHE_DIR", str(DATA_DIR / "diff_cache")))
+DIFF_CACHE_SECONDS = int(os.getenv("DIFF_CACHE_SECONDS", "86400"))
 # A transiently unavailable diff (e.g. 429) is retried automatically after this delay, up to
 # this many total attempts; re-queueing the job resets the attempt count.
 DIFF_RETRY_SECONDS = int(os.getenv("DIFF_RETRY_SECONDS", "60"))

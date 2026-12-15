@@ -226,3 +226,17 @@ answers to `DASHBOARD_PLAN.md` §12.
   writes during paging via `Portal.get_deck_rows(on_progress=...)`.
 - **Live result:** job #15 diff computed successfully against deck #247; approval unblocked;
   worker heartbeat OK after deploy; `/healthz` 200.
+
+## 3.0.2 polish — persistent cache, background diffs, smarter re-queue (2026-12-15)
+- **Cache:** gzip-JSON snapshots per `(BASE_URL, deck_id)` in `data/diff_cache`; memory copy plus
+  disk copy, 24h TTL, prune expired files, validate cached count against `get_deck_row_count`
+  when the portal exposes it, ignore corrupt files. `clear_cache()` clears memory only.
+- **Async diffs:** `DiffDispatcher` single daemon thread created by `run_forever`; `tick(...,
+  diff_manager=...)` submits ready jobs (`queued` progress) and returns; completed results drain
+  into the next tick's report/log events. Direct `tick()` (tests/legacy) remains synchronous.
+  Progress and terminal state are shown on `_status.html` and `diff.html`; `/partial/status`
+  keeps polling while queued/running and returns `HX-Refresh: true` once on transition to done.
+  `diff_runner` guards against saving a stale result if the job/convert files changed mid-fetch.
+- **Re-queue:** understood save skips the `ready_for_review → received` transition when trunk,
+  effective date and billing cycle are unchanged (confirmation-only edit); mapping save does the
+  same for identical column_map/transforms. Both audit `requeued: false/true`.

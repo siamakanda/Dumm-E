@@ -2,6 +2,8 @@
 import json
 import pathlib
 import sys
+import threading
+import time
 
 import pytest
 
@@ -159,6 +161,104 @@ def test_tick_does_not_retry_unavailable_diff_before_interval_or_after_max_attem
     report = daemon.tick(portal_factory=no_portal, now="2026-12-15T10:02:00Z")
 
     assert report["diffs"] == []
+
+
+def _ready_job(tmp_path):
+    directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
+    csv_path = tmp_path / "deck.csv"
+    csv_path.write_text(
+        "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+        "1201200,0.001,0.001,12,6,2027-01-01\n", encoding="utf-8")
+    job_id = jobs.create_job(trunk_id=87)
+    jobs.add_file(job_id, role="original", path=str(csv_path), sha256="x" * 64,
+                  size_bytes=10, original_name="deck.csv")
+    job_runner.process_job(job_id)
+    return job_id
+
+
+class BlockingPortal:
+    def __init__(self, gate):
+        self.gate = gate
+        self.rows = [{"prefix": "1201200", "inter_rate": "0.001",
+                      "intra_rate": "0.001", "indeterminate_rate": "0.001",
+                      "connect_fee": "0", "init_duration": "12",
+                      "increment": "6", "grace_time": ""}]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def get_trunk_active_deck_id(self, trunk_id):
+        return 7
+
+    def get_deck_rows(self, deck_id, on_progress=None):
+        if on_progress is not None:
+            on_progress(1)
+        self.gate.wait(5)
+        return self.rows
+
+
+def test_diff_dispatcher_runs_in_background_and_reports_progress(tmp_path):
+    job_id = _ready_job(tmp_path)
+    gate = threading.Event()
+    dispatcher = daemon.DiffDispatcher(portal_factory=lambda: BlockingPortal(gate))
+    try:
+        assert dispatcher.submit(job_id, now="2026-12-15T10:00:00Z") is True
+        assert dispatcher.submit(job_id, now="2026-12-15T10:00:00Z") is False
+        deadline = time.time() + 2
+        progress = None
+        while time.time() < deadline:
+            progress = jobs.get_diff_progress(job_id)
+            if progress and progress["state"] == "running" and progress["rows"]:
+                break
+            time.sleep(0.02)
+        assert progress["state"] == "running"
+        assert progress["rows"] == 1
+
+        gate.set()
+        result = []
+        deadline = time.time() + 2
+        while time.time() < deadline and not result:
+            result = dispatcher.drain()
+            time.sleep(0.02)
+        assert result == [{"id": job_id, "status": "computed"}]
+        assert jobs.get_diff_progress(job_id)["state"] == "computed"
+        assert jobs.get_diff_summary(job_id)["counts"]["unchanged"] == 1
+    finally:
+        gate.set()
+        dispatcher.close()
+
+
+def test_tick_with_diff_manager_returns_without_waiting(tmp_path):
+    job_id = _ready_job(tmp_path)
+    gate = threading.Event()
+    dispatcher = daemon.DiffDispatcher(portal_factory=lambda: BlockingPortal(gate))
+    try:
+        started = time.monotonic()
+        report = daemon.tick(
+            portal_factory=lambda: (_ for _ in ()).throw(AssertionError("no sync portal")),
+            now="2026-12-15T10:01:00Z", diff_manager=dispatcher)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 1.0
+        assert report["diffs"] == [{"id": job_id, "status": "queued"}]
+        assert jobs.get_diff_progress(job_id)["state"] in ("queued", "running")
+
+        gate.set()
+        collected = []
+        deadline = time.time() + 3
+        while time.time() < deadline and not collected:
+            next_report = daemon.tick(
+                portal_factory=lambda: (_ for _ in ()).throw(AssertionError("no sync portal")),
+                now="2026-12-15T10:01:15Z", diff_manager=dispatcher)
+            collected.extend(next_report["diffs"])
+            time.sleep(0.02)
+        assert {"id": job_id, "status": "computed"} in collected
+    finally:
+        gate.set()
+        dispatcher.close()
 
 
 def test_tick_publishes_an_approved_job(tmp_path):

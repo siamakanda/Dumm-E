@@ -42,6 +42,7 @@ def _isolated(monkeypatch, tmp_path):
     # D8 hardening: backups, structured logs and notifications stay offline/temp.
     monkeypatch.setattr(config, "BACKUP_DIR", tmp_path / "backups")
     monkeypatch.setattr(config, "WORKER_LOG", tmp_path / "logs" / "worker.jsonl")
+    monkeypatch.setattr(config, "DIFF_CACHE_DIR", tmp_path / "diff_cache")
     monkeypatch.setattr(config, "NOTIFY_CHANNEL", "none")
     monkeypatch.setattr(config, "NOTIFY_WEBHOOK_URL", "")
     monkeypatch.setattr(config, "NOTIFY_TELEGRAM_TOKEN", "")

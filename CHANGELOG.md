@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.0.2 — 2026-12-15
+
+### Improved
+
+- **Persistent active-deck row cache:** rows are stored gzip-JSON per deck in
+  `data/diff_cache` (`DIFF_CACHE_DIR`, 24h `DIFF_CACHE_SECONDS`), surviving worker restarts and
+  reused across jobs. Entries are invalidated when the deck's `rate_count` changes or the cache
+  expires/corrupts, and expired files are pruned.
+- **Non-blocking rate diffs with progress:** `daemon.DiffDispatcher` runs diffs in one background
+  daemon thread, so uploads, scheduled activations and commands are no longer blocked by a long
+  active-deck fetch. Progress (`queued` → `running`, rows read → `computed`/`unavailable`) is
+  stored per job and shown on the job progress panel and Diff tab; the status poll returns 200
+  while computing and auto-refreshes the job page when the diff finishes. A late diff is skipped
+  if the job was re-queued/rejected while it was running.
+- **Cheaper re-queue:** saving Understood only re-queues when trunk, effective date or billing
+  cycle actually changed; confirmation-only edits keep `ready_for_review` and the existing diff.
+  Confirming an unchanged mapping on a ready job likewise keeps the preview/diff (a changed
+  mapping still re-queues). Audit events record `requeued: true/false`.
+
+### Tests
+
+1191 tests passing; `ruff check .` clean.
+
 ## 3.0.1 — 2026-12-15
 
 ### Fixed
