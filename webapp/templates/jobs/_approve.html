@@ -1,0 +1,59 @@
+<section class="card" id="approve">
+  <h2>Review &amp; approve</h2>
+  {% if approve_blockers %}
+    <div role="alert" class="error">
+      <p>Approval is blocked:</p>
+      <ul>
+        {% for blocker in approve_blockers %}<li>{{ blocker }}</li>{% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+  <form method="post" action="/jobs/{{ job.id }}/approve" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <fieldset class="choice">
+      <legend>Deck type</legend>
+      <label class="check">
+        <input type="radio" name="deck_type" value="full"> Full replacement
+      </label>
+      <label class="check">
+        <input type="radio" name="deck_type" value="delta"> Delta (partial changes)
+      </label>
+    </fieldset>
+    {% if warnings %}
+      <fieldset class="choice">
+        <legend>Warnings to acknowledge</legend>
+        {% for w in warnings %}
+          <label class="check">
+            <input type="checkbox" name="ack_{{ w.id }}" value="1">
+            <span class="badge severity-warn">warn</span>
+            <strong>{{ w.code }}</strong>: {{ w.message }}
+          </label>
+        {% endfor %}
+      </fieldset>
+    {% endif %}
+    {% if delta_ack_required %}
+      <fieldset class="choice">
+        <legend>Full-vs-Delta</legend>
+        <label class="check">
+          <input type="checkbox" name="ack_delta_full" value="1">
+          This deck covers only {{ "%.0f" | format(delta_ack_required.ratio * 100) }}% of the
+          active deck's {{ delta_ack_required.active_prefix_count }} prefixes &mdash; approve as a
+          full replacement anyway.
+        </label>
+      </fieldset>
+    {% endif %}
+    <p class="approve-summary">
+      Create deck <strong>{{ deck_name or "—" }}</strong> for trunk
+      <strong>{{ trunk.name if trunk else "—" }}</strong> with
+      {{ job.converted_row_count or 0 }} rows, LRN billing ON.
+    </p>
+    <button type="submit" {% if approve_blockers %}disabled{% endif %}>Approve</button>
+  </form>
+  <hr>
+  <form method="post" action="/jobs/{{ job.id }}/reject" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="reject-reason">Reason for rejecting</label>
+    <input id="reject-reason" name="reason" required>
+    <button type="submit" class="danger-button">Reject</button>
+  </form>
+</section>

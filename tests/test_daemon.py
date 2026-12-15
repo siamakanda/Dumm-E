@@ -24,6 +24,9 @@ class FakePortal:
         self.trunk_state = {"id": 87, "name": "BTCL TNT TRUNK", "rate_deck_id": 203}
         self.assigned = []
         self.opened = False
+        self.created_decks = []
+        self.uploaded_rates = []
+        self._rate_counts = {}
 
     def __enter__(self):
         self.opened = True
@@ -57,6 +60,25 @@ class FakePortal:
         self.trunk_state = {**self.trunk_state, "rate_deck_id": deck_id}
         return {"id": trunk_id, "rate_deck_id": deck_id}
 
+    def find_deck_id(self, name):
+        return None
+
+    def create_rate_deck(self, name, *, description="", lrn_billing=True, **_):
+        self.created_decks.append({"name": name, "lrn_billing": lrn_billing})
+        self._rate_counts[601] = 0
+        return {"id": 601, "name": name, "reload_pushed": True}
+
+    def upload_rate_deck(self, deck_id, path):
+        import csv as _csv
+        with open(path, encoding="utf-8", newline="") as handle:
+            count = sum(1 for _ in _csv.reader(handle)) - 1
+        self.uploaded_rates.append((deck_id, str(path)))
+        self._rate_counts[deck_id] = self._rate_counts.get(deck_id, 0) + count
+        return {"ok": True, "imported": count, "errors": 0}
+
+    def get_deck_row_count(self, deck_id):
+        return self._rate_counts.get(deck_id, 0)
+
 
 def test_idle_tick_writes_the_heartbeat_without_opening_the_portal():
     def no_portal():
@@ -88,6 +110,79 @@ def test_tick_processes_received_jobs_and_computes_their_diff(tmp_path):
     summary = jobs.get_diff_summary(job_id)
     assert summary["active_deck_id"] == 203
     assert summary["counts"]["unchanged"] == 1
+
+
+def test_tick_publishes_an_approved_job(tmp_path):
+    import job_runner
+    directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
+    csv_path = tmp_path / "deck.csv"
+    csv_path.write_text(
+        "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+        "1201200,0.001,0.001,12,6,2027-01-01\n", encoding="utf-8")
+    job_id = jobs.create_job(trunk_id=87)
+    jobs.add_file(job_id, role="original", path=str(csv_path), sha256="x" * 64,
+                  size_bytes=10, original_name="deck.csv")
+    job_runner.process_job(job_id)
+    jobs.update_job_fields(job_id, deck_type="full",
+                           requested_deck_name="BTCL TNT 2027-01-01",
+                           approved_by="admin", approved_at="2026-12-15T11:00:00Z")
+    jobs.transition(job_id, "approved", action="approved", actor="admin")
+    portal = FakePortal()
+
+    report = daemon.tick(portal_factory=lambda: portal, now="2026-12-15T12:00:00Z")
+
+    assert report["publishes"] == [{"id": job_id, "status": "uploaded"}]
+    assert jobs.get_job(job_id)["status"] == "uploaded"
+    assert portal.created_decks == [{"name": "BTCL TNT 2027-01-01",
+                                     "lrn_billing": True}]
+    assert len(portal.uploaded_rates) == 1
+
+
+def test_tick_activates_a_job_linked_to_the_assignment():
+    directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(status="scheduled", trunk_id=87)
+    jobs.update_job_fields(job_id, requested_deck_name="D", switch_deck_id=412)
+    assignments.schedule(job_id=job_id, deck_id=412, deck_name="D", trunk_id=87,
+                         trunk_name="BTCL TNT TRUNK", run_at="2026-12-01T00:00:00Z")
+    portal = FakePortal()
+
+    report = daemon.tick(portal_factory=lambda: portal, now="2026-12-02T00:00:00Z")
+
+    assert report["assignments"][0]["status"] == assignments.DONE
+    job = jobs.get_job(job_id)
+    assert job["status"] == "active"
+    assert job["previous_deck_id"] == 203
+    assert jobs.events_for(job_id)[-1]["action"] == "activated"
+
+
+def test_rollback_command_rolls_back_a_linked_job():
+    directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(status="active", trunk_id=87)
+    jobs.update_job_fields(job_id, requested_deck_name="D", switch_deck_id=412,
+                           previous_deck_id=203)
+    aid = assignments.schedule(job_id=job_id, deck_id=412, deck_name="D",
+                               trunk_id=87, trunk_name="BTCL TNT TRUNK",
+                               run_at="2026-12-01T00:00:00Z")
+    conn = assignments.connect()
+    try:
+        assignments.set_previous_deck(aid, 203, conn=conn)
+        assignments.claim(aid, "2026-12-01T00:00:00Z", conn=conn, trunk_id=87)
+        assignments.finish(aid, assignments.DONE, conn=conn)
+    finally:
+        conn.close()
+    portal = FakePortal()
+    portal.trunk_state = {**portal.trunk_state, "rate_deck_id": 412}
+    commands.enqueue("rollback", job_id=job_id,
+                     payload={"job_id": job_id, "reason": "bad rates"},
+                     requested_by="admin")
+
+    report = daemon.tick(portal_factory=lambda: portal, now="2026-12-15T10:00:00Z")
+
+    assert report["commands"][0]["status"] == commands.DONE
+    assert jobs.get_job(job_id)["status"] == "rolled_back"
+    assert portal.assigned == [(87, 203)]
+    event = jobs.events_for(job_id)[-1]
+    assert event["action"] == "rolled_back" and event["actor"] == "admin"
 
 
 def test_tick_runs_due_assignments():

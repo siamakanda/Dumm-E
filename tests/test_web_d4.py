@@ -1,0 +1,383 @@
+"""D4 approve/reject panel, approval rules, state guards, status polling states."""
+import pathlib
+import re
+import sys
+
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+
+import config
+import diff_runner
+import directory
+import job_runner
+import jobs
+from webapp import security
+from webapp.app import create_app
+
+PASSWORD_HASH = security.hash_password("s3cret")
+TOKEN_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
+
+GOOD_CSV = (
+    "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+    "1201200,0.001,0.001,12,6,2027-01-01\n"
+    "1201201,0.002,0.002,12,6,2027-01-01\n"
+)
+WARN_CSV = (
+    "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+    "555,0.001,0.001,12,6,2027-01-01\n"
+)
+ERR_CSV = (
+    "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+    "1201200,0.001,0.001,12,6,2027-01-01\n"
+    "1201200,0.002,0.002,12,6,2027-01-01\n"
+)
+NODATE_CSV = (
+    "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n"
+    "1201200,0.001,0.001,12,6\n"
+)
+
+
+class _DirPortal:
+    def list_carriers(self):
+        return [{"id": 59, "name": "BTCL Test Carrier"}]
+
+    def list_trunks(self):
+        return [{"id": 87, "carrier_id": 59, "name": "BTCL TNT TRUNK",
+                 "rate_deck_id": 203}]
+
+
+class _EmptyActive:
+    def get_trunk_active_deck_id(self, trunk_id):
+        return None
+
+    def get_deck_rows(self, deck_id):
+        return []
+
+
+class _ErrorActive:
+    def get_trunk_active_deck_id(self, trunk_id):
+        raise RuntimeError("portal down")
+
+    def get_deck_rows(self, deck_id):
+        raise RuntimeError("portal down")
+
+
+@pytest.fixture
+def app(monkeypatch):
+    monkeypatch.setattr(config, "WEB_USERNAME", "admin")
+    monkeypatch.setattr(config, "WEB_PASSWORD_HASH", PASSWORD_HASH)
+    monkeypatch.setattr(config, "WEB_SECRET_KEY", "test-secret-key")
+    monkeypatch.setattr(config, "WEB_COOKIE_SECURE", False)
+    monkeypatch.setattr(security, "login_throttle", security.LoginThrottle())
+    return create_app()
+
+
+@pytest.fixture
+def client(app):
+    return TestClient(app, follow_redirects=False)
+
+
+def _token(html: str) -> str:
+    match = TOKEN_RE.search(html)
+    assert match, "no csrf_token field in the page"
+    return match.group(1)
+
+
+def _login(client) -> None:
+    page = client.get("/login")
+    response = client.post("/login", data={
+        "username": "admin", "password": "s3cret", "csrf_token": _token(page.text)})
+    assert response.status_code == 303
+
+
+def _make_job(tmp_path, csv_text=GOOD_CSV, *, confirmed=1, diff_error=False,
+              compute_diff=True):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(trunk_id=87)
+    path = tmp_path / "deck.csv"
+    path.write_text(csv_text, encoding="utf-8")
+    jobs.add_file(job_id, role="original", path=str(path), sha256="x" * 64,
+                  size_bytes=len(csv_text), original_name="deck.csv")
+    job_runner.process_job(job_id)
+    jobs.update_job_fields(job_id, billing_cycle_confirmed=confirmed)
+    if compute_diff:
+        portal = _ErrorActive() if diff_error else _EmptyActive()
+        diff_runner.compute_diff(portal, job_id, now="2026-12-15T12:00:00Z")
+    return job_id
+
+
+def _approve(client, job_id, *, deck_type="full", extra=None):
+    page = client.get(f"/jobs/{job_id}")
+    data = {"csrf_token": _token(page.text)}
+    if deck_type is not None:
+        data["deck_type"] = deck_type
+    if extra:
+        data.update(extra)
+    return client.post(f"/jobs/{job_id}/approve", data=data)
+
+
+def _warning_ids(job_id):
+    return [f["id"] for f in jobs.list_findings(job_id) if f["severity"] == "warn"]
+
+
+# --- approve panel ----------------------------------------------------------
+
+def test_approve_panel_renders_on_ready_job(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}")
+
+    html = page.text
+    assert "Review &amp; approve" in html
+    assert 'value="full"' in html and 'value="delta"' in html
+    assert "Full replacement" in html and "Delta (partial changes)" in html
+    assert "Create deck" in html and "BTCL TNT 01/01/2027" in html
+    assert "BTCL TNT TRUNK" in html and "2 rows, LRN billing ON" in html
+    assert "Reject" in html
+
+
+def test_approve_panel_hidden_when_not_ready(client):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(status="approved", trunk_id=87)
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}").text
+
+    assert "Review &amp; approve" not in html
+    assert 'name="deck_type"' not in html
+
+
+def test_approve_blockers_are_shown(client, tmp_path):
+    job_id = _make_job(tmp_path, ERR_CSV)
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}").text
+
+    assert "Approval is blocked" in html
+    assert "Fix the validation errors" in html
+
+
+# --- approve happy path -----------------------------------------------------
+
+def test_approve_full_saves_fields_and_audit(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+
+    response = _approve(client, job_id, deck_type="full")
+
+    assert response.status_code == 303
+    job = jobs.get_job(job_id)
+    assert job["status"] == "approved"
+    assert job["deck_type"] == "full"
+    assert job["requested_deck_name"] == "BTCL TNT 01/01/2027"
+    assert job["approved_by"] == "admin"
+    assert job["approved_at"]
+    event = jobs.events_for(job_id)[-1]
+    assert event["action"] == "approved" and event["actor"] == "admin"
+    assert '"deck_type": "full"' in event["details_json"]
+
+
+def test_approve_delta_is_recorded(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+
+    assert _approve(client, job_id, deck_type="delta").status_code == 303
+    assert jobs.get_job(job_id)["deck_type"] == "delta"
+
+
+def test_approve_requires_a_deck_type(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+
+    response = _approve(client, job_id, deck_type=None)
+
+    assert response.status_code == 400
+    assert "Choose a deck type" in response.text
+    assert jobs.get_job(job_id)["status"] == "ready_for_review"
+
+
+def test_approve_blocked_by_validation_errors(client, tmp_path):
+    job_id = _make_job(tmp_path, ERR_CSV)
+    _login(client)
+
+    response = _approve(client, job_id)
+
+    assert response.status_code == 400
+    assert "validation errors" in response.text
+    assert jobs.get_job(job_id)["status"] == "ready_for_review"
+
+
+def test_approve_requires_every_warning_acknowledged(client, tmp_path):
+    job_id = _make_job(tmp_path, WARN_CSV)
+    warning_ids = _warning_ids(job_id)
+    assert warning_ids
+    _login(client)
+
+    blocked = _approve(client, job_id)
+    assert blocked.status_code == 400
+    assert "Acknowledge all" in blocked.text
+    assert jobs.get_job(job_id)["status"] == "ready_for_review"
+
+    acked = _approve(client, job_id,
+                     extra={f"ack_{warning_ids[0]}": "1"})
+    assert acked.status_code == 303
+    assert jobs.get_job(job_id)["status"] == "approved"
+    finding = next(f for f in jobs.list_findings(job_id) if f["id"] == warning_ids[0])
+    assert finding["acknowledged_by"] == "admin" and finding["acknowledged_at"]
+
+
+def test_approve_requires_billing_cycle_confirmation(client, tmp_path):
+    job_id = _make_job(tmp_path, confirmed=0)
+    _login(client)
+
+    blocked = _approve(client, job_id)
+    assert blocked.status_code == 400
+    assert "Confirm the billing cycle" in blocked.text
+    assert jobs.get_job(job_id)["status"] == "ready_for_review"
+
+    jobs.update_job_fields(job_id, billing_cycle_confirmed=1)
+    assert _approve(client, job_id).status_code == 303
+
+
+def test_approve_blocked_when_diff_is_unavailable(client, tmp_path):
+    job_id = _make_job(tmp_path, diff_error=True)
+    _login(client)
+
+    assert "Rate diff against the active deck is unavailable" in client.get(
+        f"/jobs/{job_id}").text
+    response = _approve(client, job_id)
+    assert response.status_code == 400
+    assert "unavailable" in response.text
+    assert jobs.get_job(job_id)["status"] == "ready_for_review"
+
+
+def test_approve_blocked_when_diff_has_not_been_computed(client, tmp_path):
+    job_id = _make_job(tmp_path, compute_diff=False)
+    _login(client)
+
+    response = _approve(client, job_id)
+
+    assert response.status_code == 400
+    assert "Rate diff against the active deck is unavailable" in response.text
+
+
+def test_approve_requires_delta_warning_acknowledgement(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    jobs.save_diff(job_id, {
+        "active_deck_id": 7,
+        "counts": {"new": 2, "removed": 0, "increase": 0, "decrease": 0, "unchanged": 0,
+                   "prefix_count": 2, "active_prefix_count": 10},
+        "avg_change_pct": None, "billing_terms_changed": 0,
+        "computed_at": "2026-12-15T12:00:00Z"}, [
+        {"prefix": "1201200", "change": "new", "new_inter": "0.001"}])
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}")
+    assert 'name="ack_delta_full"' in page.text
+    blocked = _approve(client, job_id)
+    assert blocked.status_code == 400
+    assert "Full-vs-Delta warning" in blocked.text
+    assert jobs.get_job(job_id)["status"] == "ready_for_review"
+
+    acked = _approve(client, job_id, extra={"ack_delta_full": "1"})
+    assert acked.status_code == 303
+    assert jobs.get_job(job_id)["status"] == "approved"
+
+
+def test_approve_blocked_without_an_effective_date(client, tmp_path):
+    job_id = _make_job(tmp_path, NODATE_CSV)
+    warning_ids = _warning_ids(job_id)
+    _login(client)
+
+    response = _approve(client, job_id,
+                        extra={f"ack_{wid}": "1" for wid in warning_ids})
+
+    assert response.status_code == 400
+    assert "effective date" in response.text
+    assert jobs.get_job(job_id)["status"] == "ready_for_review"
+
+
+# --- reject -----------------------------------------------------------------
+
+def test_reject_requires_a_reason(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+    token = _token(client.get(f"/jobs/{job_id}").text)
+
+    response = client.post(f"/jobs/{job_id}/reject",
+                           data={"csrf_token": token, "reason": "  "})
+
+    assert response.status_code == 400
+    assert "reason is required" in response.text
+    assert jobs.get_job(job_id)["status"] == "ready_for_review"
+
+
+def test_reject_marks_the_job_failed_with_the_reason(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+    token = _token(client.get(f"/jobs/{job_id}").text)
+
+    response = client.post(f"/jobs/{job_id}/reject",
+                           data={"csrf_token": token, "reason": "wrong rates"})
+
+    assert response.status_code == 303
+    job = jobs.get_job(job_id)
+    assert job["status"] == "failed"
+    assert job["failure_reason"] == "Rejected: wrong rates"
+    event = jobs.events_for(job_id)[-1]
+    assert event["action"] == "rejected" and event["actor"] == "admin"
+
+
+# --- state guards + CSRF ----------------------------------------------------
+
+def test_approve_and_reject_reject_invalid_statuses(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+    assert _approve(client, job_id).status_code == 303
+
+    again = _approve(client, job_id)
+    assert again.status_code == 409
+    assert "cannot be approved" in again.text
+
+    token = _token(client.get("/queue").text)
+    rejected = client.post(f"/jobs/{job_id}/reject",
+                           data={"csrf_token": token, "reason": "x"})
+    assert rejected.status_code == 409
+    assert "cannot be rejected" in rejected.text
+
+
+def test_approve_rejects_a_needs_input_job(client):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(status="needs_input", trunk_id=87)
+    _login(client)
+    token = _token(client.get(f"/jobs/{job_id}").text)
+
+    response = client.post(f"/jobs/{job_id}/approve",
+                           data={"csrf_token": token, "deck_type": "full"})
+
+    assert response.status_code == 409
+
+
+def test_approve_and_reject_require_csrf(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+
+    assert client.post(f"/jobs/{job_id}/approve",
+                       data={"deck_type": "full"}).status_code == 403
+    assert client.post(f"/jobs/{job_id}/reject",
+                       data={"reason": "x"}).status_code == 403
+
+
+# --- polling states ---------------------------------------------------------
+
+def test_status_partial_polls_approved_and_stops_when_uploaded(client):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    approved = jobs.create_job(status="approved", trunk_id=87)
+    uploaded = jobs.create_job(status="uploaded", trunk_id=87)
+    _login(client)
+
+    assert client.get(f"/jobs/{approved}/partial/status").status_code == 200
+    assert client.get(f"/jobs/{uploaded}/partial/status").status_code == 286

@@ -232,6 +232,23 @@ def replace_findings(job_id: int, findings: list[dict], *,
             )
 
 
+def mark_warnings_acknowledged(job_id: int, finding_ids, *, actor: str,
+                               now: str | None = None,
+                               conn: sqlite3.Connection | None = None) -> int:
+    """Stamp acknowledged_by/at on the listed warning findings of a job."""
+    ids = [int(value) for value in (finding_ids or [])]
+    if not ids:
+        return 0
+    stamp = now or db.now_utc()
+    placeholders = ",".join("?" * len(ids))
+    with _conn(conn) as active, active:
+        cur = active.execute(
+            f"UPDATE job_validation_findings SET acknowledged_by=?, acknowledged_at=?"
+            f" WHERE job_id=? AND severity='warn' AND id IN ({placeholders})",
+            [actor, stamp, job_id, *ids])
+        return int(cur.rowcount)
+
+
 def list_findings(job_id: int, *,
                   conn: sqlite3.Connection | None = None) -> list[dict]:
     with _conn(conn) as active:

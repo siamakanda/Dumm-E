@@ -31,12 +31,6 @@
   {% endif %}
 </section>
 
-{% if errors %}
-  <div role="alert" class="error">
-    <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
-  </div>
-{% endif %}
-
 <section class="card">
   <h2>Edit fields</h2>
   <form method="post" action="/jobs/{{ job.id }}/understood" class="stack">

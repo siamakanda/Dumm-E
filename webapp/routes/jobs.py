@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import csv
+import datetime as dt
 import io
 import json
 import math
+import re
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -12,6 +14,9 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import (FileResponse, HTMLResponse, RedirectResponse,
                                Response)
 
+import approvals
+import assignments
+import commands
 import config
 import csvsafe
 import dates
@@ -24,8 +29,8 @@ from webapp.deps import csrf_protect, render
 
 router = APIRouter()
 
-STOP_POLLING = {"ready_for_review", "needs_input", "scheduled", "active", "failed",
-                "rolled_back"}
+STOP_POLLING = {"ready_for_review", "needs_input", "uploaded", "scheduled", "active",
+                "failed", "rolled_back"}
 DIFF_PAGE_SIZE = 100
 DIFF_CHANGES = (("all", "All"), ("new", "New"), ("removed", "Removed"),
                 ("increase", "Increase"), ("decrease", "Decrease"))
@@ -39,6 +44,46 @@ def _job_or_404(job_id: int, conn) -> dict:
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
+
+
+def _parse_schedule(date_text, time_text) -> dt.datetime:
+    day = dates.to_date(date_text)
+    if day is None:
+        raise ValueError("activation date must be a valid date (YYYY-MM-DD)")
+    raw_time = str(time_text or "").strip() or "00:00"
+    match = re.fullmatch(r"(\d{1,2}):(\d{2})", raw_time)
+    if not match:
+        raise ValueError("activation time must look like HH:MM (UTC)")
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if not (0 <= hour < 24 and 0 <= minute < 60):
+        raise ValueError("activation time must look like HH:MM (UTC)")
+    return dt.datetime(day.year, day.month, day.day, hour, minute,
+                       tzinfo=dt.timezone.utc)
+
+
+def _human_delta(delta: dt.timedelta) -> str:
+    minutes = int(delta.total_seconds()) // 60
+    hours, minutes = divmod(minutes, 60)
+    days, hours = divmod(hours, 24)
+    if days:
+        return f"in {days} d {hours} h"
+    if hours:
+        return f"in {hours} h {minutes} m"
+    return f"in {minutes} m"
+
+
+def _schedule_echo(date_text, time_text, now=None):
+    now_moment = now or dt.datetime.now(dt.timezone.utc)
+    try:
+        moment = _parse_schedule(date_text, time_text)
+    except ValueError as exc:
+        return str(exc), None
+    iso = moment.strftime(config.UTC_FORMAT)
+    delta = moment - now_moment
+    if delta.total_seconds() < 120:
+        return (f"Will activate at {iso} (must be at least 2 minutes in the future)",
+                moment)
+    return f"Will activate at {iso} ({_human_delta(delta)})", moment
 
 
 def _extracted(job: dict) -> list[dict]:
@@ -94,13 +139,56 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood") -> dic
         trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
                  if job.get("trunk_id") is not None else None)
         trunks = directory.list_trunks(conn=conn)
+        diff_summary = jobs.get_diff_summary(job_id, conn=conn)
     finally:
         conn.close()
+    warnings = [f for f in findings if f["severity"] == "warn"]
+    error_findings = [f for f in findings if f["severity"] == "error"]
+    trunk_id = job.get("trunk_id")
+    try:
+        pending_on_trunk = (assignments.pending_for_trunk(int(trunk_id))
+                            if trunk_id is not None else [])
+    except Exception:  # noqa: BLE001 - panel must render even if the queue is locked
+        pending_on_trunk = []
+    try:
+        own_assignments = [row for row in assignments.list_all()
+                           if row.get("job_id") == job_id]
+    except Exception:  # noqa: BLE001
+        own_assignments = []
+    active_own = [row for row in own_assignments
+                  if row["status"] in (assignments.PENDING, assignments.RUNNING)]
+    job_assignment = (max(active_own or own_assignments, key=lambda row: row["id"])
+                      if (active_own or own_assignments) else None)
+    try:
+        rollback_cmds = [
+            row for row in commands.list_all()
+            if row["kind"] == "rollback" and row.get("job_id") == job_id
+            and row["status"] in (commands.PENDING, commands.RUNNING)]
+    except Exception:  # noqa: BLE001
+        rollback_cmds = []
+    rollback_pending = rollback_cmds[-1] if rollback_cmds else None
+    now_moment = dt.datetime.now(dt.timezone.utc)
+    default_date = job.get("effective_date") or now_moment.strftime("%Y-%m-%d")
+    default_time = "00:00"
+    echo_text, _ = _schedule_echo(default_date, default_time, now_moment)
     return {
         "job": job, "files": files, "findings": findings, "events": events,
         "trunk": trunk, "trunks": trunks, "extracted": _extracted(job),
         "steps": _steps(job, files), "active_tab": active_tab,
         "retryable": job["status"] == "failed", "errors": errors or [],
+        "diff_summary": diff_summary, "warnings": warnings,
+        "error_findings": error_findings,
+        "deck_name": approvals.deck_name_for(job, trunk),
+        "approve_blockers": approvals.checklist(job, findings, diff_summary,
+                                                trunk=trunk),
+        "delta_ack_required": approvals.delta_full_warning(diff_summary),
+        "pending_for_trunk": pending_on_trunk,
+        "job_assignment": job_assignment,
+        "rollback_pending": rollback_pending,
+        "now_utc": now_moment.strftime(config.UTC_FORMAT),
+        "default_date": default_date,
+        "default_time": default_time,
+        "schedule_echo": echo_text,
     }
 
 
@@ -218,6 +306,226 @@ def job_understood_save(
     finally:
         conn.close()
     return RedirectResponse(f"/jobs/{job_id}/understood", status_code=303)
+
+
+@router.post("/jobs/{job_id}/approve", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+async def job_approve(request: Request, job_id: int,
+                      deck_type: str = Form("")) -> HTMLResponse:
+    user = request.session.get("user") or "operator"
+    form = await request.form()
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if job["status"] != "ready_for_review":
+            raise HTTPException(
+                status_code=409,
+                detail=f"job is {job['status']} and cannot be approved")
+        findings = jobs.list_findings(job_id, conn=conn)
+        diff_summary = jobs.get_diff_summary(job_id, conn=conn)
+        trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
+                 if job.get("trunk_id") is not None else None)
+        deck_name = approvals.deck_name_for(job, trunk)
+        errors = approvals.checklist(job, findings, diff_summary, trunk=trunk)
+        choice = str(deck_type or "").strip()
+        if choice not in ("full", "delta"):
+            errors.insert(0, "Choose a deck type (full replacement or delta).")
+        warnings = [f for f in findings if f["severity"] == "warn"]
+        acknowledged = [
+            int(f["id"]) for f in warnings
+            if str(form.get(f"ack_{f['id']}") or "").strip().lower()
+            in ("1", "on", "true", "yes")
+        ]
+        missing = [f for f in warnings if int(f["id"]) not in acknowledged]
+        if missing:
+            errors.append(
+                f"Acknowledge all {len(warnings)} warning(s) before approving "
+                f"({len(missing)} remaining).")
+        delta_warning = approvals.delta_full_warning(diff_summary)
+        delta_ack = str(form.get("ack_delta_full") or "").strip().lower() in (
+            "1", "on", "true", "yes")
+        if delta_warning and not delta_ack:
+            errors.append("Acknowledge the Full-vs-Delta warning before approving.")
+        if errors:
+            return _render_understood(request, job_id, errors=errors, status_code=400)
+        now = db.now_utc()
+        jobs.update_job_fields(
+            job_id, conn=conn, deck_type=choice, requested_deck_name=deck_name,
+            approved_by=user, approved_at=now)
+        jobs.mark_warnings_acknowledged(job_id, acknowledged, actor=user, now=now,
+                                        conn=conn)
+        jobs.transition(job_id, "approved", action="approved", actor=user,
+                        details={"deck_type": choice, "deck_name": deck_name,
+                                 "warnings_acknowledged": acknowledged,
+                                 "delta_acknowledged": bool(delta_warning)},
+                        conn=conn)
+    finally:
+        conn.close()
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+
+
+@router.post("/jobs/{job_id}/reject", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+def job_reject(request: Request, job_id: int,
+               reason: str = Form("")) -> HTMLResponse:
+    user = request.session.get("user") or "operator"
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if job["status"] not in ("ready_for_review", "needs_input"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"job is {job['status']} and cannot be rejected")
+        text = str(reason or "").strip()
+        if not text:
+            return _render_understood(
+                request, job_id,
+                errors=["A reason is required to reject a job."], status_code=400)
+        jobs.transition(job_id, "failed", action="rejected", actor=user,
+                        failure_reason=f"Rejected: {text}",
+                        details={"reason": text}, conn=conn)
+    finally:
+        conn.close()
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+
+
+@router.get("/jobs/{job_id}/partial/schedule-echo", response_class=HTMLResponse)
+def schedule_echo(request: Request, job_id: int) -> HTMLResponse:
+    conn = db.connect()
+    try:
+        _job_or_404(job_id, conn)
+    finally:
+        conn.close()
+    text, moment = _schedule_echo(request.query_params.get("activate_date", ""),
+                                  request.query_params.get("activate_time", ""))
+    return render(request, "jobs/_schedule_echo.html",
+                  {"echo_text": text, "echo_ok": moment is not None})
+
+
+@router.post("/jobs/{job_id}/schedule", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+def job_schedule(request: Request, job_id: int, activate_date: str = Form(""),
+                 activate_time: str = Form(""),
+                 replace_existing: str = Form("")) -> HTMLResponse:
+    user = request.session.get("user") or "operator"
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if job["status"] not in ("uploaded", "scheduled"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"job is {job['status']} and cannot be scheduled")
+        trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
+                 if job.get("trunk_id") is not None else None)
+        if job.get("switch_deck_id") is None or trunk is None:
+            raise HTTPException(status_code=409,
+                                detail="job has no uploaded deck/trunk to schedule")
+        try:
+            moment = _parse_schedule(activate_date, activate_time)
+        except ValueError as exc:
+            return _render_understood(request, job_id, errors=[str(exc)],
+                                      status_code=400)
+        now_moment = dt.datetime.now(dt.timezone.utc)
+        if moment < now_moment + dt.timedelta(minutes=2):
+            return _render_understood(
+                request, job_id,
+                errors=["activation time must be at least 2 minutes in the future (UTC)"],
+                status_code=400)
+        run_at = moment.strftime(config.UTC_FORMAT)
+        replace = str(replace_existing).strip().lower() in ("1", "on", "true", "yes")
+        deck_name = (job.get("requested_deck_name")
+                     or approvals.deck_name_for(job, trunk) or "")
+        try:
+            assignment_id, cancelled = assignments.schedule_job(
+                job_id=job_id, deck_id=int(job["switch_deck_id"]),
+                deck_name=deck_name, trunk_id=int(trunk["id"]),
+                trunk_name=trunk["name"], run_at=run_at, replace=replace,
+                now=now_moment.strftime(config.UTC_FORMAT))
+        except ValueError as exc:
+            return _render_understood(request, job_id, errors=[str(exc)],
+                                      status_code=400)
+        for row in cancelled:
+            old_job_id = row.get("job_id")
+            if old_job_id and int(old_job_id) != job_id:
+                old = jobs.get_job(int(old_job_id), conn=conn)
+                if old and old["status"] == "scheduled":
+                    jobs.transition(int(old_job_id), "uploaded",
+                                    action="schedule_replaced", actor=user,
+                                    details={"replaced_by_job": job_id}, conn=conn)
+        if job["status"] == "uploaded":
+            jobs.transition(
+                job_id, "scheduled", action="scheduled", actor=user,
+                details={"assignment_id": assignment_id, "run_at": run_at}, conn=conn)
+        else:
+            jobs.log_event(job_id, "schedule_replaced", actor=user,
+                           details={"assignment_id": assignment_id, "run_at": run_at},
+                           from_status="scheduled", to_status="scheduled", conn=conn)
+    finally:
+        conn.close()
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+
+
+@router.post("/jobs/{job_id}/schedule/cancel",
+             dependencies=[Depends(csrf_protect)])
+def job_schedule_cancel(request: Request, job_id: int) -> RedirectResponse:
+    user = request.session.get("user") or "operator"
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if job["status"] != "scheduled":
+            raise HTTPException(
+                status_code=409,
+                detail=f"job is {job['status']} and has no pending schedule")
+        rows = [row for row in assignments.list_all()
+                if row.get("job_id") == job_id
+                and row["status"] == assignments.PENDING]
+        if not rows:
+            raise HTTPException(status_code=409,
+                                detail="no pending schedule for this job")
+        target = max(rows, key=lambda row: row["id"])
+        if not assignments.cancel(int(target["id"])):
+            raise HTTPException(status_code=409,
+                                detail="the schedule is already running or finished")
+        jobs.transition(job_id, "uploaded", action="schedule_cancelled", actor=user,
+                        details={"assignment_id": int(target["id"])}, conn=conn)
+    finally:
+        conn.close()
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+
+
+@router.post("/jobs/{job_id}/rollback", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+def job_rollback(request: Request, job_id: int, reason: str = Form(""),
+                 confirm: str = Form("")) -> HTMLResponse:
+    user = request.session.get("user") or "operator"
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if job["status"] != "active":
+            raise HTTPException(
+                status_code=409,
+                detail=f"job is {job['status']} and cannot be rolled back")
+        existing = [
+            row for row in commands.list_all()
+            if row["kind"] == "rollback" and row.get("job_id") == job_id
+            and row["status"] in (commands.PENDING, commands.RUNNING)]
+        if existing:
+            raise HTTPException(status_code=409,
+                                detail="a rollback is already requested for this job")
+        errors: list[str] = []
+        text = str(reason or "").strip()
+        if not text:
+            errors.append("A reason is required for rollback.")
+        if str(confirm or "").strip() != "ROLLBACK":
+            errors.append("Type ROLLBACK to confirm.")
+        if errors:
+            return _render_understood(request, job_id, errors=errors, status_code=400)
+        commands.enqueue("rollback", job_id=job_id,
+                         payload={"job_id": job_id, "reason": text},
+                         requested_by=user)
+    finally:
+        conn.close()
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
 @router.get("/jobs/{job_id}/preview", response_class=HTMLResponse)

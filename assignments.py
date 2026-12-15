@@ -22,11 +22,12 @@ _UTC_FORMAT = config.UTC_FORMAT
 
 # Bumped whenever _migrate gains a step. Stored in PRAGMA user_version so a database is only
 # touched when it is actually behind - see _migrate for why that matters.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS assignments (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id           INTEGER,
     deck_id          INTEGER NOT NULL,
     deck_name        TEXT,
     trunk_id         INTEGER NOT NULL,
@@ -111,6 +112,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
                      " WHERE previous_deck_id IS NOT NULL")
     if "rolled_back_at" not in columns:
         conn.execute("ALTER TABLE assignments ADD COLUMN rolled_back_at TEXT")
+    if "job_id" not in columns:
+        conn.execute("ALTER TABLE assignments ADD COLUMN job_id INTEGER")
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -121,6 +124,7 @@ def schedule(
     trunk_id: int,
     trunk_name: str,
     run_at: str,
+    job_id: int | None = None,
     previous_deck_id: int | None = None,
     created_at: str | None = None,
     check_active: bool = False,
@@ -146,11 +150,11 @@ def schedule(
                     f"{blocked['run_at']} - cancel or reschedule that job first")
         active.execute(
             "INSERT INTO assignments"
-            " (deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,"
+            " (job_id, deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,"
             "  status, attempts, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)"
             " ON CONFLICT(deck_id, trunk_id, run_at) DO NOTHING",
-            (deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,
+            (job_id, deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,
              PENDING, stamp, stamp),
         )
         row = active.execute(
@@ -160,11 +164,84 @@ def schedule(
         if row["status"] in (FAILED, CANCELLED):
             active.execute(
                 "UPDATE assignments SET status=?, attempts=0, last_error=NULL,"
-                " next_attempt_at=NULL, previous_deck_id=COALESCE(?, previous_deck_id),"
+                " next_attempt_at=NULL, job_id=COALESCE(?, job_id),"
+                " previous_deck_id=COALESCE(?, previous_deck_id),"
                 " updated_at=? WHERE id=?",
-                (PENDING, previous_deck_id, stamp, row["id"]),
+                (PENDING, job_id, previous_deck_id, stamp, row["id"]),
             )
         return int(row["id"])
+
+
+def pending_for_trunk(trunk_id: int, *,
+                      conn: sqlite3.Connection | None = None) -> list[dict[str, Any]]:
+    """Every pending assignment on a trunk (soonest first)."""
+    with _session(conn) as active:
+        rows = active.execute(
+            "SELECT * FROM assignments WHERE trunk_id=? AND status=? ORDER BY run_at, id",
+            (trunk_id, PENDING)).fetchall()
+        return [dict(row) for row in rows]
+
+
+def schedule_job(
+    *,
+    job_id: int,
+    deck_id: int,
+    deck_name: str,
+    trunk_id: int,
+    trunk_name: str,
+    run_at: str,
+    replace: bool = False,
+    previous_deck_id: int | None = None,
+    now: str | None = None,
+    conn: sqlite3.Connection | None = None,
+) -> tuple[int, list[dict[str, Any]]]:
+    """Schedule a job's deck; returns ``(assignment_id, cancelled_rows)``.
+
+    With ``replace=False`` any pending job on that trunk blocks the request. With ``replace=True``
+    pending rows on the trunk are cancelled and the new pending row created in one transaction. A
+    running assignment on the trunk always blocks replacement.
+    """
+    stamp = now or now_utc()
+    with _session(conn) as active, active:
+        active_rows = active.execute(
+            "SELECT * FROM assignments WHERE trunk_id=? AND status IN (?, ?)"
+            " ORDER BY run_at, id", (trunk_id, PENDING, RUNNING)).fetchall()
+        if any(row["status"] == RUNNING for row in active_rows):
+            raise ValueError(f"an assignment is already running on '{trunk_name}'")
+        pending_rows = [dict(row) for row in active_rows]
+        if pending_rows and not replace:
+            first = pending_rows[0]
+            label = f"job #{first['job_id']}" if first.get("job_id") else (first["deck_name"] or "?")
+            raise ValueError(
+                f"a pending schedule already exists on '{trunk_name}' "
+                f"({label} at {first['run_at']}) - tick Replace existing schedule")
+        cancelled: list[dict[str, Any]] = []
+        for row in pending_rows:
+            active.execute(
+                "UPDATE assignments SET status=?, updated_at=? WHERE id=? AND status=?",
+                (CANCELLED, stamp, row["id"], PENDING))
+            cancelled.append(row)
+        existing = active.execute(
+            "SELECT * FROM assignments WHERE deck_id=? AND trunk_id=? AND run_at=?",
+            (deck_id, trunk_id, run_at)).fetchone()
+        if existing is not None and existing["status"] == DONE:
+            raise ValueError("an assignment for this deck at that time already ran")
+        if existing is not None:
+            active.execute(
+                "UPDATE assignments SET job_id=?, deck_name=?, trunk_name=?, status=?,"
+                " attempts=0, last_error=NULL, next_attempt_at=NULL, previous_deck_id=?,"
+                " updated_at=? WHERE id=?",
+                (job_id, deck_name, trunk_name, PENDING, previous_deck_id, stamp,
+                 existing["id"]))
+            return int(existing["id"]), cancelled
+        cur = active.execute(
+            "INSERT INTO assignments"
+            " (job_id, deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,"
+            "  status, attempts, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+            (job_id, deck_id, deck_name, trunk_id, trunk_name, run_at, previous_deck_id,
+             PENDING, stamp, stamp))
+        return int(cur.lastrowid), cancelled
 
 
 def active_for(deck_id: int, trunk_id: int, *, conn: sqlite3.Connection | None = None

@@ -174,6 +174,10 @@ class Portal:
         """The deck currently assigned to a trunk, or ``None`` when it has none."""
         return self.get_trunk(trunk_id).get("rate_deck_id")
 
+    def get_deck_row_count(self, deck_id: int) -> int:
+        """How many rate rows the switch currently holds for a deck."""
+        return int(self.get_deck(deck_id).get("rate_count") or 0)
+
     def get_deck_rows(self, deck_id: int) -> list[dict]:
         """Every rate row in a deck, for the diff against the trunk's live deck.
 

@@ -5,6 +5,12 @@
 <p><a href="/queue">&larr; Queue</a></p>
 <h1>Job #{{ job.id }} {{ status_badge(job.status) }}</h1>
 
+{% if errors %}
+  <div role="alert" class="error">
+    <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+  </div>
+{% endif %}
+
 <section class="card">
   <dl class="facts">
     <dt>Created</dt><dd>{{ job.created_at | utc }}</dd>
@@ -30,6 +36,18 @@
 </section>
 
 {% include "jobs/_status.html" %}
+
+{% if job.status == 'ready_for_review' %}
+  {% include "jobs/_approve.html" %}
+{% endif %}
+
+{% if job.status in ('uploaded', 'scheduled') %}
+  {% include "jobs/_schedule.html" %}
+{% endif %}
+
+{% if job.status == 'active' %}
+  {% include "jobs/_rollback.html" %}
+{% endif %}
 
 <nav class="tabs" aria-label="Job sections">
   <a href="/jobs/{{ job.id }}/understood" {% if active_tab == 'understood' %}aria-current="page"{% endif %}>Understood</a>

@@ -343,7 +343,8 @@ def test_connect_migrates_an_old_schema(tmp_path):
     assert "next_attempt_at" in columns
     assert "previous_captured" in columns
     assert "rolled_back_at" in columns
-    assert version == 2
+    assert "job_id" in columns
+    assert version == assignments.SCHEMA_VERSION
 
 
 # --- connect() must not write when the schema is already current -----------

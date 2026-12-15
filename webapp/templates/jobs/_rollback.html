@@ -1,0 +1,23 @@
+<section class="card" id="rollback">
+  <h2>Rollback</h2>
+  <p>
+    This will restore deck
+    <strong>{{ ("#" ~ job.previous_deck_id) if job.previous_deck_id is not none else "none" }}</strong>
+    on trunk <strong>{{ trunk.name if trunk else job.trunk_id }}</strong>
+    and move the job to <span class="mono">rolled_back</span>.
+  </p>
+  {% if rollback_pending %}
+    <p class="muted">
+      Rollback requested at {{ rollback_pending.requested_at | utc }} &mdash;
+      waiting for the worker.
+    </p>
+  {% endif %}
+  <form method="post" action="/jobs/{{ job.id }}/rollback" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="rollback-reason">Reason</label>
+    <input id="rollback-reason" name="reason" required>
+    <label for="rollback-confirm">Type ROLLBACK to confirm</label>
+    <input id="rollback-confirm" name="confirm" required placeholder="ROLLBACK">
+    <button type="submit" class="danger-button">Rollback</button>
+  </form>
+</section>

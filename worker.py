@@ -8,8 +8,11 @@ from typing import Any
 
 import assignments
 import config
+import jobs
 from publish import warn_reload_pending
 from ui import console
+
+_UNSET = object()
 
 
 def run_job(portal, job_id: int, *, now: str | None = None) -> dict[str, Any] | None:
@@ -181,6 +184,8 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
                 result.update(status=assignments.FAILED,
                               error="the job was reclaimed by another worker before it finished",
                               will_retry=False)
+            else:
+                _advance_job(job, _UNSET)
         else:
             if not assignments.still_claimed(job["id"], job["attempts"], conn=conn):
                 result.update(status=assignments.FAILED,
@@ -212,6 +217,8 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
                 result.update(status=assignments.FAILED,
                               error="the job was reclaimed by another worker before it finished",
                               will_retry=False)
+            else:
+                _advance_job(job, previous)
     except Exception as exc:  # noqa: BLE001 - a bad job must not stop the others
         retry = job["attempts"] < config.ASSIGN_MAX_ATTEMPTS
         next_attempt_at = None
@@ -225,6 +232,22 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
         result.update(status=assignments.FAILED, error=str(exc), will_retry=retry and recorded)
     _audit(job, result)
     return result
+
+
+def _advance_job(job: dict, previous) -> None:
+    """Move a dashboard job linked to this assignment from scheduled to active."""
+    job_id = job.get("job_id")
+    if not job_id:
+        return
+    try:
+        if previous is not _UNSET:
+            jobs.update_job_fields(int(job_id), previous_deck_id=previous)
+        current = jobs.get_job(int(job_id))
+        if current and current["status"] == "scheduled":
+            jobs.transition(int(job_id), "active", action="activated", actor="system",
+                            details={"deck_id": job.get("deck_id"), "readback": True})
+    except Exception as exc:  # noqa: BLE001 - never fail a completed assignment over this
+        console.warn(f"could not update job {job_id} after activation: {exc}")
 
 
 def _require_deck(deck: dict) -> None:

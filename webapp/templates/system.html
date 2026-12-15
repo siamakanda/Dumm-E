@@ -27,4 +27,37 @@
     <dd>{{ info.pending_commands }} pending, {{ info.running_commands }} running</dd>
   </dl>
 </section>
+
+{% if recent_commands %}
+<section class="card">
+  <h2>Recent commands</h2>
+  <div class="table-wrap">
+    <table class="data">
+      <caption>Latest 20 worker commands</caption>
+      <thead>
+        <tr>
+          <th scope="col">ID</th>
+          <th scope="col">Kind</th>
+          <th scope="col">Job</th>
+          <th scope="col">Status</th>
+          <th scope="col">Requested (UTC)</th>
+          <th scope="col">Finished (UTC)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in recent_commands %}
+          <tr>
+            <td class="mono">{{ c.id }}</td>
+            <td>{{ c.kind }}</td>
+            <td class="mono">{{ c.job_id if c.job_id is not none else "—" }}</td>
+            <td>{{ c.status }}</td>
+            <td>{{ c.requested_at | utc }}</td>
+            <td>{{ c.finished_at | utc }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
 {% endblock %}

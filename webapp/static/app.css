@@ -316,3 +316,22 @@ table.data td.mono, table.data th.mono { font-family: ui-monospace, SFMono-Regul
 .chip.selected { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .row-increase td { background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .row-decrease td { background: color-mix(in srgb, var(--info) 10%, transparent); }
+
+/* --- approve panel ------------------------------------------------------ */
+
+.choice {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.choice legend { font-weight: 600; padding: 0 4px; }
+.approve-summary { font-size: 15px; margin: 4px 0; }
+button.danger-button {
+  background: var(--surface);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+#schedule-echo { font-size: 14px; color: var(--muted); }

@@ -17,6 +17,7 @@ import db
 import diff_runner
 import directory
 import health
+import job_publisher
 import job_runner
 import jobs
 import worker
@@ -30,7 +31,7 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
     health.write_heartbeat(stamp)
 
     report: dict = {"heartbeat": stamp, "assignments": [], "commands": [], "jobs": [],
-                    "diffs": []}
+                    "diffs": [], "publishes": []}
 
     for job in jobs.list_jobs(status="received"):
         try:
@@ -47,6 +48,7 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
 
     diff_jobs = [job for job in jobs.list_jobs(status="ready_for_review")
                  if jobs.get_diff_summary(job["id"]) is None]
+    approved_jobs = jobs.list_jobs(status="approved")
 
     conn = assignments.connect()
     try:
@@ -63,7 +65,7 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
     finally:
         cmd_conn.close()
 
-    if not due_jobs and not has_commands and not diff_jobs:
+    if not due_jobs and not has_commands and not diff_jobs and not approved_jobs:
         return report
 
     with portal_factory() as portal:
@@ -83,6 +85,13 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
             except Exception as exc:  # noqa: BLE001 - one bad diff must not stop the tick
                 report["diffs"].append({"id": job["id"], "status": "failed",
                                         "error": str(exc)})
+        for job in approved_jobs:
+            try:
+                status = job_publisher.publish_job(portal, job["id"], now=stamp)
+                report["publishes"].append({"id": job["id"], "status": status})
+            except Exception as exc:  # noqa: BLE001 - one bad publish must not stop the tick
+                report["publishes"].append({"id": job["id"], "status": "failed",
+                                            "error": str(exc)})
     return report
 
 
@@ -97,9 +106,33 @@ def _execute_command(portal, cmd: dict, now: str) -> dict:
             return {"id": cmd["id"], "kind": kind, "status": commands.DONE,
                     "result": result}
         if kind == "rollback":
+            if payload.get("job_id") is not None:
+                job_id = int(payload["job_id"])
+                job = jobs.get_job(job_id)
+                if job is None:
+                    raise ValueError(f"job {job_id} not found")
+                if job["status"] != "active":
+                    raise ValueError(f"job is {job['status']} and cannot be rolled back")
+                assignment_id = _assignment_for_job(job)
+                if assignment_id is None:
+                    raise ValueError("no completed assignment recorded for this job")
+                outcome = worker.rollback_job(portal, assignment_id, now=now)
+                ok = bool(outcome.get("rolled_back"))
+                if ok:
+                    jobs.transition(
+                        job_id, "rolled_back", action="rolled_back",
+                        actor=cmd.get("requested_by") or "operator",
+                        details={"reason": payload.get("reason"),
+                                 "restored_deck_id": outcome.get("restored_deck_id")})
+                    outcome["job_status"] = "rolled_back"
+                commands.finish(cmd["id"], commands.DONE if ok else commands.FAILED,
+                                result=outcome, now=now)
+                return {"id": cmd["id"], "kind": kind,
+                        "status": commands.DONE if ok else commands.FAILED,
+                        "result": outcome}
             assignment_id = payload.get("assignment_id")
             if assignment_id is None:
-                raise ValueError("rollback command needs assignment_id")
+                raise ValueError("rollback command needs assignment_id or job_id")
             outcome = worker.rollback_job(portal, int(assignment_id), now=now)
             ok = bool(outcome.get("rolled_back"))
             commands.finish(cmd["id"], commands.DONE if ok else commands.FAILED,
@@ -116,6 +149,27 @@ def _execute_command(portal, cmd: dict, now: str) -> dict:
             pass
         return {"id": cmd["id"], "kind": kind, "status": commands.FAILED,
                 "result": failure}
+
+
+def _assignment_for_job(job: dict) -> int | None:
+    """The completed, not-yet-rolled-back assignment that activated this job."""
+    candidates = [
+        row for row in assignments.list_all()
+        if row.get("job_id") == job["id"]
+        and row["status"] == assignments.DONE
+        and not row.get("rolled_back_at")
+    ]
+    if not candidates:
+        candidates = [
+            row for row in assignments.list_all()
+            if row.get("deck_id") == job.get("switch_deck_id")
+            and row.get("trunk_id") == job.get("trunk_id")
+            and row["status"] == assignments.DONE
+            and not row.get("rolled_back_at")
+        ]
+    if not candidates:
+        return None
+    return int(max(candidates, key=lambda row: row["id"])["id"])
 
 
 def run_forever(*, interval: int | None = None, portal_factory=Portal,
@@ -159,6 +213,10 @@ def _log_report(report: dict, stamp: str) -> None:
     if diffs_run:
         failed = sum(1 for item in diffs_run if item.get("status") == "failed")
         parts.append(f"{len(diffs_run)} diff(s)" + (f" ({failed} failed)" if failed else ""))
+    publishes = report.get("publishes") or []
+    if publishes:
+        published = sum(1 for item in publishes if item.get("status") == "uploaded")
+        parts.append(f"{published} published")
     commands_run = report.get("commands") or []
     if commands_run:
         ok = sum(1 for item in commands_run if item.get("status") == commands.DONE)
