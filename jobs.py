@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 
 import db
 
@@ -19,7 +20,7 @@ STATUSES = (
 ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
     "received": frozenset({"needs_input", "ready_for_review", "failed"}),
     "needs_input": frozenset({"received", "failed"}),
-    "ready_for_review": frozenset({"needs_input", "approved", "failed"}),
+    "ready_for_review": frozenset({"needs_input", "approved", "failed", "received"}),
     "approved": frozenset({"needs_input", "uploaded", "failed"}),
     "uploaded": frozenset({"scheduled", "failed"}),
     "scheduled": frozenset({"active", "uploaded", "failed"}),
@@ -120,8 +121,10 @@ def transition(
         if to_status not in ALLOWED_TRANSITIONS.get(current, frozenset()):
             raise JobTransitionError(
                 f"job {job_id}: cannot move from {current} to {to_status}")
-        reason = (failure_reason if to_status == "failed"
-                  else None)
+        if to_status in ("failed", "needs_input"):
+            reason = failure_reason if failure_reason is not None else row["failure_reason"]
+        else:
+            reason = None
         active.execute(
             "UPDATE jobs SET status=?, failure_reason=?, updated_at=? WHERE id=?",
             (to_status, reason, stamp, job_id),
@@ -170,6 +173,106 @@ def events_for(job_id: int, *, conn: sqlite3.Connection | None = None) -> list[d
         rows = active.execute(
             "SELECT * FROM job_events WHERE job_id=? ORDER BY id", (job_id,)).fetchall()
         return [dict(row) for row in rows]
+
+
+_MUTABLE_FIELDS = {
+    "trunk_id", "effective_date", "billing_cycle", "billing_cycle_confirmed",
+    "extracted_json", "deck_type", "requested_deck_name", "switch_deck_id",
+    "previous_deck_id", "converted_row_count", "approved_by", "approved_at",
+    "ai_used", "failure_reason",
+}
+
+
+def update_job_fields(job_id: int, *, conn: sqlite3.Connection | None = None,
+                      **fields) -> dict:
+    """Update whitelisted job columns (not the status; use ``transition`` for that)."""
+    updates = {key: value for key, value in fields.items() if key in _MUTABLE_FIELDS}
+    if "extracted_json" in updates and not isinstance(
+            updates["extracted_json"], (str, type(None))):
+        updates["extracted_json"] = json.dumps(updates["extracted_json"])
+    updates["updated_at"] = db.now_utc()
+    columns = ", ".join(f"{name}=?" for name in updates)
+    with _conn(conn) as active, active:
+        cur = active.execute(f"UPDATE jobs SET {columns} WHERE id=?",
+                             [*updates.values(), job_id])
+        if cur.rowcount == 0:
+            raise LookupError(f"job {job_id} not found")
+        row = active.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+        return dict(row)
+
+
+def log_event(job_id: int, action: str, *, actor: str = "system",
+              details: dict | None = None, from_status: str | None = None,
+              to_status: str | None = None,
+              conn: sqlite3.Connection | None = None) -> int:
+    """Append an audit row without changing the job status."""
+    with _conn(conn) as active, active:
+        cur = active.execute(
+            "INSERT INTO job_events"
+            " (job_id, ts, from_status, to_status, action, actor, details_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (job_id, db.now_utc(), from_status, to_status, action, actor,
+             json.dumps(details) if details is not None else None),
+        )
+        return int(cur.lastrowid)
+
+
+def replace_findings(job_id: int, findings: list[dict], *,
+                     conn: sqlite3.Connection | None = None) -> None:
+    """Replace every validation finding for a job (used on each reprocess)."""
+    with _conn(conn) as active, active:
+        active.execute("DELETE FROM job_validation_findings WHERE job_id=?", (job_id,))
+        for finding in findings:
+            active.execute(
+                "INSERT INTO job_validation_findings"
+                " (job_id, file_id, severity, code, message, row_refs_json)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (job_id, finding.get("file_id"), finding["severity"], finding["code"],
+                 finding["message"], json.dumps(finding.get("rows") or [])),
+            )
+
+
+def list_findings(job_id: int, *,
+                  conn: sqlite3.Connection | None = None) -> list[dict]:
+    with _conn(conn) as active:
+        rows = active.execute(
+            "SELECT * FROM job_validation_findings WHERE job_id=? ORDER BY id",
+            (job_id,)).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["rows"] = json.loads(item.get("row_refs_json") or "[]")
+        except ValueError:
+            item["rows"] = []
+        out.append(item)
+    return out
+
+
+def remove_files_by_role(job_id: int, role: str, *,
+                         delete_on_disk: bool = False,
+                         conn: sqlite3.Connection | None = None) -> int:
+    """Delete a job's files for one role (e.g. regenerated converted files)."""
+    with _conn(conn) as active, active:
+        rows = active.execute(
+            "SELECT id, path FROM job_files WHERE job_id=? AND role=?",
+            (job_id, role)).fetchall()
+        ids = [row[0] for row in rows]
+        if ids:
+            placeholders = ",".join("?" * len(ids))
+            active.execute(
+                f"DELETE FROM job_validation_findings WHERE job_id=? AND file_id IN ({placeholders})",
+                [job_id, *ids])
+        cur = active.execute(
+            "DELETE FROM job_files WHERE job_id=? AND role=?", (job_id, role))
+        paths = [row[1] for row in rows]
+    if delete_on_disk:
+        for path in paths:
+            try:
+                Path(path).unlink(missing_ok=True)
+            except OSError:
+                pass
+    return int(cur.rowcount)
 
 
 _ATTENTION_ORDER = (

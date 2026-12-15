@@ -183,7 +183,9 @@ def test_upload_creates_job_and_archives_the_file(client):
     assert f"#{job_id}" in queue_page.text
     detail = client.get(f"/jobs/{job_id}")
     assert detail.status_code == 200
-    assert "deck.csv" in detail.text and "received" in detail.text
+    assert "received" in detail.text
+    files_page = client.get(f"/jobs/{job_id}/files")
+    assert "deck.csv" in files_page.text
 
 
 def test_upload_multiple_files_attach_to_one_job(client):

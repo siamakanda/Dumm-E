@@ -1,0 +1,87 @@
+{% extends "jobs/base.html" %}
+{% block tab_content %}
+<section class="card">
+  <h2>Conversion preview</h2>
+  <dl class="facts">
+    <dt>Rows converted</dt>
+    <dd>{{ job.converted_row_count if job.converted_row_count is not none else "—" }}</dd>
+    <dt>Converted files</dt><dd>{{ converted | length }}</dd>
+    <dt>Billing cycle</dt><dd>{{ job.billing_cycle or "—" }}</dd>
+    <dt>Effective date</dt><dd>{{ job.effective_date or "Not provided" }}</dd>
+  </dl>
+</section>
+
+<section class="card">
+  <h2>Findings</h2>
+  {% if findings %}
+    <ul class="findings">
+      {% for f in findings %}
+        <li class="finding {{ f.severity }}">
+          <span class="badge severity-{{ f.severity }}">{{ f.severity }}</span>
+          <strong>{{ f.code }}</strong>: {{ f.message }}
+          {% if f.rows %}
+            <span class="muted">(rows {{ f.rows[:10] | join(', ') }}{% if f.rows | length > 10 %}, &hellip;{% endif %})</span>
+            <a href="/jobs/{{ job.id }}/preview?file_id={{ f.file_id }}&amp;row={{ f.rows[0] }}">show rows</a>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">No findings.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Preview</h2>
+  {% if converted and preview %}
+    {% if converted | length > 1 %}
+      <form method="get" action="/jobs/{{ job.id }}/preview" class="filter-row">
+        <label for="file_id">Converted file</label>
+        <select id="file_id" name="file_id">
+          {% for f in converted %}
+            <option value="{{ f.id }}" {% if selected and selected.id == f.id %}selected{% endif %}>
+              {{ f.original_name }}
+            </option>
+          {% endfor %}
+        </select>
+        <button type="submit">Show</button>
+      </form>
+    {% endif %}
+    <p class="muted">{{ preview.total }} row(s); page {{ preview.page }} of {{ preview.pages }}</p>
+    <div class="table-wrap">
+      <table class="data preview">
+        <caption>Converted rows</caption>
+        <thead>
+          <tr>
+            <th scope="col">#</th>
+            {% for column in preview.columns %}<th scope="col">{{ column }}</th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in preview.rows %}
+            <tr>
+              <td class="mono">{{ preview.start + loop.index0 }}</td>
+              {% for cell in row %}<td class="mono">{{ cell }}</td>{% endfor %}
+            </tr>
+          {% else %}
+            <tr><td colspan="{{ preview.columns | length + 1 }}" class="muted">No rows.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <nav class="pager" aria-label="Preview pagination">
+      {% if preview.page > 1 %}
+        <a href="/jobs/{{ job.id }}/preview?file_id={{ selected.id }}&amp;page={{ preview.page - 1 }}">Previous</a>
+      {% endif %}
+      <span>Page {{ preview.page }} of {{ preview.pages }}</span>
+      {% if preview.page < preview.pages %}
+        <a href="/jobs/{{ job.id }}/preview?file_id={{ selected.id }}&amp;page={{ preview.page + 1 }}">Next</a>
+      {% endif %}
+    </nav>
+  {% elif not converted %}
+    <p class="muted">Not converted yet &mdash; the worker will convert the uploaded file(s) shortly.</p>
+  {% else %}
+    <p class="muted">No preview available.</p>
+  {% endif %}
+</section>
+{% endblock %}

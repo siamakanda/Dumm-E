@@ -1,0 +1,72 @@
+"""Streamed CSV preview paging (DASHBOARD_PLAN test 9 speed budget)."""
+import pathlib
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+
+import preview
+
+
+def _write(path, header, rows):
+    lines = [",".join(header)]
+    lines.extend(",".join(map(str, row)) for row in rows)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_read_page_slices_rows_and_reports_paging(tmp_path):
+    rows = [(f"120{i:04d}", "0.001", "0.001") for i in range(250)]
+    path = _write(tmp_path / "deck.csv", ("prefix", "inter_rate", "intra_rate"), rows)
+
+    first = preview.read_page(path, page=1, page_size=100)
+    third = preview.read_page(path, page=3, page_size=100)
+
+    assert first["columns"] == ["prefix", "inter_rate", "intra_rate"]
+    assert first["total"] == 250 and first["pages"] == 3
+    assert len(first["rows"]) == 100
+    assert first["rows"][0][0] == "1200000"
+    assert third["start"] == 200 and len(third["rows"]) == 50
+    assert third["rows"][0][0] == "1200200"
+
+
+def test_header_only_file_has_no_rows(tmp_path):
+    path = _write(tmp_path / "empty.csv", ("prefix", "inter_rate"), [])
+
+    page = preview.read_page(path)
+
+    assert page["total"] == 0 and page["rows"] == [] and page["pages"] == 1
+
+
+def test_page_beyond_the_end_is_empty(tmp_path):
+    path = _write(tmp_path / "small.csv", ("prefix",), [("1201200",)])
+
+    page = preview.read_page(path, page=5, page_size=100)
+
+    assert page["rows"] == []
+    assert page["total"] == 1
+
+
+def test_total_hint_avoids_counting_past_the_page(tmp_path):
+    path = _write(tmp_path / "small.csv", ("prefix",), [("1201200",), ("1201201",)])
+
+    page = preview.read_page(path, page=1, page_size=1, total_hint=2)
+
+    assert page["total"] == 2 and page["pages"] == 2 and len(page["rows"]) == 1
+
+
+def test_100k_row_preview_page_is_fast(tmp_path):
+    path = tmp_path / "big.csv"
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("prefix,inter_rate,intra_rate\n")
+        for i in range(100_000):
+            handle.write(f"120{i:04d},0.001,0.001\n")
+
+    start = time.perf_counter()
+    page = preview.read_page(path, page=500, page_size=100, total_hint=100_000)
+    elapsed = time.perf_counter() - start
+
+    assert page["total"] == 100_000
+    assert page["start"] == 49_900
+    assert len(page["rows"]) == 100
+    assert elapsed < 0.3

@@ -16,6 +16,8 @@ import config
 import db
 import directory
 import health
+import job_runner
+import jobs
 import worker
 from portal import Portal
 from ui import console
@@ -26,7 +28,20 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
     stamp = now or db.now_utc()
     health.write_heartbeat(stamp)
 
-    report: dict = {"heartbeat": stamp, "assignments": [], "commands": []}
+    report: dict = {"heartbeat": stamp, "assignments": [], "commands": [], "jobs": []}
+
+    for job in jobs.list_jobs(status="received"):
+        try:
+            new_status = job_runner.process_job(job["id"], now=stamp)
+            report["jobs"].append({"id": job["id"], "status": new_status})
+        except Exception as exc:  # noqa: BLE001 - one bad job must not stop the tick
+            try:
+                jobs.transition(job["id"], "failed", action="process",
+                                failure_reason=str(exc))
+                status = "failed"
+            except Exception:  # noqa: BLE001
+                status = "failed"
+            report["jobs"].append({"id": job["id"], "status": status, "error": str(exc)})
 
     conn = assignments.connect()
     try:
@@ -116,6 +131,11 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
 
 def _log_report(report: dict, stamp: str) -> None:
     parts: list[str] = []
+    jobs_run = report.get("jobs") or []
+    if jobs_run:
+        ok = sum(1 for item in jobs_run if item.get("status") != "failed")
+        bad = len(jobs_run) - ok
+        parts.append(f"{ok} job(s) processed" + (f", {bad} failed" if bad else ""))
     assignments_done = report.get("assignments") or []
     if assignments_done:
         done = sum(1 for item in assignments_done if item.get("status") == assignments.DONE)
@@ -130,6 +150,9 @@ def _log_report(report: dict, stamp: str) -> None:
     if not parts:
         return                       # quiet idle ticks do not spam the log
     console.line(f"{stamp}  ran  {', '.join(parts)}")
+    for item in jobs_run:
+        if item.get("error"):
+            console.line(f"{stamp}    job {item.get('id')} failed: {item.get('error')}")
     for item in assignments_done:
         if item.get("status") != assignments.DONE:
             console.line(f"{stamp}    deck {item.get('deck_id')} -> "

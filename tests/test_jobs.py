@@ -32,8 +32,9 @@ def test_create_job_starts_received_with_an_audit_row(conn):
 
 @pytest.mark.parametrize("current,nxt", [
     ("received", "needs_input"), ("received", "ready_for_review"),
-    ("needs_input", "received"), ("ready_for_review", "approved"),
-    ("approved", "uploaded"), ("uploaded", "scheduled"),
+    ("needs_input", "received"), ("ready_for_review", "received"),
+    ("ready_for_review", "approved"), ("approved", "uploaded"),
+    ("uploaded", "scheduled"),
     ("scheduled", "active"), ("active", "rolled_back"),
     ("failed", "received"), ("failed", "approved"), ("failed", "uploaded"),
 ])

@@ -1,0 +1,35 @@
+{% extends "jobs/base.html" %}
+{% block tab_content %}
+<section class="card">
+  <h2>Files</h2>
+  {% if files %}
+    <div class="table-wrap">
+      <table class="data">
+        <caption>Job files</caption>
+        <thead>
+          <tr>
+            <th scope="col">Role</th>
+            <th scope="col">Name</th>
+            <th scope="col">Size</th>
+            <th scope="col">SHA-256</th>
+            <th scope="col">Download</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in files %}
+            <tr>
+              <td>{{ f.role }}</td>
+              <td>{{ f.original_name or "—" }}</td>
+              <td>{{ f.size_bytes | bytesize }}</td>
+              <td class="mono">{{ f.sha256[:16] }}&hellip;</td>
+              <td><a href="/jobs/{{ job.id }}/files/{{ f.id }}">Download</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">No files attached.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,19 @@
+<section id="job-status" class="card status-panel"
+         hx-get="/jobs/{{ job.id }}/partial/status" hx-trigger="every 5s"
+         hx-swap="outerHTML" aria-live="polite">
+  <h2>Progress</h2>
+  <ol class="steps">
+    {% for step in steps %}
+      <li class="step step-{{ step.state }}">{{ step.label }}</li>
+    {% endfor %}
+  </ol>
+  {% if job.failure_reason %}
+    <p role="alert" class="error">{{ job.failure_reason }}</p>
+  {% endif %}
+  {% if retryable %}
+    <form method="post" action="/jobs/{{ job.id }}/retry" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit">Retry</button>
+    </form>
+  {% endif %}
+</section>

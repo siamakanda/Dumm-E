@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge %}
+{% block title %}Job #{{ job.id }} &mdash; Dumm-E{% endblock %}
+{% block content %}
+<p><a href="/queue">&larr; Queue</a></p>
+<h1>Job #{{ job.id }} {{ status_badge(job.status) }}</h1>
+
+<section class="card">
+  <dl class="facts">
+    <dt>Created</dt><dd>{{ job.created_at | utc }}</dd>
+    <dt>Source</dt><dd>{{ job.source }}</dd>
+    <dt>Trunk</dt>
+    <dd>
+      {% if trunk %}
+        {{ trunk.name }}{% if trunk.carrier_name %} ({{ trunk.carrier_name }}){% endif %}
+      {% else %}
+        {{ job.trunk_id or "—" }}
+      {% endif %}
+    </dd>
+    <dt>Effective date</dt><dd>{{ job.effective_date or "Not provided" }}</dd>
+    <dt>Billing cycle</dt>
+    <dd>
+      {{ job.billing_cycle or "—" }}
+      {% if job.billing_cycle and not job.billing_cycle_confirmed %}
+        <span class="muted">(not confirmed)</span>
+      {% endif %}
+    </dd>
+    <dt>Deck name</dt><dd>{{ job.requested_deck_name or "—" }}</dd>
+  </dl>
+</section>
+
+{% include "jobs/_status.html" %}
+
+<nav class="tabs" aria-label="Job sections">
+  <a href="/jobs/{{ job.id }}/understood" {% if active_tab == 'understood' %}aria-current="page"{% endif %}>Understood</a>
+  <a href="/jobs/{{ job.id }}/preview" {% if active_tab == 'preview' %}aria-current="page"{% endif %}>Preview</a>
+  <a href="/jobs/{{ job.id }}/files" {% if active_tab == 'files' %}aria-current="page"{% endif %}>Files</a>
+  <a href="/jobs/{{ job.id }}/history" {% if active_tab == 'history' %}aria-current="page"{% endif %}>History</a>
+</nav>
+
+{% block tab_content %}{% endblock %}
+{% endblock %}

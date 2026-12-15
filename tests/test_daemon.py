@@ -12,6 +12,7 @@ import commands
 import daemon
 import directory
 import health
+import jobs
 
 
 class FakePortal:
@@ -58,6 +59,25 @@ def test_idle_tick_writes_the_heartbeat_without_opening_the_portal():
     assert health.heartbeat() == "2026-12-15T10:00:00Z"
     assert report["assignments"] == []
     assert report["commands"] == []
+
+
+def test_tick_processes_received_jobs_without_the_portal(tmp_path):
+    directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
+    csv_path = tmp_path / "deck.csv"
+    csv_path.write_text(
+        "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+        "1201200,0.001,0.001,12,6,2027-01-01\n", encoding="utf-8")
+    job_id = jobs.create_job(trunk_id=87)
+    jobs.add_file(job_id, role="original", path=str(csv_path), sha256="x" * 64,
+                  size_bytes=10, original_name="deck.csv")
+
+    def no_portal():
+        raise AssertionError("job processing must not need the portal")
+
+    report = daemon.tick(portal_factory=no_portal, now="2026-12-15T10:00:00Z")
+
+    assert report["jobs"] == [{"id": job_id, "status": "ready_for_review"}]
+    assert jobs.get_job(job_id)["status"] == "ready_for_review"
 
 
 def test_tick_runs_due_assignments():

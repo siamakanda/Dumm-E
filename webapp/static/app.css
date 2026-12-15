@@ -239,3 +239,51 @@ table.data td.mono, table.data th.mono { font-family: ui-monospace, SFMono-Regul
 .dropzone.dragover { border-color: var(--accent); }
 .events { list-style: none; padding: 0; margin: 0; }
 .events li { padding: 4px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+
+/* --- job detail tabs, progress, findings -------------------------------- */
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.tabs a {
+  padding: 8px 14px;
+  text-decoration: none;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.tabs a[aria-current="page"] {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.steps {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.step {
+  font-size: 13px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.step-done { color: var(--ok); border-color: var(--ok); }
+.step-current { color: var(--info); border-color: var(--info); font-weight: 600; }
+.step-failed { color: var(--danger); border-color: var(--danger); font-weight: 600; }
+.step-needs_input { color: var(--warn); border-color: var(--warn); font-weight: 600; }
+
+.findings { list-style: none; padding: 0; margin: 0; }
+.finding { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.badge.severity-error { color: var(--danger); border-color: var(--danger); }
+.badge.severity-warn { color: var(--warn); border-color: var(--warn); }
