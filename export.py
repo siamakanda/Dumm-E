@@ -7,11 +7,11 @@ execute anything.
 from __future__ import annotations
 
 import csv
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import assignments
 import config
+from csvsafe import safe_cell
 from panel import deck_records
 
 ASSIGNMENT_COLUMNS = (
@@ -20,7 +20,6 @@ ASSIGNMENT_COLUMNS = (
     "updated_at",
 )
 DECK_COLUMNS = ("id", "name", "lrn_billing", "reload_pushed", "created_at")
-_FORMULA_PREFIXES = ("=", "+", "-", "@")
 
 
 def export_run_log(out_dir: str | Path | None = None) -> list[Path]:
@@ -38,17 +37,4 @@ def _write(path: Path, columns: tuple[str, ...], rows) -> None:
         writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore", restval="")
         writer.writeheader()
         for row in rows:
-            writer.writerow({column: _safe_cell(row.get(column)) for column in columns})
-
-
-def _safe_cell(value) -> str:
-    """Text for one CSV cell, quoting anything a spreadsheet would treat as a formula."""
-    if value is None:
-        return ""
-    text = str(value)
-    if text[:1] in _FORMULA_PREFIXES:
-        try:
-            Decimal(text)
-        except (InvalidOperation, ValueError):
-            return "'" + text
-    return text
+            writer.writerow({column: safe_cell(row.get(column)) for column in columns})

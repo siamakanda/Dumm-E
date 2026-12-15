@@ -44,6 +44,14 @@ class FakePortal:
     def get_trunk(self, trunk_id):
         return dict(self.trunk_state)
 
+    def get_trunk_active_deck_id(self, trunk_id):
+        return self.trunk_state.get("rate_deck_id")
+
+    def get_deck_rows(self, deck_id):
+        return [{"prefix": "1201200", "inter_rate": "0.001", "intra_rate": "0.001",
+                 "indeterminate_rate": "0.001", "connect_fee": "0",
+                 "init_duration": "12", "increment": "6", "grace_time": ""}]
+
     def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False, trunk=None):
         self.assigned.append((trunk_id, deck_id))
         self.trunk_state = {**self.trunk_state, "rate_deck_id": deck_id}
@@ -61,7 +69,7 @@ def test_idle_tick_writes_the_heartbeat_without_opening_the_portal():
     assert report["commands"] == []
 
 
-def test_tick_processes_received_jobs_without_the_portal(tmp_path):
+def test_tick_processes_received_jobs_and_computes_their_diff(tmp_path):
     directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
     csv_path = tmp_path / "deck.csv"
     csv_path.write_text(
@@ -70,14 +78,16 @@ def test_tick_processes_received_jobs_without_the_portal(tmp_path):
     job_id = jobs.create_job(trunk_id=87)
     jobs.add_file(job_id, role="original", path=str(csv_path), sha256="x" * 64,
                   size_bytes=10, original_name="deck.csv")
+    portal = FakePortal()
 
-    def no_portal():
-        raise AssertionError("job processing must not need the portal")
-
-    report = daemon.tick(portal_factory=no_portal, now="2026-12-15T10:00:00Z")
+    report = daemon.tick(portal_factory=lambda: portal, now="2026-12-15T10:00:00Z")
 
     assert report["jobs"] == [{"id": job_id, "status": "ready_for_review"}]
+    assert report["diffs"] == [{"id": job_id, "status": "computed"}]
     assert jobs.get_job(job_id)["status"] == "ready_for_review"
+    summary = jobs.get_diff_summary(job_id)
+    assert summary["active_deck_id"] == 203
+    assert summary["counts"]["unchanged"] == 1
 
 
 def test_tick_runs_due_assignments():

@@ -14,6 +14,7 @@ import assignments
 import commands
 import config
 import db
+import diff_runner
 import directory
 import health
 import job_runner
@@ -28,7 +29,8 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
     stamp = now or db.now_utc()
     health.write_heartbeat(stamp)
 
-    report: dict = {"heartbeat": stamp, "assignments": [], "commands": [], "jobs": []}
+    report: dict = {"heartbeat": stamp, "assignments": [], "commands": [], "jobs": [],
+                    "diffs": []}
 
     for job in jobs.list_jobs(status="received"):
         try:
@@ -42,6 +44,9 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
             except Exception:  # noqa: BLE001
                 status = "failed"
             report["jobs"].append({"id": job["id"], "status": status, "error": str(exc)})
+
+    diff_jobs = [job for job in jobs.list_jobs(status="ready_for_review")
+                 if jobs.get_diff_summary(job["id"]) is None]
 
     conn = assignments.connect()
     try:
@@ -58,7 +63,7 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
     finally:
         cmd_conn.close()
 
-    if not due_jobs and not has_commands:
+    if not due_jobs and not has_commands and not diff_jobs:
         return report
 
     with portal_factory() as portal:
@@ -69,6 +74,15 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
             if cmd is None:
                 break
             report["commands"].append(_execute_command(portal, cmd, stamp))
+        for job in diff_jobs:
+            try:
+                summary = diff_runner.compute_diff(portal, job["id"], now=stamp)
+                status = ("unavailable" if summary["counts"].get("unavailable")
+                          else "computed")
+                report["diffs"].append({"id": job["id"], "status": status})
+            except Exception as exc:  # noqa: BLE001 - one bad diff must not stop the tick
+                report["diffs"].append({"id": job["id"], "status": "failed",
+                                        "error": str(exc)})
     return report
 
 
@@ -141,6 +155,10 @@ def _log_report(report: dict, stamp: str) -> None:
         done = sum(1 for item in assignments_done if item.get("status") == assignments.DONE)
         failed = len(assignments_done) - done
         parts.append(f"{done} assigned" + (f", {failed} failed" if failed else ""))
+    diffs_run = report.get("diffs") or []
+    if diffs_run:
+        failed = sum(1 for item in diffs_run if item.get("status") == "failed")
+        parts.append(f"{len(diffs_run)} diff(s)" + (f" ({failed} failed)" if failed else ""))
     commands_run = report.get("commands") or []
     if commands_run:
         ok = sum(1 for item in commands_run if item.get("status") == commands.DONE)

@@ -1,0 +1,211 @@
+"""Worker-side rate diff: converted deck vs the deck currently assigned on the switch (I4).
+
+Stores per-prefix rows in ``job_diff_rows`` and a summary in ``job_diff_summary``. If the active
+deck cannot be read, the summary records ``unavailable`` + the error so the web can block approval.
+"""
+from __future__ import annotations
+
+import csv
+from decimal import Decimal, InvalidOperation
+
+import db
+import jobs
+
+RATE_COLUMNS = ("inter_rate", "intra_rate", "indeterminate_rate")
+TERM_COLUMNS = ("connect_fee", "init_duration", "increment", "grace_time")
+
+
+def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None) -> dict:
+    owned = conn is None
+    active = conn or db.connect()
+    try:
+        job = jobs.get_job(job_id, conn=active)
+        if job is None:
+            raise LookupError(f"job {job_id} not found")
+        converted = [f["path"] for f in jobs.list_files(job_id, conn=active)
+                     if f["role"] == "converted"]
+        new_map = _converted_map(converted)
+        stamp = now or db.now_utc()
+
+        active_id = None
+        active_rows = []
+        error = None
+        try:
+            active_id = _active_deck_id(portal, job.get("trunk_id"))
+            if active_id is not None:
+                active_rows = portal.get_deck_rows(active_id)
+        except Exception as exc:  # noqa: BLE001 - unreadable active deck blocks approval
+            error = str(exc)
+
+        if error is not None:
+            summary = {
+                "active_deck_id": None,
+                "counts": {"unavailable": True, "error": error,
+                           "prefix_count": len(new_map)},
+                "avg_change_pct": None, "billing_terms_changed": 0,
+                "computed_at": stamp,
+            }
+            jobs.save_diff(job_id, summary, [], conn=active)
+            return summary
+
+        old_map = _active_map(active_rows)
+        rows, counts, avg, terms_changed = compare(old_map, new_map)
+        summary = {"active_deck_id": active_id, "counts": counts,
+                   "avg_change_pct": avg, "billing_terms_changed": terms_changed,
+                   "computed_at": stamp}
+        jobs.save_diff(job_id, summary, rows, conn=active)
+        return summary
+    finally:
+        if owned:
+            active.close()
+
+
+def compare(old_map: dict, new_map: dict) -> tuple[list[dict], dict, dict, int]:
+    """Compare active and converted prefix maps; returns rows, counts, averages, term count."""
+    counts = {"new": 0, "removed": 0, "increase": 0, "decrease": 0, "unchanged": 0,
+              "terms_changed": 0, "prefix_count": len(new_map),
+              "active_prefix_count": len(old_map)}
+    rows: list[dict] = []
+    samples: dict[str, list[Decimal]] = {column: [] for column in RATE_COLUMNS}
+
+    for prefix in sorted(set(old_map) | set(new_map)):
+        old = old_map.get(prefix)
+        new = new_map.get(prefix)
+        if old is None:
+            counts["new"] += 1
+            rows.append(_row(prefix, "new", None, new))
+            continue
+        if new is None:
+            counts["removed"] += 1
+            rows.append(_row(prefix, "removed", old, None))
+            continue
+        deltas: dict[str, Decimal] = {}
+        for column in RATE_COLUMNS:
+            old_value, new_value = _dec(old.get(column)), _dec(new.get(column))
+            if old_value is not None and new_value is not None:
+                deltas[column] = new_value - old_value
+                if old_value != 0:
+                    samples[column].append((new_value - old_value) / old_value * Decimal(100))
+        changed = [delta for delta in deltas.values() if delta != 0]
+        term_changed = _terms_changed(old, new)
+        if changed:
+            if all(delta > 0 for delta in changed):
+                change = "increase"
+            elif all(delta < 0 for delta in changed):
+                change = "decrease"
+            else:
+                change = "increase" if sum(changed) >= 0 else "decrease"
+            counts[change] += 1
+        elif term_changed:
+            change = "unchanged_rate_changed_terms"
+            counts["unchanged"] += 1
+        else:
+            change = "unchanged"
+            counts["unchanged"] += 1
+        if term_changed:
+            counts["terms_changed"] += 1
+        row = _row(prefix, change, old, new)
+        row["pct_inter"] = _pct_between(old.get("inter_rate"), new.get("inter_rate"))
+        rows.append(row)
+
+    averages = {
+        column: (_fmt_pct(sum(values) / len(values)) if values else None)
+        for column, values in samples.items()
+    }
+    return rows, counts, averages, counts["terms_changed"]
+
+
+def _active_deck_id(portal, trunk_id):
+    if trunk_id is None:
+        return None
+    getter = getattr(portal, "get_trunk_active_deck_id", None)
+    if callable(getter):
+        return getter(trunk_id)
+    return portal.get_trunk(trunk_id).get("rate_deck_id")
+
+
+def _converted_map(paths) -> dict[str, dict[str, str]]:
+    result: dict[str, dict[str, str]] = {}
+    for path in paths or ():
+        try:
+            with open(path, encoding="utf-8", newline="") as handle:
+                for row in csv.DictReader(handle):
+                    prefix = str(row.get("prefix") or "").strip()
+                    if not prefix:
+                        continue
+                    result[prefix] = {
+                        key: str(row.get(key) or "").strip()
+                        for key in (*RATE_COLUMNS, *TERM_COLUMNS)}
+        except OSError:
+            continue
+    return result
+
+
+def _active_map(rows) -> dict[str, dict]:
+    result: dict[str, dict] = {}
+    for row in rows or ():
+        prefix = str(row.get("prefix") or "").strip()
+        if not prefix:
+            continue
+        entry = {column: ("" if row.get(column) is None else str(row.get(column)).strip())
+                 for column in RATE_COLUMNS}
+        entry.update({column: (None if row.get(column) is None
+                               else str(row.get(column)).strip())
+                      for column in TERM_COLUMNS})
+        result[prefix] = entry
+    return result
+
+
+def _row(prefix: str, change: str, old: dict | None, new: dict | None) -> dict:
+    def val(source, key):
+        return None if source is None else source.get(key)
+
+    return {
+        "prefix": prefix, "change": change,
+        "old_inter": val(old, "inter_rate"), "new_inter": val(new, "inter_rate"),
+        "old_intra": val(old, "intra_rate"), "new_intra": val(new, "intra_rate"),
+        "old_indet": val(old, "indeterminate_rate"),
+        "new_indet": val(new, "indeterminate_rate"),
+        "pct_inter": None,
+    }
+
+
+def _terms_changed(old: dict, new: dict) -> bool:
+    for column in TERM_COLUMNS:
+        old_value = old.get(column)
+        if old_value is None:
+            continue                     # active row did not report this term
+        if not _term_equal(old_value, new.get(column)):
+            return True
+    return False
+
+
+def _term_equal(left, right) -> bool:
+    left_dec, right_dec = _dec(left), _dec(right)
+    if left_dec is not None and right_dec is not None:
+        return left_dec == right_dec
+    return str(left or "").strip() == str(right or "").strip()
+
+
+def _dec(value) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        number = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError):
+        return None
+    return number if number.is_finite() else None
+
+
+def _pct_between(old_text, new_text) -> str | None:
+    old_value, new_value = _dec(old_text), _dec(new_text)
+    if old_value is None or new_value is None or old_value == 0:
+        return None
+    return _fmt_pct((new_value - old_value) / old_value * Decimal(100))
+
+
+def _fmt_pct(value: Decimal) -> str:
+    quantized = value.quantize(Decimal("0.01"))
+    if quantized == 0:
+        quantized = Decimal("0.00")
+    return format(quantized, "f")

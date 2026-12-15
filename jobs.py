@@ -275,6 +275,102 @@ def remove_files_by_role(job_id: int, role: str, *,
     return int(cur.rowcount)
 
 
+_DIFF_CHANGES = {"new", "removed", "increase", "decrease", "unchanged",
+                 "unchanged_rate_changed_terms"}
+
+
+def save_diff(job_id: int, summary: dict, rows: list[dict], *,
+              conn: sqlite3.Connection | None = None) -> None:
+    """Replace a job's diff rows and summary atomically."""
+    stamp = summary.get("computed_at") or db.now_utc()
+    with _conn(conn) as active, active:
+        active.execute("DELETE FROM job_diff_rows WHERE job_id=?", (job_id,))
+        active.execute("DELETE FROM job_diff_summary WHERE job_id=?", (job_id,))
+        active.executemany(
+            "INSERT INTO job_diff_rows (job_id, prefix, change, old_inter, new_inter,"
+            " old_intra, new_intra, old_indet, new_indet, pct_inter)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [(job_id, row["prefix"], row["change"], row.get("old_inter"),
+              row.get("new_inter"), row.get("old_intra"), row.get("new_intra"),
+              row.get("old_indet"), row.get("new_indet"), row.get("pct_inter"))
+             for row in rows])
+        active.execute(
+            "INSERT OR REPLACE INTO job_diff_summary"
+            " (job_id, active_deck_id, counts_json, avg_change_pct_json,"
+            "  billing_terms_changed, computed_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (job_id, summary.get("active_deck_id"),
+             json.dumps(summary.get("counts") or {}),
+             json.dumps(summary["avg_change_pct"])
+             if summary.get("avg_change_pct") is not None else None,
+             int(summary.get("billing_terms_changed") or 0), stamp))
+
+
+def clear_diff(job_id: int, *, conn: sqlite3.Connection | None = None) -> None:
+    with _conn(conn) as active, active:
+        active.execute("DELETE FROM job_diff_rows WHERE job_id=?", (job_id,))
+        active.execute("DELETE FROM job_diff_summary WHERE job_id=?", (job_id,))
+
+
+def get_diff_summary(job_id: int, *,
+                     conn: sqlite3.Connection | None = None) -> dict | None:
+    with _conn(conn) as active:
+        row = active.execute("SELECT * FROM job_diff_summary WHERE job_id=?",
+                             (job_id,)).fetchone()
+    if row is None:
+        return None
+    item = dict(row)
+    try:
+        item["counts"] = json.loads(item.get("counts_json") or "{}")
+    except ValueError:
+        item["counts"] = {}
+    try:
+        item["avg_change_pct"] = (json.loads(item["avg_change_pct_json"])
+                                  if item.get("avg_change_pct_json") else None)
+    except ValueError:
+        item["avg_change_pct"] = None
+    return item
+
+
+def query_diff_rows(job_id: int, *, change: str | None = None, q: str | None = None,
+                    sort: str = "prefix", order: str = "asc", page: int = 1,
+                    page_size: int = 100,
+                    conn: sqlite3.Connection | None = None) -> tuple[list[dict], int]:
+    page = max(1, int(page or 1))
+    page_size = min(500, max(1, int(page_size or 100)))
+    clauses = ["job_id = ?"]
+    params: list = [job_id]
+    if change in _DIFF_CHANGES:
+        clauses.append("change = ?")
+        params.append(change)
+    text = str(q or "").strip()
+    if text:
+        clauses.append("prefix LIKE ?")
+        params.append(f"%{text}%")
+    where = " WHERE " + " AND ".join(clauses)
+    sort_col = "CAST(pct_inter AS REAL)" if sort == "pct" else "prefix"
+    direction = "DESC" if str(order).lower() == "desc" else "ASC"
+    order_by = f"{sort_col} IS NULL, {sort_col} {direction}, prefix ASC"
+    with _conn(conn) as active:
+        total = int(active.execute(
+            "SELECT COUNT(*) FROM job_diff_rows" + where, params).fetchone()[0])
+        rows = active.execute(
+            "SELECT prefix, change, old_inter, new_inter, old_intra, new_intra,"
+            " old_indet, new_indet, pct_inter FROM job_diff_rows"
+            + where + f" ORDER BY {order_by} LIMIT ? OFFSET ?",
+            [*params, page_size, (page - 1) * page_size]).fetchall()
+        return [dict(row) for row in rows], total
+
+
+def list_diff_rows(job_id: int, *,
+                   conn: sqlite3.Connection | None = None) -> list[dict]:
+    with _conn(conn) as active:
+        rows = active.execute(
+            "SELECT prefix, change, old_inter, new_inter, old_intra, new_intra,"
+            " old_indet, new_indet, pct_inter FROM job_diff_rows"
+            " WHERE job_id=? ORDER BY prefix", (job_id,)).fetchall()
+        return [dict(row) for row in rows]
+
+
 _ATTENTION_ORDER = (
     "CASE j.status"
     " WHEN 'needs_input' THEN 0 WHEN 'failed' THEN 0"

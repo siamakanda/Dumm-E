@@ -47,6 +47,7 @@ def _process(job: dict, conn, *, now: str | None = None) -> str:
                         failure_reason="no source files", conn=conn)
         return "needs_input"
 
+    jobs.clear_diff(job_id, conn=conn)
     jobs.remove_files_by_role(job_id, "converted", delete_on_disk=True, conn=conn)
     jobs.replace_findings(job_id, [], conn=conn)
 
@@ -237,6 +238,7 @@ def _moment(now: str | None) -> dt.datetime:
 
 def _cleanup_partial(job_id: int, conn) -> None:
     try:
+        jobs.clear_diff(job_id, conn=conn)
         jobs.remove_files_by_role(job_id, "converted", delete_on_disk=True, conn=conn)
         jobs.replace_findings(job_id, [], conn=conn)
     except Exception:  # noqa: BLE001 - cleanup must not mask the original error

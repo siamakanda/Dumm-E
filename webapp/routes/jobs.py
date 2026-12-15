@@ -4,14 +4,16 @@ from __future__ import annotations
 import csv
 import io
 import json
-from decimal import Decimal, InvalidOperation
+import math
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import (FileResponse, HTMLResponse, RedirectResponse,
                                Response)
 
+import config
+import csvsafe
 import dates
 import db
 import directory
@@ -24,6 +26,9 @@ router = APIRouter()
 
 STOP_POLLING = {"ready_for_review", "needs_input", "scheduled", "active", "failed",
                 "rolled_back"}
+DIFF_PAGE_SIZE = 100
+DIFF_CHANGES = (("all", "All"), ("new", "New"), ("removed", "Removed"),
+                ("increase", "Increase"), ("decrease", "Decrease"))
 EDITABLE_STATUSES = {"received", "needs_input", "ready_for_review", "failed"}
 STEP_LABELS = ("Received", "Understood", "Converted", "Validated", "Reviewed", "Approved",
                "Deck created", "Uploaded & verified", "Scheduled", "Activated & verified")
@@ -285,9 +290,119 @@ def job_file_download(request: Request, job_id: int, file_id: int) -> Response:
             text = raw.decode("utf-8-sig")
         except UnicodeDecodeError:
             text = raw.decode("latin-1")
-        return Response(content=_sanitize_csv_text(text),
+        return Response(content=csvsafe.sanitize_csv_text(text),
                         media_type="text/csv; charset=utf-8", headers=headers)
     return FileResponse(path, media_type="application/octet-stream", headers=headers)
+
+
+@router.get("/jobs/{job_id}/diff", response_class=HTMLResponse)
+def job_diff(request: Request, job_id: int) -> HTMLResponse:
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        files = jobs.list_files(job_id, conn=conn)
+        trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
+                 if job.get("trunk_id") is not None else None)
+        summary = jobs.get_diff_summary(job_id, conn=conn)
+        change = request.query_params.get("change", "all").strip().lower()
+        if change not in {key for key, _ in DIFF_CHANGES}:
+            change = "all"
+        q = request.query_params.get("q", "").strip()
+        sort = request.query_params.get("sort", "prefix").strip().lower()
+        if sort not in ("prefix", "pct"):
+            sort = "prefix"
+        order = request.query_params.get("order", "asc").strip().lower()
+        if order not in ("asc", "desc"):
+            order = "asc"
+        page_raw = request.query_params.get("page", "1")
+        page = int(page_raw) if page_raw.isdigit() and int(page_raw) > 0 else 1
+        rows: list[dict] = []
+        total = 0
+        pages = 1
+        unavailable = False
+        delta_warning = None
+        if summary and not summary["counts"].get("unavailable"):
+            rows, total = jobs.query_diff_rows(
+                job_id, change=None if change == "all" else change, q=q,
+                sort=sort, order=order, page=page, page_size=DIFF_PAGE_SIZE, conn=conn)
+            pages = max(1, math.ceil(total / DIFF_PAGE_SIZE)) if total else 1
+            counts = summary["counts"]
+            active_count = int(counts.get("active_prefix_count") or 0)
+            prefix_count = int(counts.get("prefix_count") or 0)
+            if active_count > 0 and prefix_count < config.PREFIX_COUNT_FULL_WARN * active_count:
+                delta_warning = {
+                    "prefix_count": prefix_count,
+                    "active_prefix_count": active_count,
+                    "ratio": prefix_count / active_count,
+                    "threshold": config.PREFIX_COUNT_FULL_WARN,
+                }
+        elif summary:
+            unavailable = True
+    finally:
+        conn.close()
+
+    def _url(**overrides) -> str:
+        state = {"change": change, "q": q, "sort": sort, "order": order, "page": page}
+        state.update(overrides)
+        pairs: list[tuple[str, str]] = []
+        if state.get("change") and state["change"] != "all":
+            pairs.append(("change", str(state["change"])))
+        if state.get("q"):
+            pairs.append(("q", str(state["q"])))
+        if state.get("sort"):
+            pairs.append(("sort", str(state["sort"])))
+        if state.get("order"):
+            pairs.append(("order", str(state["order"])))
+        try:
+            page_value = int(state.get("page") or 1)
+        except (TypeError, ValueError):
+            page_value = 1
+        if page_value > 1:
+            pairs.append(("page", str(page_value)))
+        query = urlencode(pairs)
+        return f"/jobs/{job_id}/diff" + (f"?{query}" if query else "")
+
+    prefix_order = "desc" if sort == "prefix" and order == "asc" else "asc"
+    pct_order = "desc" if sort == "pct" and order == "asc" else "asc"
+    chip_links = [{"key": key, "label": label,
+                   "href": _url(change=key, page=1),
+                   "active": key == change} for key, label in DIFF_CHANGES]
+    return render(request, "jobs/diff.html", {
+        "job": job, "files": files, "trunk": trunk, "summary": summary,
+        "unavailable": unavailable, "rows": rows, "total": total, "page": page,
+        "pages": pages, "change": change, "q": q, "sort": sort, "order": order,
+        "counts": summary["counts"] if summary else {},
+        "avg": summary.get("avg_change_pct") if summary else None,
+        "billing_terms_changed": summary.get("billing_terms_changed") if summary else 0,
+        "delta_warning": delta_warning, "chip_links": chip_links,
+        "prefix_href": _url(sort="prefix", order=prefix_order, page=1),
+        "pct_href": _url(sort="pct", order=pct_order, page=1),
+        "prev_href": _url(page=page - 1) if page > 1 else None,
+        "next_href": _url(page=page + 1) if page < pages else None,
+        "steps": _steps(job, files), "active_tab": "diff",
+        "retryable": job["status"] == "failed", "errors": [],
+    })
+
+
+@router.get("/jobs/{job_id}/diff.csv")
+def job_diff_csv(request: Request, job_id: int) -> Response:
+    conn = db.connect()
+    try:
+        _job_or_404(job_id, conn)
+        rows = jobs.list_diff_rows(job_id, conn=conn)
+    finally:
+        conn.close()
+    columns = ("prefix", "change", "old_inter", "new_inter", "old_intra", "new_intra",
+               "old_indet", "new_indet", "pct_inter")
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(columns)
+    for row in rows:
+        writer.writerow([csvsafe.safe_cell(row.get(column)) for column in columns])
+    return Response(
+        content=out.getvalue(), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition":
+                 _attachment_disposition(f"job-{job_id}-diff.csv")})
 
 
 @router.get("/jobs/{job_id}/history", response_class=HTMLResponse)
@@ -324,22 +439,3 @@ def _attachment_disposition(filename: str) -> str:
     clean = str(filename).replace('"', "").replace("\r", "").replace("\n", "") or "file"
     ascii_name = clean.encode("ascii", "ignore").decode("ascii") or "file"
     return f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(clean)}'
-
-
-def _sanitize_csv_text(text: str) -> str:
-    """Neutralise spreadsheet formula cells on every CSV download."""
-    reader = csv.reader(io.StringIO(text))
-    out = io.StringIO()
-    writer = csv.writer(out, lineterminator="\n")
-    for row in reader:
-        writer.writerow([_safe_cell(cell) for cell in row])
-    return out.getvalue()
-
-
-def _safe_cell(value: str) -> str:
-    if value[:1] in ("=", "+", "-", "@"):
-        try:
-            Decimal(value)
-        except (InvalidOperation, ValueError):
-            return "'" + value
-    return value

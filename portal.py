@@ -184,7 +184,8 @@ class Portal:
         """
         rows = self._paginate(
             f"rate-decks/{deck_id}/rates", "rates", max_items=config.DIFF_MAX_ROWS)
-        fields = ("prefix", "inter_rate", "intra_rate", "indeterminate_rate")
+        fields = ("prefix", "inter_rate", "intra_rate", "indeterminate_rate",
+                  "connect_fee", "init_duration", "increment", "grace_time")
         return [{name: row.get(name) for name in fields} for row in rows]
 
     # ---- write -----------------------------------------------------------

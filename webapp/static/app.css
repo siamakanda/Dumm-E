@@ -287,3 +287,32 @@ table.data td.mono, table.data th.mono { font-family: ui-monospace, SFMono-Regul
 .finding { padding: 6px 0; border-bottom: 1px solid var(--border); }
 .badge.severity-error { color: var(--danger); border-color: var(--danger); }
 .badge.severity-warn { color: var(--warn); border-color: var(--warn); }
+
+/* --- diff summary + table ----------------------------------------------- */
+
+.cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0;
+}
+.metric {
+  flex: 1 1 140px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  background: var(--bg);
+}
+.metric-label { display: block; color: var(--muted); font-size: 13px; }
+.metric-value { font-size: 22px; font-weight: 700; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.chip {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  text-decoration: none;
+  font-size: 13px;
+}
+.chip.selected { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.row-increase td { background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.row-decrease td { background: color-mix(in srgb, var(--info) 10%, transparent); }

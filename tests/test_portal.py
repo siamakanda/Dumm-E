@@ -423,7 +423,9 @@ def test_get_deck_rows_paginates_and_keeps_only_rate_fields(monkeypatch):
              "intra_rate": "0.002", "indeterminate_rate": "0.002", "enabled": True}
             for i in range(Portal.PAGE_SIZE)],
         200: [{"id": 9, "prefix": "1201200", "inter_rate": "0.0012",
-               "intra_rate": "0.0012", "indeterminate_rate": "0.0012"}],
+               "intra_rate": "0.0012", "indeterminate_rate": "0.0012",
+               "connect_fee": "0", "init_duration": 12, "increment": 6,
+               "grace_time": 0}],
     }
     calls = []
     portal = Portal()
@@ -443,7 +445,9 @@ def test_get_deck_rows_paginates_and_keeps_only_rate_fields(monkeypatch):
     assert calls[0][0] == "rate-decks/203/rates"
     assert [offset for _, offset in calls] == [0, 200]
     assert rows[-1] == {"prefix": "1201200", "inter_rate": "0.0012",
-                        "intra_rate": "0.0012", "indeterminate_rate": "0.0012"}
+                        "intra_rate": "0.0012", "indeterminate_rate": "0.0012",
+                        "connect_fee": "0", "init_duration": 12, "increment": 6,
+                        "grace_time": 0}
     assert "id" not in rows[-1]              # extra portal fields are dropped
 
 
