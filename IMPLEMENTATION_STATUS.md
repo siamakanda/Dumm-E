@@ -224,6 +224,11 @@ New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-bac
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
 `test_validator.py`, and `get_deck_rows` in `test_portal.py` — 44 added (858 → 902).
 
+**Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
+`BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
+as strings; the diff of the BLC fixture reported 5 new / 29,479 removed / 0 changed and fired
+`delta_as_full` at 0.02% coverage. Nothing on the switch was changed.
+
 ## 3. What is left
 
 ### 3.1 Known gaps, in priority order
@@ -235,7 +240,7 @@ New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-bac
 | 3 | ~~`UnknownLayout` messages read like developer prose~~ | **Done.** The message now names the expected Prefix / Inter / Intra columns and what to check | — |
 | 4 | "Choose files from another folder…" still asks you to type a path | The inbox has a tick-box picker now; a folder outside it does not. A `tkinter` dialog would close the last gap | Small |
 | 5 | What's Live shows only the last 10 decks | Historical view only; it now includes each deck's creation time | Small |
-| 6 | **Rate diff not yet run against the live switch** | `get_deck_rows` pagination and the printed diff are tested against the fake portal only. Read-only and advisory, so the risk is low, but a live deck is the real proof | One `--dry-run`-style read, or a single real upload on **BTCL TNT TRUNK** | Small |
+| 6 | ~~Rate diff not yet run against the live switch~~ | **Done (2026-12-14).** Read-only against **BTCL TNT TRUNK**: `get_deck_rows` fetched all 29,479 rows of active deck #250 in ~43 s (money as strings); the BLC diff and `delta_as_full` warning rendered correctly | — |
 
 ### 3.2 Findings from the live logs (2026-12-09)
 
