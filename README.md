@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v2.4.0 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.0.0 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -359,10 +359,12 @@ For monitoring, `python dumm_e.py --status --json` prints one JSON object (`leve
 `session_active`, `next_run`, `interval_minutes`, …) and keeps the same exit code — `0` only when
 the worker is healthy.
 
-### Windows
+### Windows (optional desktop scripts)
 
-Windows is the supported production target here. The Task Scheduler task is registered
-**interactive only**, so the machine must stay logged in; that is the intended deployment.
+The production deployment target is the **Linux VPS** (continuous systemd user service below).
+The Windows Task Scheduler/tray scripts remain available for local desktop use; they are not
+required for or verified as part of the server deployment. The Task Scheduler task is registered
+**interactive only**, so the machine must stay logged in if used locally.
 
 Closing the control panel starts a **system-tray icon**. The tray process holds a session lock,
 keeps the scheduled worker eligible, and offers:

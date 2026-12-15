@@ -207,7 +207,9 @@ answers to `DASHBOARD_PLAN.md` §12.
 - Notifications are a single configured channel and best-effort (no retry queue).
 - Nightly backup timer is installed as a systemd *user* timer; on Windows use Task Scheduler with
   `dumm_e.py --backup-db`; `pre-restore-*.db` safety copies are kept until removed manually.
-- A real screen-reader walkthrough (NVDA/VoiceOver) should be repeated on Windows before handover;
-  DOM labels/accessibility tree were reviewed via browser snapshot and tests.
+- A real human screen-reader walkthrough (NVDA/VoiceOver) should be repeated before final
+  acceptance; DOM labels/accessibility tree were reviewed via browser snapshot and tests.
+- **3.0.0 closeout:** production target is the Linux VPS; Windows handover/verification is skipped
+  for `main` (Windows scripts remain optional local desktop helpers).
 - Missed schedules return linked dashboard jobs to `uploaded` (ready to reschedule) while the
   failed assignment row stays in `assignments` for audit; README documents the reschedule step.

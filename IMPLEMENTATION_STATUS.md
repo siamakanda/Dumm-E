@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **1173 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `3.0.0` · **1173 tests passing**
 
 ---
 
@@ -19,7 +19,7 @@ headless Linux server, with the same code and the same commands.
 | Tests | 14,835 lines, 1173 tests, ~86 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
-| Platforms | Windows (Task Scheduler) and Linux (continuous systemd user service) |
+| Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
 
 Nothing in the test suite touches the live portal — `tests/conftest.py` redirects every persistent
 path to a temp directory, so tests cannot pollute real data.
@@ -487,6 +487,15 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   (job back to `uploaded`, `missed_schedule` audit, structured assignment log); screenshots
   captured desktop/mobile/dark; page-weight measured; test job, missed rows and files cleaned up.
 
+### 2.18 Final closeout — version 3.0.0 (2026-12-15)
+
+- Version bumped to **3.0.0** (`ui.py`, `dumm_e.py --version`, README banner, stats,
+  `CHANGELOG.md`).
+- Linux VPS is the production target; Windows handover/verification is skipped for `main`
+  (Windows Task Scheduler/tray scripts remain optional local desktop helpers).
+- Dashboard D0–D8, CLI safety invariants and D8 hardening are complete, deployed, verified live,
+  committed, and pushed. Deferred: D7/M7/M9 (email/AI).
+
 ## 3. What is left
 
 ### 3.1 Known gaps, in priority order
@@ -528,8 +537,10 @@ reversible. It stays in `data/archive/`; `data/` is git-ignored, so it is never 
 
 - **`.xls` support** — dropped rather than adding `xlrd`. Every carrier sample is CSV/XLSX/ZIP.
 - **An LLM fallback** for ambiguous layouts. The spec says stop and ask a human; a wrong guess
-  creates a live billing deck.
-- **A web UI.** The terminal panel plus flags was chosen to keep the app small.
+  creates a live billing deck. (D7/M9 email/AI stays deferred.)
+- **Windows handover verification** — skipped for `main`: the production deployment target is the
+  Linux VPS; Windows Task Scheduler/tray scripts remain for optional local desktop use.
+  (A web dashboard was later added through `DASHBOARD_PLAN` D0–D8; the original lean CLI remains.)
 
 ### 3.3 Spec questions — answered
 
@@ -598,7 +609,7 @@ The Linux backend is the one part never exercised against a real scheduler.
 
 ```powershell
 python -m pytest -q                  # 1173 passed
-python dumm_e.py --version           # Dumm-E CLI 2.4.0
+python dumm_e.py --version           # Dumm-E CLI 3.0.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
 python dumm_e.py --backup-db         # verified SQLite snapshot in data/backups/
