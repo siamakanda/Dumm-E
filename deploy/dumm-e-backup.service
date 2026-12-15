@@ -1,0 +1,10 @@
+# Example systemd *user* oneshot for nightly SQLite backups (D8/M10).
+# Install at ~/.config/systemd/user/dumm-e-backup.service (adjust paths to your checkout),
+# with dumm-e-backup.timer, then: systemctl --user daemon-reload && systemctl --user enable --now dumm-e-backup.timer
+[Unit]
+Description=Dumm-E nightly SQLite backup
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/Dumm-E
+ExecStart=/opt/Dumm-E/.venv/bin/python /opt/Dumm-E/dumm_e.py --backup-db

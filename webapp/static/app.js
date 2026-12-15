@@ -1,6 +1,21 @@
 // Minimal client helpers (DASHBOARD_PLAN §8):
 // 1. surface HTMX request failures in the global alert banner;
 // 2. highlight the upload dropzone and accept dropped files.
+document.addEventListener("htmx:beforeRequest", function () {
+  document.documentElement.classList.add("htmx-loading");
+});
+document.addEventListener("htmx:afterRequest", function () {
+  document.documentElement.classList.remove("htmx-loading");
+});
+document.addEventListener("htmx:afterSwap", function (event) {
+  var alert = event.target && event.target.querySelector
+    ? event.target.querySelector("[role=alert]")
+    : null;
+  if (alert && !alert.hidden) {
+    alert.setAttribute("tabindex", "-1");
+    alert.focus();
+  }
+});
 document.addEventListener("htmx:responseError", function (event) {
   var target = document.getElementById("global-error");
   if (!target) {

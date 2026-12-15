@@ -160,3 +160,54 @@ answers to `DASHBOARD_PLAN.md` §12.
   profile, logs `mapping_saved`, and re-queues.
 - **Audit page:** `job_events` newest-first, filters job/actor/action/UTC date range (inclusive
   days), paginated 100/page; bad dates render an inline error instead of tracebacks.
+
+## D8 — polish and hardening (built 2026-12-15)
+- **Migration 003:** adds `reviewed_at`/`reviewed_by` to `header_profile` and `trunk_alias`.
+  “Review needed” is only active rows whose source job is `failed`/`rolled_back` and not reviewed;
+  the Learning page and the failed/rolled-back job page offer Keep / Disable. Toggle routes accept
+  a safe local `next` redirect so the prompt returns to the job.
+- **Aliases:** still stored/toggled (carrier or sender-domain scoped, CHECK prevents global), but
+  labelled informational on Learning — uploads pick a trunk explicitly and there is no
+  email/sender-domain ingestion path yet, so aliases do not auto-assign trunks.
+- **Missed schedules:** `ASSIGN_MAX_LATENESS_HOURS` (default 24h). `worker.run_due` measures
+  lateness against `COALESCE(next_attempt_at, run_at)`; older -> assignment marked `failed`,
+  portal untouched, linked dashboard job returns `scheduled → uploaded` with a `missed_schedule`
+  event, notification `assignment_missed`. Exactly at the limit still runs; retries use their
+  retry time, not the original run_at.
+- **Backups:** `backup.py` uses SQLite's online backup API, switches copies to DELETE journal
+  mode (single file, no WAL sidecars), validates `integrity_check` + core tables, rotates
+  `dumm_e-*.db` to `BACKUP_KEEP` (default 14). `restore_database` validates first, writes a
+  `pre-restore-*.db` safety copy, clears target WAL/SHM, and atomically replaces via a temp file.
+  CLI: `--backup-db`, `--verify-backup PATH`, `--restore-db PATH --yes`. `deploy/` carries a
+  systemd user service/timer (03:00 UTC, Persistent). The VPS timer is installed and enabled;
+  live backup/verify/restore round-trip completed with services stopped during restore.
+- **Notifications:** `notify.send` supports `none`, `slack`, `discord`, generic `webhook` and
+  `telegram`; best-effort (never raises), redacts Telegram token/URL from errors. Hooked on job
+  publish failure, daemon processing failure, job rejection, final assignment failure, rollback
+  success/refusal, missed schedule, and worker tick failure.
+- **Structured logs:** `worker_log.emit` appends JSONL to `logs/worker.jsonl` with `ts`, `level`,
+  `event`, `job_id` where relevant, plus status/error/request fields. Daemon `tick` emits
+  `job_processed`, `job_diff`, `job_publish`, `command`, `assignment`; `run_forever` emits
+  `tick_failed`. `/system` shows the latest 20 parsed records (malformed lines skipped).
+- **Accessibility/mobile:** skip link (verified first Tab stop), `<main id="main-content">`,
+  nav `aria-current`, color-scheme meta, select/textarea focus outlines, mobile 640px rules with
+  44px controls and stacked filters, coarse-pointer targets, reduced-motion media query, HTMX
+  loading class + focus error alerts after swap. 360px pages measured with no horizontal overflow;
+  dark-mode capture; page-weight verified (HTML ≤ 13.7 KB, static 19.6 KB gzip, 9–13 ms server
+  times). Full record: `docs/ACCESSIBILITY_CHECKLIST.md`; real captures in `docs/screenshots/`.
+- **Verified live (2026-12-15):** migration 3 applied; backup/verify/restore round-trip; backup
+  timer enabled and triggered; test job produced structured `job_processed`/`job_diff` lines with
+  `job_id` and visible System page events; linked >25h-missed assignment failed without touching
+  the switch (job back to `uploaded`, `missed_schedule` event, structured assignment log); test
+  job and missed-schedule rows/files cleaned up. 1173 tests pass, ruff clean.
+
+### Known limits (recorded for handover)
+- D7 email/AI surfaces and M7/M9 backends are deliberately not built (CLI-first, no email/LLM).
+- Trunk aliases are stored/scoped but informational until an ingestion path exists.
+- Notifications are a single configured channel and best-effort (no retry queue).
+- Nightly backup timer is installed as a systemd *user* timer; on Windows use Task Scheduler with
+  `dumm_e.py --backup-db`; `pre-restore-*.db` safety copies are kept until removed manually.
+- A real screen-reader walkthrough (NVDA/VoiceOver) should be repeated on Windows before handover;
+  DOM labels/accessibility tree were reviewed via browser snapshot and tests.
+- Missed schedules return linked dashboard jobs to `uploaded` (ready to reschedule) while the
+  failed assignment row stays in `assignments` for audit; README documents the reschedule step.

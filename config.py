@@ -92,6 +92,27 @@ ASSIGN_STALE_MINUTES = int(os.getenv("ASSIGN_STALE_MINUTES", "30"))
 # Failed jobs retry after 1x, 2x ... this many minutes.
 ASSIGN_RETRY_BASE_MINUTES = int(os.getenv("ASSIGN_RETRY_BASE_MINUTES", "60"))
 
+# ---- missed schedules (DASHBOARD_PLAN §8.5) ------------------------------
+# A pending assignment missed by more than this many hours is marked failed instead of
+# silently firing very late; the operator is expected to review and reschedule.
+ASSIGN_MAX_LATENESS_HOURS = int(os.getenv("ASSIGN_MAX_LATENESS_HOURS", "24"))
+
+# ---- SQLite backups (M10 / D8) -------------------------------------------
+BACKUP_DIR = Path(os.getenv("BACKUP_DIR", str(DATA_DIR / "backups")))
+BACKUP_KEEP = int(os.getenv("BACKUP_KEEP", "14"))
+
+# ---- notifications (M10 / D8) --------------------------------------------
+# none|slack|discord|webhook|telegram - failures and rollbacks only.
+NOTIFY_CHANNEL = os.getenv("NOTIFY_CHANNEL", "none").strip().lower() or "none"
+NOTIFY_WEBHOOK_URL = os.getenv("NOTIFY_WEBHOOK_URL", "").strip()
+NOTIFY_TELEGRAM_TOKEN = os.getenv("NOTIFY_TELEGRAM_TOKEN", "").strip()
+NOTIFY_TELEGRAM_CHAT_ID = os.getenv("NOTIFY_TELEGRAM_CHAT_ID", "").strip()
+NOTIFY_TIMEOUT_SECONDS = int(os.getenv("NOTIFY_TIMEOUT_SECONDS", "10"))
+
+# ---- structured worker logs (M10 / D8) ------------------------------------
+# JSONL records (one object per line) with job_id where relevant; shown on /system.
+WORKER_LOG = Path(os.getenv("WORKER_LOG", str(ROOT / "logs" / "worker.jsonl")))
+
 # ---- worker schedule (step 7, the hourly/daily poll) ---------------------
 # How often the worker wakes to process due assignments. Configurable from the panel; the
 # allowed values are the slots the UI offers, so a hand-edited state file cannot smuggle in

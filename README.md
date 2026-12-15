@@ -186,6 +186,9 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--run-scheduled` | one-shot worker: assign every due deck and exit (Windows Task Scheduler / cron) |
 | `--worker` | continuous dashboard worker: tick assignments/commands and write the heartbeat |
 | `--hash-password` | print a `WEB_PASSWORD_HASH=scrypt$...` line for the dashboard login |
+| `--backup-db` | write a consistent SQLite snapshot into `data/backups/` and exit |
+| `--verify-backup PATH` | verify a backup file's SQLite integrity/schema and exit |
+| `--restore-db PATH --yes` | restore a backup into the live DB (stop web/worker first; keeps a safety copy) |
 | `--test-worker` | self-check the worker (scheduler, schedule, queue, login) and exit |
 | `--list-assignments` | show scheduled assignments and exit |
 | `--cancel-assignment ID` | cancel a pending assignment by id and exit |
@@ -415,6 +418,28 @@ The worker logs one timestamped line only when something happened:
 2026-12-09 05:00:01  ran  2 command(s) (1 failed)
 ```
 
+Structured worker logs are JSONL in `logs/worker.jsonl` (one object per line with `ts`, `level`,
+`event`, and `job_id` where relevant; `/system` shows the latest 20). Every failure/rollback can
+also notify one configured channel (`NOTIFY_CHANNEL` = `slack` / `discord` / `webhook` / `telegram`
+or `none`; see `.env.example`). A pending assignment missed by more than
+`ASSIGN_MAX_LATENESS_HOURS` (default 24h) is marked failed for review instead of firing late.
+
+Nightly backups use SQLite's online backup API. Install the example user timer and test a restore:
+
+```bash
+# copy deploy/dumm-e-backup.{service,timer} into ~/.config/systemd/user (adjust paths), then:
+systemctl --user daemon-reload
+systemctl --user enable --now dumm-e-backup.timer   # 03:00 UTC daily, keep BACKUP_KEEP=14
+
+.venv/bin/python dumm_e.py --backup-db              # writes data/backups/dumm_e-YYYYMMDD-HHMMSS.db
+.venv/bin/python dumm_e.py --verify-backup data/backups/<file>.db
+
+# Restore: stop the writers first, keep the pre-restore safety copy, then restart.
+systemctl --user stop dumm-e-web.service dumm-e-worker.service
+.venv/bin/python dumm_e.py --restore-db data/backups/<file>.db --yes
+systemctl --user start dumm-e-worker.service dumm-e-web.service
+```
+
 If the host has no systemd at all, `install.sh` says so instead of failing obscurely, and you can
 run the one-shot worker from cron:
 
@@ -435,11 +460,42 @@ unknown layouts, an **Approve/Reject** panel (deck type, warning acknowledgement
 server-side approval rules), a **Schedule** panel (UTC date/time with live echo, replace/cancel) and
 a **Rollback** panel (typed `ROLLBACK` confirmation), a polling progress panel, and Retry for failed
 jobs. `/learning` manages learned header profiles and carrier/domain-scoped trunk aliases with
-enable/disable toggles; `/audit` filters the job event log. The worker converts/validates new
+enable/disable + keep/disable review prompts (aliases are currently informational — uploads pick
+their trunk explicitly); `/audit` filters the job event log. The worker converts/validates new
 uploads (including learned mappings), computes the diff, creates/uploads/verifies approved decks
 (LRN on), activates due schedules with read-back verification, and executes rollbacks; the System
-page lists recent worker commands.
+page lists recent worker commands and structured worker events.
 It runs as its own process on `127.0.0.1` behind nginx/TLS.
+
+#### Operator guide (upload → approve → schedule → rollback)
+
+1. **Upload** — choose a synced trunk and CSV/XLSX file(s) on `/upload`. Duplicate SHA-256 uploads
+   ask for confirmation; files archive under `data/archive/`.
+2. **Check Understood / Preview / Diff** — the worker converts + validates, extracts fields with
+   provenance, and diffs the rates against the switch's active deck.
+3. **Review & approve** — on a `ready_for_review` job choose Full or Delta, tick every warning
+   acknowledgement (and the Full-vs-Delta acknowledgement when shown), and Approve. Rejection
+   requires a reason. The worker creates the deck (LRN billing on), uploads the CSV(s), verifies
+   imported rows and switch deck count (`uploaded`).
+4. **Schedule** — on an uploaded job enter UTC date/time (at least 2 minutes ahead; minimum lead is
+   enforced), tick Replace existing schedule if another pending job exists on the trunk, and
+   schedule. The worker activates it, reads the trunk back, records `previous_deck_id`, and moves
+   the job to `active`.
+5. **Rollback** — on an `active` job enter a reason and type `ROLLBACK`. The worker restores the
+   previous deck with read-back verification and moves the job to `rolled_back`. Rejected/rolled
+   back jobs prompt Keep or Disable on any learned mapping they created.
+
+![Queue with a ready-for-review job](docs/screenshots/queue.png)
+![Job review with approve panel](docs/screenshots/job-review.png)
+![System page with worker events](docs/screenshots/system.png)
+![Learning page](docs/screenshots/learning.png)
+![Upload page](docs/screenshots/upload.png)
+![Mobile queue (390px)](docs/screenshots/mobile-queue.png)
+![Mobile job detail (390px)](docs/screenshots/mobile-job.png)
+![Dark mode system page](docs/screenshots/system-dark.png)
+
+Accessibility and page-weight checks are recorded in
+[`docs/ACCESSIBILITY_CHECKLIST.md`](docs/ACCESSIBILITY_CHECKLIST.md).
 
 1. Add to `.env` (never commit):
    ```bash
@@ -549,7 +605,7 @@ python -m pytest -q
 ```
 
 Fully offline: the portal is mocked in the CLI tests, and conversion runs on the fixtures in
-`tests/fixtures/`.
+`tests/fixtures/`. The suite currently has **1173 tests** and is clean under `ruff check .`.
 
 ## Layout
 
@@ -569,9 +625,13 @@ report.py     the run log printed before anything is created
 publish.py    create/reuse the deck and upload the CSV(s)
 assignments.py  SQLite queue of scheduled deck assignments
 scheduling.py   the assignment date + time prompt (writes the queue)
-worker.py       the due worker (assigns decks, retries, audits)
-daemon.py       continuous dashboard worker: heartbeat, due assignments, command queue
+worker.py       the due worker (assigns decks, retries, audits, missed-schedule policy)
+daemon.py       continuous dashboard worker: heartbeat, due assignments, command queue, JSONL logs
 db.py           dashboard SQLite store + numbered migrations (migrations/*.sql)
+learning.py     learned header profiles + scoped trunk aliases, review-needed flags
+backup.py       SQLite online backup, validation, rotation and verified restore
+notify.py       failure/rollback notifications (Slack/Discord/webhook/Telegram, best-effort)
+worker_log.py   structured JSONL worker events (logs/worker.jsonl) + system-page tail
 jobs.py         job state machine + audit events
 commands.py     web -> worker command queue (sync_trunks, rollback)
 health.py       worker heartbeat + system facts for the dashboard
@@ -585,7 +645,9 @@ setup_check.py      cold-start gate: credentials + inbox, checked before any pro
 systemd_timer.py  the Linux half: continuous systemd user service unit
 state.py        last-used choices (data/state.json)
 portal.py     switch portal JSON API client (the only place with endpoints)
-webapp/       dashboard FastAPI shell (auth, CSRF, headers, /healthz, /system)
+webapp/       dashboard FastAPI app (auth, CSRF, headers, routes, Jinja templates, static assets)
+deploy/       service/nginx templates + nightly backup service/timer
+docs/screenshots/  operator-guide captures of the live dashboard
 dumm_e.py     the Dumm-E CLI
 run.bat       launcher: double-click (interactive) or --run-scheduled (worker)
 install.bat   install/remove the worker (Windows Task Scheduler)

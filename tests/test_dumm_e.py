@@ -395,7 +395,7 @@ def test_assign_date_schedules_a_future_job(fake, tmp_path):
 
 def test_run_scheduled_assigns_due_jobs(fake):
     assignments.schedule(deck_id=199, deck_name="D", trunk_id=10,
-                         trunk_name="BTCL TNT TRUNK", run_at="2000-01-01T00:00:00Z")
+                         trunk_name="BTCL TNT TRUNK", run_at=assignments.now_utc())
 
     code = run(["--run-scheduled"])
 

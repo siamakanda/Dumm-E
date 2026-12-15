@@ -37,6 +37,10 @@
 
 {% include "jobs/_status.html" %}
 
+{% if job.status in ('failed', 'rolled_back') and learning_review %}
+  {% include "jobs/_learning_review.html" %}
+{% endif %}
+
 {% if job.status == 'ready_for_review' %}
   {% include "jobs/_approve.html" %}
 {% endif %}

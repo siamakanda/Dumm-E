@@ -314,6 +314,16 @@ def reschedule(job_id: int, run_at: str, *, conn: sqlite3.Connection | None = No
             "another job for this deck and trunk is already scheduled at that time") from exc
 
 
+def lateness_seconds(run_at: str, now: str) -> int | None:
+    """How late ``run_at`` is at ``now`` (seconds); ``None`` when either timestamp is malformed."""
+    try:
+        due_at = dt.datetime.strptime(run_at, _UTC_FORMAT)
+        moment = dt.datetime.strptime(now, _UTC_FORMAT)
+    except (TypeError, ValueError):
+        return None
+    return int((moment - due_at).total_seconds())
+
+
 def due(now: str, *, conn: sqlite3.Connection | None = None) -> list[dict[str, Any]]:
     """Pending assignments whose run time (or retry time) has arrived."""
     with _session(conn) as active:

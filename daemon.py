@@ -20,7 +20,9 @@ import health
 import job_publisher
 import job_runner
 import jobs
+import notify
 import worker
+import worker_log
 from portal import Portal
 from ui import console
 
@@ -37,6 +39,11 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
         try:
             new_status = job_runner.process_job(job["id"], now=stamp)
             report["jobs"].append({"id": job["id"], "status": new_status})
+            if new_status == "failed":
+                reason = (jobs.get_job(job["id"]) or {}).get("failure_reason")
+                notify.send("job_failed", f"Job #{job['id']} failed during processing: "
+                                          f"{reason or 'processing failed'}",
+                            job_id=job["id"], details={"reason": reason})
         except Exception as exc:  # noqa: BLE001 - one bad job must not stop the tick
             try:
                 jobs.transition(job["id"], "failed", action="process",
@@ -45,6 +52,8 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
             except Exception:  # noqa: BLE001
                 status = "failed"
             report["jobs"].append({"id": job["id"], "status": status, "error": str(exc)})
+            notify.send("job_failed", f"Job #{job['id']} failed during processing: {exc}",
+                        job_id=job["id"], details={"error": str(exc)})
 
     diff_jobs = [job for job in jobs.list_jobs(status="ready_for_review")
                  if jobs.get_diff_summary(job["id"]) is None]
@@ -66,6 +75,7 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
         cmd_conn.close()
 
     if not due_jobs and not has_commands and not diff_jobs and not approved_jobs:
+        _emit_events(report)
         return report
 
     with portal_factory() as portal:
@@ -92,7 +102,41 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
             except Exception as exc:  # noqa: BLE001 - one bad publish must not stop the tick
                 report["publishes"].append({"id": job["id"], "status": "failed",
                                             "error": str(exc)})
+    _emit_events(report)
     return report
+
+
+def _emit_events(report: dict) -> None:
+    """Write structured JSONL records for everything this tick touched."""
+    for item in report.get("jobs") or []:
+        failed = item.get("status") == "failed"
+        worker_log.emit("job_processed", level="error" if failed else "info",
+                        job_id=item.get("id"), status=item.get("status"),
+                        error=item.get("error"))
+    for item in report.get("diffs") or []:
+        worker_log.emit("job_diff",
+                        level="error" if item.get("status") == "failed" else "info",
+                        job_id=item.get("id"), status=item.get("status"),
+                        error=item.get("error"))
+    for item in report.get("publishes") or []:
+        worker_log.emit("job_publish",
+                        level="error" if item.get("status") == "failed" else "info",
+                        job_id=item.get("id"), status=item.get("status"),
+                        error=item.get("error"))
+    for item in report.get("commands") or []:
+        result = item.get("result") if isinstance(item.get("result"), dict) else {}
+        failed = item.get("status") == commands.FAILED
+        worker_log.emit("command", level="error" if failed else "info",
+                        job_id=item.get("job_id"), command_id=item.get("id"),
+                        kind=item.get("kind"), status=item.get("status"),
+                        error=result.get("error"))
+    for item in report.get("assignments") or []:
+        failed = item.get("status") != assignments.DONE
+        worker_log.emit("assignment", level="error" if failed else "info",
+                        job_id=item.get("dashboard_job_id"),
+                        assignment_id=item.get("job_id"), deck_id=item.get("deck_id"),
+                        trunk_id=item.get("trunk_id"), status=item.get("status"),
+                        error=item.get("error"), missed=item.get("missed"))
 
 
 def _execute_command(portal, cmd: dict, now: str) -> dict:
@@ -127,7 +171,7 @@ def _execute_command(portal, cmd: dict, now: str) -> dict:
                     outcome["job_status"] = "rolled_back"
                 commands.finish(cmd["id"], commands.DONE if ok else commands.FAILED,
                                 result=outcome, now=now)
-                return {"id": cmd["id"], "kind": kind,
+                return {"id": cmd["id"], "kind": kind, "job_id": payload.get("job_id"),
                         "status": commands.DONE if ok else commands.FAILED,
                         "result": outcome}
             assignment_id = payload.get("assignment_id")
@@ -137,9 +181,8 @@ def _execute_command(portal, cmd: dict, now: str) -> dict:
             ok = bool(outcome.get("rolled_back"))
             commands.finish(cmd["id"], commands.DONE if ok else commands.FAILED,
                             result=outcome, now=now)
-            return {"id": cmd["id"], "kind": kind,
-                    "status": commands.DONE if ok else commands.FAILED,
-                    "result": outcome}
+            return {"id": cmd["id"], "kind": kind, "status": commands.DONE if ok
+                    else commands.FAILED, "result": outcome}
         raise ValueError(f"unknown command kind: {kind}")
     except Exception as exc:  # noqa: BLE001 - a command failure must not kill the tick
         failure = {"error": str(exc)}
@@ -189,6 +232,9 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
                 break
             except Exception as exc:  # noqa: BLE001 - one bad tick must not end the worker
                 console.line(f"{stamp}  failed  {exc}")
+                worker_log.emit("tick_failed", level="error", error=str(exc))
+                notify.send("worker_error", f"Worker tick failed: {exc}",
+                            details={"error": str(exc)})
             if stop_event.wait(seconds):
                 break
     finally:

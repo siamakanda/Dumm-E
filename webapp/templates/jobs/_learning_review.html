@@ -1,0 +1,76 @@
+{% set profiles = learning_review.profiles %}
+{% set aliases = learning_review.aliases %}
+{% if profiles or aliases %}
+<section class="card" id="learning-review">
+  <h2>Learned mapping review</h2>
+  <p class="muted">
+    This job was rejected or rolled back. Keep the learned mapping if it was correct, or disable
+    it so the next file asks for mapping again.
+  </p>
+  <div class="table-wrap">
+    <table class="data">
+      <caption>Learned rows created by this job</caption>
+      <thead>
+        <tr>
+          <th scope="col">Kind</th>
+          <th scope="col">Details</th>
+          <th scope="col">State</th>
+          <th scope="col">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in profiles %}
+          <tr>
+            <td>Header mapping</td>
+            <td class="mono">{{ p.summary or "—" }}</td>
+            <td>
+              {% if p.review_needed %}<span class="badge severity-warn">review needed</span>
+              {% elif p.reviewed_by %}kept by {{ p.reviewed_by }}
+              {% else %}active{% endif %}
+            </td>
+            <td>
+              {% if p.review_needed %}
+                <form method="post" action="/learning/profile/{{ p.id }}/keep" class="inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="/jobs/{{ job.id }}">
+                  <button type="submit">Keep</button>
+                </form>
+              {% endif %}
+              <form method="post" action="/learning/profile/{{ p.id }}/toggle" class="inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="next" value="/jobs/{{ job.id }}">
+                <button type="submit" class="danger-button">Disable</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        {% for a in aliases %}
+          <tr>
+            <td>Trunk alias</td>
+            <td class="mono">{{ a.alias }} &mdash; {{ a.summary or "—" }}</td>
+            <td>
+              {% if a.review_needed %}<span class="badge severity-warn">review needed</span>
+              {% elif a.reviewed_by %}kept by {{ a.reviewed_by }}
+              {% else %}active{% endif %}
+            </td>
+            <td>
+              {% if a.review_needed %}
+                <form method="post" action="/learning/alias/{{ a.id }}/keep" class="inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="/jobs/{{ job.id }}">
+                  <button type="submit">Keep</button>
+                </form>
+              {% endif %}
+              <form method="post" action="/learning/alias/{{ a.id }}/toggle" class="inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="next" value="/jobs/{{ job.id }}">
+                <button type="submit" class="danger-button">Disable</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}

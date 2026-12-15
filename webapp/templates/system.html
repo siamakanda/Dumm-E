@@ -28,6 +28,37 @@
   </dl>
 </section>
 
+{% if recent_events %}
+<section class="card">
+  <h2>Recent worker events</h2>
+  <div class="table-wrap">
+    <table class="data">
+      <caption>Latest 20 structured log records (newest first)</caption>
+      <thead>
+        <tr>
+          <th scope="col">Time (UTC)</th>
+          <th scope="col">Level</th>
+          <th scope="col">Event</th>
+          <th scope="col">Job</th>
+          <th scope="col">Detail</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for e in recent_events %}
+          <tr>
+            <td>{{ e.ts | utc }}</td>
+            <td><span class="badge severity-{{ 'error' if e.level == 'error' else 'warn' }}">{{ e.level }}</span></td>
+            <td>{{ e.event }}</td>
+            <td class="mono">{% if e.job_id is defined and e.job_id is not none %}<a href="/jobs/{{ e.job_id }}">#{{ e.job_id }}</a>{% else %}—{% endif %}</td>
+            <td class="mono">{{ e.message or e.error or e.status or "—" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
 {% if recent_commands %}
 <section class="card">
   <h2>Recent commands</h2>

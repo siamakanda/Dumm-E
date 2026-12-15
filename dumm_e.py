@@ -121,6 +121,15 @@ def main(argv: list[str] | None = None) -> int:
         # A monitoring probe: plain lines (or JSON), no banner, no prompt, no portal login.
         return _status(as_json=args.json)
 
+    if args.backup_db:
+        return _backup_db()
+
+    if args.verify_backup:
+        return _verify_backup(args.verify_backup)
+
+    if args.restore_db:
+        return _restore_db(args.restore_db, confirmed=args.yes)
+
     if args.tray:
         from tray import run as run_tray
 
@@ -164,6 +173,50 @@ def main(argv: list[str] | None = None) -> int:
         return 130
 
 
+def _backup_db() -> int:
+    import backup
+
+    try:
+        path = backup.backup_database()
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        console.error(str(exc))
+        return 2
+    print(f"backup written: {path}")
+    return 0
+
+
+def _verify_backup(path: str) -> int:
+    import backup
+
+    try:
+        info = backup.validate_backup(path)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        console.error(str(exc))
+        return 2
+    print(f"backup ok: {info['path']} ({info['jobs']} job(s), "
+          f"{info['assignments']} assignment(s))")
+    return 0
+
+
+def _restore_db(path: str, *, confirmed: bool) -> int:
+    import backup
+
+    if not confirmed:
+        console.error("restoring replaces the live database; stop the web/worker services "
+                      "first and pass --yes")
+        return 2
+    try:
+        result = backup.restore_database(path)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        console.error(str(exc))
+        return 2
+    print(f"restored: {result['restored']} (from {result['backup']}, "
+          f"{result['jobs']} job(s), {result['assignments']} assignment(s))")
+    if result.get("safety_copy"):
+        print(f"safety copy: {result['safety_copy']}")
+    return 0
+
+
 def _needs_setup(args: argparse.Namespace) -> bool:
     """Explain a missing portal login up front, and name the file to fix.
 
@@ -184,7 +237,8 @@ def _is_interactive_conversion(args: argparse.Namespace) -> bool:
     """The one path that cannot work without credentials."""
     return not any((args.install_scheduler, args.remove_scheduler, args.list_assignments,
                     args.cancel_assignment is not None, args.run_scheduled, args.test_worker,
-                    args.version, args.status, args.tray, args.dry_run, args.worker))
+                    args.version, args.status, args.tray, args.dry_run, args.worker,
+                    args.backup_db, args.verify_backup, args.restore_db, args.yes))
 
 
 def _paint_setup() -> None:
@@ -1189,6 +1243,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="print the version and exit")
     parser.add_argument("--hash-password", action="store_true",
                         help="print a WEB_PASSWORD_HASH line for the dashboard login")
+    parser.add_argument("--backup-db", action="store_true",
+                        help="write a consistent SQLite backup to data/backups/ and exit")
+    parser.add_argument("--verify-backup", metavar="PATH",
+                        help="verify a SQLite backup file's integrity and schema, then exit")
+    parser.add_argument("--restore-db", metavar="PATH",
+                        help="restore a SQLite backup into the live database (needs --yes)")
+    parser.add_argument("--yes", action="store_true",
+                        help="confirm --restore-db (stop the web/worker services first)")
     parser.add_argument("--menu", action="store_true",
                         help="show the interactive control panel")
     parser.add_argument("--install-scheduler", action="store_true",

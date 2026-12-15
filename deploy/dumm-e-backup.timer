@@ -1,0 +1,11 @@
+# Nightly at 03:00 UTC; Persistent=true catches up after downtime.
+[Unit]
+Description=Nightly Dumm-E SQLite backup
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 UTC
+Persistent=true
+Unit=dumm-e-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **1138 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **1173 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 11,502 lines across 57 Python files (+ webapp/ templates & static) |
-| Tests | 13,996 lines, 1138 tests, ~83 s |
+| Application | 12,070 lines across 60 Python files (+ webapp/ templates & static) |
+| Tests | 14,835 lines, 1173 tests, ~86 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (continuous systemd user service) |
@@ -226,8 +226,8 @@ New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-bac
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
 `test_validator.py`, and `get_deck_rows` in `test_portal.py` — 64 added (858 → 922); the dashboard
 foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (→ 1047), D3 adds
-13 more (→ 1060), D4 adds 31 more (→ 1091), D5 adds 22 more (→ 1113), and D6 adds 25 more
-(→ 1138).
+13 more (→ 1060), D4 adds 31 more (→ 1091), D5 adds 22 more (→ 1113), D6 adds 25 more
+(→ 1138), and D8 adds 35 more (→ 1173).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -280,7 +280,8 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   for `https://dumm-e.autovoiceintegration.com`; `/healthz` 200, unauth `/system` → login, logged-in
   `/system` shows Worker OK. `--test-worker` all OK; `--status` exit 0. Dashboard login credentials
   are in root-only `data/dashboard_login.txt` (mode 600, git-ignored).
-- **Next increments:** D7 email/AI.
+- **Subsequent increments:** dashboard D0–D8 complete (including learning D6 and hardening D8);
+  D7 email/AI (M7/M9) remains deliberately deferred and out of scope for this CLI-first product.
 
 ### 2.11 Dashboard D1 — queue, trunks, upload (2026-12-15)
 
@@ -448,6 +449,44 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   via the learned profile → disabled profile on Learning → third upload `needs_input` again →
   re-enabled → audit page showed `mapping_saved` and job filter → test profile/jobs/files removed.
 
+### 2.17 Dashboard D8 — polish and hardening (2026-12-15)
+
+- **Migration `003_review.sql`:** `reviewed_at`/`reviewed_by` on `header_profile` and
+  `trunk_alias`; review-needed clears once kept; Learning and failed/rolled-back job pages show
+  Keep/Disable prompts (toggle/keep routes accept safe local `next` redirects).
+- **Aliases:** marked informational on Learning — no email/sender-domain ingestion exists yet, so
+  they do not auto-assign trunks (existing scoped CRUD/CHECK retained).
+- **Missed schedules:** `ASSIGN_MAX_LATENESS_HOURS=24`; lateness measured against effective due
+  time (`next_attempt_at` or `run_at`); older → assignment `failed` without portal contact,
+  linked job `scheduled → uploaded` + `missed_schedule` event + `assignment_missed` notice; limit
+  boundary runs; retries unaffected.
+- **Backups:** `backup.py` online SQLite backup (single-file DELETE journal, `integrity_check` +
+  schema validation, rotation `BACKUP_KEEP=14`), verified restore with pre-restore safety copy,
+  WAL/SHM cleanup and atomic replace. CLI `--backup-db`, `--verify-backup PATH`,
+  `--restore-db PATH --yes`. `deploy/dumm-e-backup.{service,timer}` added; VPS user timer enabled
+  at 03:00 UTC (Persistent) and triggered successfully.
+- **Notifications:** `notify.py` supports none/slack/discord/webhook/telegram, never raises,
+  redacts secrets; wired to publish failure, daemon processing failure, rejection, final
+  assignment failure, rollback success/refusal, missed schedule and worker tick failure.
+- **Structured logs:** `worker_log.py` JSONL `logs/worker.jsonl` with `job_id`; daemon tick emits
+  job_processed/job_diff/job_publish/command/assignment, run_forever emits tick_failed; `/system`
+  shows latest 20 parsed events.
+- **Accessibility/mobile:** skip link (verified first Tab stop), main landmark, nav aria-current,
+  color-scheme meta, select/textarea focus, 640px/coarse-pointer rules, reduced motion, HTMX
+  loading + alert focus. `docs/ACCESSIBILITY_CHECKLIST.md` records manual checklist, 360px no
+  overflow, dark mode, screen-reader labels, POST-back behavior, worker-down banner, page-weight
+  budget (HTML 3.4–13.7 KB ≤100 KB; static 19.6 KB gzip ≤60 KB; server 9–13 ms <150 ms).
+- **Screenshots / operator guide:** real captures in `docs/screenshots/` linked from README's
+  upload → approve → schedule → rollback operator guide.
+- **Tests (+35: 1138 → 1173):** `test_backup`, `test_notify`, `test_missed_schedule`,
+  `test_worker_log`, `test_web_d8`, extended `test_learning_store`/`test_db`/`test_dumm_e`.
+- **Live VPS (2026-12-15, HTTPS):** migrations `[1,2,3]`; live backup → verify → restore
+  round-trip with services stopped (safety copy validated) then restarted; backup timer enabled
+  and run; test job produced structured `job_processed`/`job_diff` records with `job_id` and
+  System page events; linked 25h-missed assignment failed locally without touching the switch
+  (job back to `uploaded`, `missed_schedule` audit, structured assignment log); screenshots
+  captured desktop/mobile/dark; page-weight measured; test job, missed rows and files cleaned up.
+
 ## 3. What is left
 
 ### 3.1 Known gaps, in priority order
@@ -558,18 +597,21 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 922 passed
+python -m pytest -q                  # 1173 passed
 python dumm_e.py --version           # Dumm-E CLI 2.4.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
+python dumm_e.py --backup-db         # verified SQLite snapshot in data/backups/
 ```
 
 On the server, after `./install.sh`:
 
 ```bash
 ./run.sh --test-worker
-journalctl --user -u dumm-e-assignments -f
-tail -f logs/scheduler.log           # one timestamped line per run
+systemctl --user status dumm-e-worker dumm-e-web dumm-e-backup.timer
+journalctl --user -u dumm-e-worker -f
+tail -f logs/worker.log              # one timestamped line per run
+tail -f logs/worker.jsonl            # structured events with job_id
 ```
 
 ---

@@ -151,7 +151,8 @@ def list_aliases(*, conn: sqlite3.Connection | None = None) -> list[dict]:
         for row in rows:
             item = dict(row)
             item["review_needed"] = bool(
-                item["active"] and item.get("source_job_status") in ("failed", "rolled_back"))
+                item["active"] and item.get("source_job_status") in ("failed", "rolled_back")
+                and not item.get("reviewed_at"))
             out.append(item)
         return out
 
@@ -206,5 +207,64 @@ def _profile_row(row, *, review: bool = False) -> dict:
         item["transforms"] = {}
     if review:
         item["review_needed"] = bool(
-            item.get("active") and item.get("source_job_status") in ("failed", "rolled_back"))
+            item.get("active") and item.get("source_job_status") in ("failed", "rolled_back")
+            and not item.get("reviewed_at"))
     return item
+
+
+def mark_profile_reviewed(profile_id: int, *, actor: str,
+                          conn: sqlite3.Connection | None = None) -> bool:
+    with _conn(conn) as active, active:
+        cur = active.execute(
+            "UPDATE header_profile SET reviewed_at=?, reviewed_by=? WHERE id=?",
+            (db.now_utc(), actor, profile_id))
+        return cur.rowcount == 1
+
+
+def mark_alias_reviewed(alias_id: int, *, actor: str,
+                        conn: sqlite3.Connection | None = None) -> bool:
+    with _conn(conn) as active, active:
+        cur = active.execute(
+            "UPDATE trunk_alias SET reviewed_at=?, reviewed_by=? WHERE id=?",
+            (db.now_utc(), actor, alias_id))
+        return cur.rowcount == 1
+
+
+def rows_for_job(job_id: int, *, conn: sqlite3.Connection | None = None) -> dict:
+    """Active learned rows sourced from this job, for the keep/disable prompt."""
+    with _conn(conn) as active:
+        profiles = active.execute(
+            "SELECT p.*, c.name AS carrier_name, j.status AS source_job_status"
+            " FROM header_profile p LEFT JOIN carriers c ON c.id = p.carrier_id"
+            " LEFT JOIN jobs j ON j.id = p.source_job_id"
+            " WHERE p.source_job_id=? AND p.active=1 ORDER BY p.id",
+            (job_id,)).fetchall()
+        aliases = active.execute(
+            "SELECT a.*, t.name AS trunk_name, c.name AS carrier_name,"
+            " j.status AS source_job_status FROM trunk_alias a"
+            " LEFT JOIN trunks t ON t.id = a.trunk_id"
+            " LEFT JOIN carriers c ON c.id = a.carrier_id"
+            " LEFT JOIN jobs j ON j.id = a.source_job_id"
+            " WHERE a.source_job_id=? AND a.active=1 ORDER BY a.id",
+            (job_id,)).fetchall()
+    profile_items = []
+    for row in profiles:
+        item = _profile_row(row, review=True)
+        mapped = {key: value for key, value in item["column_map"].items() if value}
+        item["summary"] = ", ".join(f"{key}<-{value}" for key, value in mapped.items())
+        profile_items.append(item)
+    alias_items = []
+    for row in aliases:
+        item = dict(row)
+        item["review_needed"] = bool(
+            item.get("source_job_status") in ("failed", "rolled_back")
+            and not item.get("reviewed_at"))
+        scope = []
+        if item.get("carrier_name"):
+            scope.append(f"carrier: {item['carrier_name']}")
+        if item.get("sender_domain"):
+            scope.append(f"domain: {item['sender_domain']}")
+        item["summary"] = " / ".join(scope) + (f" -> {item['trunk_name']}"
+                                              if item.get("trunk_name") else "")
+        alias_items.append(item)
+    return {"profiles": profile_items, "aliases": alias_items}

@@ -12,6 +12,13 @@ from webapp.deps import csrf_protect, render
 router = APIRouter()
 
 
+def _safe_next(value, default: str = "/learning") -> str:
+    text = str(value or "").strip()
+    if text.startswith("/") and not text.startswith("//"):
+        return text
+    return default
+
+
 def _context(*, conn=None, errors=None) -> dict:
     profiles = learning.list_profiles(conn=conn)
     for profile in profiles:
@@ -35,18 +42,40 @@ def learning_page(request: Request) -> HTMLResponse:
 
 @router.post("/learning/profile/{profile_id}/toggle",
              dependencies=[Depends(csrf_protect)])
-def toggle_profile(request: Request, profile_id: int) -> RedirectResponse:
+def toggle_profile(request: Request, profile_id: int,
+                   next: str = Form("")) -> RedirectResponse:
     if not learning.set_profile_active(profile_id):
         raise HTTPException(status_code=404, detail="Profile not found")
-    return RedirectResponse("/learning", status_code=303)
+    return RedirectResponse(_safe_next(next), status_code=303)
 
 
 @router.post("/learning/alias/{alias_id}/toggle",
              dependencies=[Depends(csrf_protect)])
-def toggle_alias(request: Request, alias_id: int) -> RedirectResponse:
+def toggle_alias(request: Request, alias_id: int,
+                 next: str = Form("")) -> RedirectResponse:
     if not learning.set_alias_active(alias_id):
         raise HTTPException(status_code=404, detail="Alias not found")
-    return RedirectResponse("/learning", status_code=303)
+    return RedirectResponse(_safe_next(next), status_code=303)
+
+
+@router.post("/learning/profile/{profile_id}/keep",
+             dependencies=[Depends(csrf_protect)])
+def keep_profile(request: Request, profile_id: int,
+                 next: str = Form("")) -> RedirectResponse:
+    user = request.session.get("user") or "operator"
+    if not learning.mark_profile_reviewed(profile_id, actor=user):
+        raise HTTPException(status_code=404, detail="Profile not found")
+    return RedirectResponse(_safe_next(next), status_code=303)
+
+
+@router.post("/learning/alias/{alias_id}/keep",
+             dependencies=[Depends(csrf_protect)])
+def keep_alias(request: Request, alias_id: int,
+               next: str = Form("")) -> RedirectResponse:
+    user = request.session.get("user") or "operator"
+    if not learning.mark_alias_reviewed(alias_id, actor=user):
+        raise HTTPException(status_code=404, detail="Alias not found")
+    return RedirectResponse(_safe_next(next), status_code=303)
 
 
 @router.post("/learning/aliases", response_class=HTMLResponse,

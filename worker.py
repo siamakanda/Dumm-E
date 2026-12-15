@@ -9,6 +9,7 @@ from typing import Any
 import assignments
 import config
 import jobs
+import notify
 from publish import warn_reload_pending
 from ui import console
 
@@ -47,7 +48,13 @@ def run_due(portal, *, now: str | None = None) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     try:
         assignments.reclaim_stale(now, stale_after_minutes=config.ASSIGN_STALE_MINUTES, conn=conn)
+        max_late = config.ASSIGN_MAX_LATENESS_HOURS * 3600
         for job in assignments.due(now, conn=conn):
+            effective_due = job.get("next_attempt_at") or job["run_at"]
+            lateness = assignments.lateness_seconds(effective_due, now)
+            if lateness is not None and lateness > max_late:
+                results.append(_fail_missed(job, now, conn, lateness))
+                continue
             if not assignments.claim(job["id"], now, conn=conn,
                                      trunk_id=job["trunk_id"]):
                 continue
@@ -55,6 +62,46 @@ def run_due(portal, *, now: str | None = None) -> list[dict[str, Any]]:
     finally:
         conn.close()
     return results
+
+
+def _fail_missed(job: dict, now: str, conn, lateness_seconds: int) -> dict[str, Any]:
+    """A pending assignment missed by more than the configured limit is failed, not run."""
+    hours = lateness_seconds / 3600
+    reason = (f"missed schedule by {hours:.1f} hours "
+              f"(limit {config.ASSIGN_MAX_LATENESS_HOURS}h) - marked failed; "
+              "review and reschedule")
+    assignments.finish(job["id"], assignments.FAILED, error=reason, conn=conn, now=now)
+    dashboard_job_id = job.get("job_id")
+    if dashboard_job_id is not None:
+        details = {"assignment_id": job["id"], "run_at": job["run_at"],
+                   "lateness_hours": round(hours, 2), "reason": reason}
+        try:
+            current = jobs.get_job(int(dashboard_job_id))
+            if current and current["status"] == "scheduled":
+                jobs.transition(int(dashboard_job_id), "uploaded",
+                                action="missed_schedule", actor="system",
+                                details=details)
+            elif current:
+                jobs.log_event(int(dashboard_job_id), "missed_schedule", actor="system",
+                               details=details, from_status=current["status"],
+                               to_status=current["status"])
+        except Exception as exc:  # noqa: BLE001 - the missed assignment is already recorded
+            console.warn(f"could not update job {dashboard_job_id} after missed schedule: {exc}")
+    result = {
+        "job_id": job["id"], "deck_id": job["deck_id"], "deck_name": job.get("deck_name"),
+        "trunk_id": job["trunk_id"], "trunk_name": job["trunk_name"],
+        "status": assignments.FAILED, "error": reason, "will_retry": False,
+        "missed": True, "dashboard_job_id": dashboard_job_id,
+    }
+    notify.send(
+        "assignment_missed",
+        f"Assignment #{job['id']} for deck #{job['deck_id']} on '{job['trunk_name']}' "
+        f"was missed by {hours:.1f}h and marked failed; review and reschedule it.",
+        job_id=int(dashboard_job_id) if dashboard_job_id is not None else None,
+        details={"assignment_id": job["id"], "deck_id": job["deck_id"],
+                 "run_at": job["run_at"], "lateness_hours": round(hours, 2)},
+    )
+    return result
 
 
 def rollback_job(portal, job_id: int, *, now: str | None = None) -> dict[str, Any]:
@@ -108,10 +155,24 @@ def rollback_job(portal, job_id: int, *, now: str | None = None) -> dict[str, An
     finally:
         conn.close()
     _audit_rollback(result)
+    restored = f"deck #{target}" if target is not None else "no deck"
+    notify.send(
+        "rollback",
+        f"Rollback complete: deck #{result['deck_id']} on '{result['trunk_name']}' "
+        f"restored to {restored}",
+        job_id=job.get("job_id"),
+        details={"assignment_id": job_id, "deck_id": result["deck_id"],
+                 "restored_deck_id": target},
+    )
     return result
 
 
 def _refused(job_id: int, reason: str) -> dict[str, Any]:
+    notify.send(
+        "rollback_failed",
+        f"Rollback refused or failed for assignment #{job_id}: {reason}",
+        details={"assignment_id": job_id, "reason": reason},
+    )
     return {"job_id": job_id, "status": "refused", "error": reason, "rolled_back": False}
 
 
@@ -171,7 +232,7 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
     result: dict[str, Any] = {
         "job_id": job["id"], "deck_id": job["deck_id"], "deck_name": job["deck_name"],
         "trunk_id": job["trunk_id"], "trunk_name": job["trunk_name"],
-        "status": assignments.RUNNING,
+        "dashboard_job_id": job.get("job_id"), "status": assignments.RUNNING,
     }
     try:
         trunk = portal.get_trunk(job["trunk_id"])
@@ -283,3 +344,12 @@ def _audit(job: dict, result: dict) -> None:
         config.append_jsonl(config.ASSIGNMENTS_AUDIT, record)
     except OSError as exc:
         console.warn(f"could not write the assignment audit: {exc}")
+    if result["status"] == assignments.FAILED and not result.get("will_retry"):
+        notify.send(
+            "assignment_failed",
+            f"Assignment #{job.get('id')} for deck {job.get('deck_id')} on "
+            f"'{job.get('trunk_name')}' failed: {result.get('error')}",
+            job_id=job.get("job_id"),
+            details={"assignment_id": job.get("id"), "deck_id": job.get("deck_id"),
+                     "error": result.get("error")},
+        )

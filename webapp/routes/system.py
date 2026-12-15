@@ -6,6 +6,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 import commands as commands_queue
 import health
+import worker_log
 from webapp.deps import render, worker_badge
 
 router = APIRouter()
@@ -30,8 +31,13 @@ def system_page(request: Request) -> HTMLResponse:
         recent_commands = list(reversed(commands_queue.list_all()[-20:]))
     except Exception:  # noqa: BLE001 - the System page must still render
         recent_commands = []
+    try:
+        recent_events = worker_log.tail(20)
+    except Exception:  # noqa: BLE001
+        recent_events = []
     return render(request, "system.html", {
         "worker": worker,
         "info": health.system_info(),
         "recent_commands": recent_commands,
+        "recent_events": recent_events,
     })

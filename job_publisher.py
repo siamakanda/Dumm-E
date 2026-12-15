@@ -11,6 +11,7 @@ import approvals
 import db
 import directory
 import jobs
+import notify
 import operations
 import publish
 from domain import build_deck_name
@@ -163,4 +164,6 @@ def _fail(job_id: int, reason: str, conn) -> str:
                         failure_reason=reason, conn=conn)
     except Exception:  # noqa: BLE001 - the failure is already being recorded
         pass
+    notify.send("job_failed", f"Job #{job_id} failed while publishing: {reason}",
+                job_id=job_id, details={"reason": reason})
     return "failed"

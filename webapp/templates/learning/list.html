@@ -38,13 +38,19 @@
               </td>
               <td>
                 {{ "active" if p.active else "disabled" }}
-                {% if p.review_needed %}<span class="badge severity-warn">review needed</span>{% endif %}
+                {% if p.review_needed %}<span class="badge severity-warn">review needed</span>{% elif p.reviewed_by %}kept by {{ p.reviewed_by }}{% endif %}
               </td>
               <td>
                 <form method="post" action="/learning/profile/{{ p.id }}/toggle" class="inline">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <button type="submit">{{ "Disable" if p.active else "Enable" }}</button>
                 </form>
+                {% if p.review_needed %}
+                  <form method="post" action="/learning/profile/{{ p.id }}/keep" class="inline">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit">Keep</button>
+                  </form>
+                {% endif %}
               </td>
             </tr>
           {% endfor %}
@@ -58,6 +64,10 @@
 
 <section class="card">
   <h2>Trunk aliases</h2>
+  <p class="warning">
+    Aliases are informational today: uploads pick a trunk explicitly and there is no email or
+    sender-domain ingestion path, so aliases do not auto-assign trunks.
+  </p>
   {% if aliases %}
     <div class="table-wrap">
       <table class="data">
@@ -84,13 +94,19 @@
               <td>{{ a.confirmed_by }} &mdash; {{ a.confirmed_at | utc }}</td>
               <td>
                 {{ "active" if a.active else "disabled" }}
-                {% if a.review_needed %}<span class="badge severity-warn">review needed</span>{% endif %}
+                {% if a.review_needed %}<span class="badge severity-warn">review needed</span>{% elif a.reviewed_by %}kept by {{ a.reviewed_by }}{% endif %}
               </td>
               <td>
                 <form method="post" action="/learning/alias/{{ a.id }}/toggle" class="inline">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <button type="submit">{{ "Disable" if a.active else "Enable" }}</button>
                 </form>
+                {% if a.review_needed %}
+                  <form method="post" action="/learning/alias/{{ a.id }}/keep" class="inline">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit">Keep</button>
+                  </form>
+                {% endif %}
               </td>
             </tr>
           {% endfor %}

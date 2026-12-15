@@ -36,6 +36,13 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "STATE_FILE", tmp_path / "state.json")
     monkeypatch.setattr(config, "SESSION_LOCK", tmp_path / "session.lock")
     monkeypatch.setattr(config, "ENV_FILE", tmp_path / ".env")
+    # D8 hardening: backups, structured logs and notifications stay offline/temp.
+    monkeypatch.setattr(config, "BACKUP_DIR", tmp_path / "backups")
+    monkeypatch.setattr(config, "WORKER_LOG", tmp_path / "logs" / "worker.jsonl")
+    monkeypatch.setattr(config, "NOTIFY_CHANNEL", "none")
+    monkeypatch.setattr(config, "NOTIFY_WEBHOOK_URL", "")
+    monkeypatch.setattr(config, "NOTIFY_TELEGRAM_TOKEN", "")
+    monkeypatch.setattr(config, "NOTIFY_TELEGRAM_CHAT_ID", "")
     # Tests must never spawn a real Windows tray process.
     monkeypatch.setenv("DUMME_NO_TRAY", "1")
     # The worker tests exercise due assignment logic; let them behave as if a UI is alive.

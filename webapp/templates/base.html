@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <meta name="htmx-config" content='{"includeIndicatorStyles": false}'>
   <title>{% block title %}Dumm-E{% endblock %}</title>
@@ -11,16 +12,17 @@
   <script src="/static/app.js" defer></script>
 </head>
 <body hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
+  <a class="skip-link" href="#main-content">Skip to content</a>
   <header class="topbar">
     <a class="brand" href="/system">Dumm-E</a>
     {% if user %}
       <nav class="nav" aria-label="Main">
-        <a href="/queue">Queue</a>
-        <a href="/upload">Upload</a>
-        <a href="/trunks">Trunks</a>
-        <a href="/learning">Learning</a>
-        <a href="/audit">Audit</a>
-        <a href="/system">System</a>
+        <a href="/queue" {% if request.url.path.startswith('/queue') %}aria-current="page"{% endif %}>Queue</a>
+        <a href="/upload" {% if request.url.path.startswith('/upload') %}aria-current="page"{% endif %}>Upload</a>
+        <a href="/trunks" {% if request.url.path.startswith('/trunks') %}aria-current="page"{% endif %}>Trunks</a>
+        <a href="/learning" {% if request.url.path.startswith('/learning') %}aria-current="page"{% endif %}>Learning</a>
+        <a href="/audit" {% if request.url.path.startswith('/audit') %}aria-current="page"{% endif %}>Audit</a>
+        <a href="/system" {% if request.url.path.startswith('/system') %}aria-current="page"{% endif %}>System</a>
       </nav>
       <div class="topbar-right">
         {% if worker %}
@@ -39,7 +41,7 @@
       Worker not responding &mdash; approvals and activations will not run.
     </div>
   {% endif %}
-  <main class="container">
+  <main id="main-content" class="container" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
 </body>

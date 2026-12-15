@@ -134,6 +134,31 @@ def test_alias_normalizes_resolves_scoped_and_toggles():
     assert learning.set_profile_active(99999) is False
 
 
+def test_marking_reviewed_clears_review_needed_and_rows_for_job_summarizes():
+    _seed_carrier_trunk()
+    job_id = jobs.create_job(status="failed")
+    profile_id = learning.save_profile(
+        carrier_id=1, headers=["ColA", "ColB", "ColC"],
+        column_map={"prefix": "ColA", "inter_rate": "ColB", "intra_rate": "ColC"},
+        confirmed_by="admin", source_job_id=job_id)
+    alias_id = learning.save_alias(alias="Alias", trunk_id=87, carrier_id=1,
+                                   confirmed_by="admin", source_job_id=job_id)
+
+    rows = learning.rows_for_job(job_id)
+    assert [item["id"] for item in rows["profiles"]] == [profile_id]
+    assert rows["profiles"][0]["review_needed"] is True
+    assert "prefix<-ColA" in rows["profiles"][0]["summary"]
+    assert [item["id"] for item in rows["aliases"]] == [alias_id]
+    assert "carrier: BTCL Test Carrier" in rows["aliases"][0]["summary"]
+
+    assert learning.mark_profile_reviewed(profile_id, actor="admin") is True
+    assert learning.mark_alias_reviewed(alias_id, actor="admin") is True
+    assert {p["id"]: p for p in learning.list_profiles()}[profile_id]["review_needed"] is False
+    assert {a["id"]: a for a in learning.list_aliases()}[alias_id]["review_needed"] is False
+    assert learning.mark_profile_reviewed(99999, actor="admin") is False
+    assert learning.mark_alias_reviewed(99999, actor="admin") is False
+
+
 def test_alias_review_needed_for_rolled_back_source_job():
     _seed_carrier_trunk()
     job_id = jobs.create_job(status="rolled_back")

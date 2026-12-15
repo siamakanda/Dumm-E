@@ -25,6 +25,7 @@ import db
 import directory
 import jobs
 import learning
+import notify
 import preview
 from cleaner import read_clean
 from domain import parse_billing_cycle
@@ -144,6 +145,9 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood") -> dic
                  if job.get("trunk_id") is not None else None)
         trunks = directory.list_trunks(conn=conn)
         diff_summary = jobs.get_diff_summary(job_id, conn=conn)
+        learning_review = (learning.rows_for_job(job_id, conn=conn)
+                           if job["status"] in ("failed", "rolled_back")
+                           else {"profiles": [], "aliases": []})
     finally:
         conn.close()
     warnings = [f for f in findings if f["severity"] == "warn"]
@@ -193,6 +197,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood") -> dic
         "default_date": default_date,
         "default_time": default_time,
         "schedule_echo": echo_text,
+        "learning_review": learning_review,
         "show_mapping": (job["status"] == "needs_input"
                          or bool(job.get("column_map_json")))
                         and any(f["role"] == "original" for f in files),
@@ -393,6 +398,8 @@ def job_reject(request: Request, job_id: int,
                         details={"reason": text}, conn=conn)
     finally:
         conn.close()
+    notify.send("job_rejected", f"Job #{job_id} was rejected: {text}",
+                job_id=job_id, details={"reason": text})
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
