@@ -273,6 +273,11 @@ Notes: `docs/DASHBOARD_NOTES.md`.
 - **Tests (+62: 922 → 984):** `test_db`, `test_jobs`, `test_commands`, `test_health`, `test_daemon`,
   `test_web_security`, `test_web_shell`; `test_systemd_timer`/`test_scheduler`/`test_worker_check`
   updated for the continuous service.
+- **Live VPS (2026-12-15):** `dumm-e-worker.service` replaced the hourly timer (active, fresh
+  heartbeat); `dumm-e-web.service` runs uvicorn on `127.0.0.1:8000` behind nginx + Let's Encrypt
+  for `https://dumm-e.autovoiceintegration.com`; `/healthz` 200, unauth `/system` → login, logged-in
+  `/system` shows Worker OK. `--test-worker` all OK; `--status` exit 0. Dashboard login credentials
+  are in root-only `data/dashboard_login.txt` (mode 600, git-ignored).
 - **Next increments:** D1 queue/upload/trunks UI, D2 Understood/Preview, D3 diff, D4 approve +
   job runner, D5 schedule/rollback UI, D6 learning/mapping/audit, D7 email/AI.
 
