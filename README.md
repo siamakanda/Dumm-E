@@ -424,8 +424,10 @@ run the one-shot worker from cron:
 
 ### Dashboard web shell
 
-The D0 dashboard serves a login page and a `/system` status page (worker heartbeat, DB, disk,
-version). It runs as its own process on `127.0.0.1` behind nginx/TLS.
+The dashboard serves `/login`, `/system` (worker heartbeat, DB, disk, version), `/queue`
+(filterable, attention-ordered, HTMX-polled job list), `/upload` (CSV/XLSX, archived under
+`data/archive/`, duplicate SHA-256 prompt), `/trunks` (+ Sync now), and a minimal `/jobs/{id}`.
+It runs as its own process on `127.0.0.1` behind nginx/TLS.
 
 1. Add to `.env` (never commit):
    ```bash

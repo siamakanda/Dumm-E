@@ -33,3 +33,17 @@ answers to `DASHBOARD_PLAN.md` §12.
   signed session cookie, per-session CSRF (header + form field), login throttle (5/15 min),
   security headers (CSP etc.), `/healthz`, `/system` (heartbeat pill + stale-worker banner),
   error pages. `python dumm_e.py --hash-password` generates `WEB_PASSWORD_HASH`.
+
+## D1 — queue, trunks, upload (built 2026-12-15)
+- **Queue default filter:** shows all statuses (the plan suggested defaulting to attention
+  statuses, but a freshly uploaded `received` job would then vanish from the queue); attention
+  ordering still puts `needs_input`/`failed` first, then `ready_for_review`, then
+  `scheduled`/`uploaded`, then the rest.
+- **Upload whitelist:** `.csv` and `.xlsx` only for now; `.zip` stays CLI-only until the M7
+  ingestion limits land.
+- **Archive naming:** `data/archive/<yyyy>/<mm>/<sha256[:16]>_<safe-name>` (SHA-256 prefix per
+  DASHBOARD_PLAN §4; full hash stored in `job_files.sha256`).
+- **Duplicates:** same SHA-256 on a non-failed job prompts before re-upload; `failed` jobs do not
+  block a retry.
+- **Sync:** the web process only enqueues `sync_trunks`; the continuous worker performs the portal
+  calls and writes `carriers`/`trunks`.

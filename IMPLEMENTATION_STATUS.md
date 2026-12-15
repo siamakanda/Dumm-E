@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **984 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **1007 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 8,440 lines across 43 Python files (+ webapp/ templates & static) |
-| Tests | 10,502 lines, 984 tests, ~61 s |
+| Application | 8,920 lines across 48 Python files (+ webapp/ templates & static) |
+| Tests | 10,979 lines, 1007 tests, ~63 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (continuous systemd user service) |
@@ -225,7 +225,7 @@ the source of truth.
 New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-back cases in
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
 `test_validator.py`, and `get_deck_rows` in `test_portal.py` — 64 added (858 → 922); the dashboard
-foundation adds 62 more (→ 984).
+foundation adds 62 more (→ 984), and D1 adds 23 more (→ 1007).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -278,8 +278,30 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   for `https://dumm-e.autovoiceintegration.com`; `/healthz` 200, unauth `/system` → login, logged-in
   `/system` shows Worker OK. `--test-worker` all OK; `--status` exit 0. Dashboard login credentials
   are in root-only `data/dashboard_login.txt` (mode 600, git-ignored).
-- **Next increments:** D1 queue/upload/trunks UI, D2 Understood/Preview, D3 diff, D4 approve +
-  job runner, D5 schedule/rollback UI, D6 learning/mapping/audit, D7 email/AI.
+- **Next increments:** D2 Understood/Preview, D3 diff, D4 approve + job runner, D5
+  schedule/rollback UI, D6 learning/mapping/audit, D7 email/AI.
+
+### 2.11 Dashboard D1 — queue, trunks, upload (2026-12-15)
+
+- **Queue (`/queue`):** attention-ordered (needs_input/failed → ready_for_review →
+  scheduled/uploaded → rest), filter by status (multi), trunk, free-text search (id, carrier, trunk,
+  file name), server-side pagination (100/page, max 500), status badges + next-action links,
+  HTMX row polling every 10 s via `/queue/partial/rows` (filters preserved; works without JS).
+- **Trunks (`/trunks`):** list synced carriers/trunks with active deck + synced_at; **Sync now**
+  enqueues a `sync_trunks` command (POST + CSRF); latest sync status shown. Worker executes it.
+- **Upload (`/upload`):** multi-file CSV/XLSX form, synced-trunk selector, size cap
+  (`MAX_UPLOAD_MB`=50) and extension whitelist; streams to a staging directory while hashing;
+  archives to `data/archive/<yyyy>/<mm>/<sha16>_<safe-name>`; duplicate SHA-256 on a non-failed job
+  shows a confirm prompt ("Upload anyway"); creates one `received` job per submission with all
+  files as `job_files` (no switch calls from web). Drag-drop in `app.js`.
+- **Job page (minimal):** `/jobs/{id}` shows status, trunk, files, and event history — the link
+  target from the queue until D2 adds the tabs.
+- **Store helpers:** `uploads.py` (validate/safe-name/archive path/streaming hash/sha16 archive/
+  duplicate query), `directory.get_trunk`, `jobs.queue_jobs`, `config.ARCHIVE_DIR`.
+- **Tests (+23: 984 → 1007):** `test_uploads`, `test_queue_store`, `test_web_d1`.
+- **Live VPS (2026-12-15, HTTPS):** signed in, pressed Sync now → worker executed `sync_trunks`
+  (done, trunks listed), uploaded a CSV → job created + archived + shown in queue/job page/partial,
+  duplicate upload showed the confirm prompt; test job and archived file cleaned up afterwards.
 
 ## 3. What is left
 
