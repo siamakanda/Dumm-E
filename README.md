@@ -126,7 +126,8 @@ pick something or hit **Back**:
 billing cycle, effective date and merge, then converts, creates the rate deck and uploads it.
 **Choose which inbox files...** opens a picker where **Space** ticks a row, **A**/**N** take
 all/none, and **Enter** converts only the ticked files — the rest stay in `inbox\`.
-**Choose files from another folder...** does the same for any path you name. Converted files are
+**Choose files from another folder...** opens a native file dialog when the desktop has one, and
+otherwise asks for a file or folder path. Converted files are
 written to `inbox\converted\`. Other groups: **Scheduled Assignments** (view, cancel, retry,
 roll back, or **change the date and time** of a queued job), **Worker Settings** (interval,
 self-check, install / remove), **Open Folders** (inbox, converted, processed, logs).

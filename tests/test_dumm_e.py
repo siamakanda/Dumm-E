@@ -882,11 +882,36 @@ def test_choose_files_dispatches_the_named_file(monkeypatch, tmp_path):
     deck = tmp_path / "rates.csv"
     deck.write_text("x", encoding="utf-8")
     seen = {}
+    monkeypatch.setattr(dumm_e, "_native_pick", lambda: (False, None))
     monkeypatch.setattr(dumm_e, "_dispatch",
                         lambda args, _ask: seen.update(files=args.files) or 0)
 
     assert dumm_e._choose_files(lambda _q: str(deck)) == 0
     assert seen["files"] == [str(deck)]
+
+
+def test_choose_files_uses_a_native_picker_when_available(monkeypatch, tmp_path):
+    deck = tmp_path / "rates.csv"
+    deck.write_text("x", encoding="utf-8")
+    seen = {}
+    monkeypatch.setattr(dumm_e, "_native_pick", lambda: (True, deck))
+    monkeypatch.setattr(dumm_e, "_dispatch",
+                        lambda args, _ask: seen.update(files=args.files) or 0)
+
+    def no_ask(_question):
+        raise AssertionError("must not ask to type a path when a picker is available")
+
+    assert dumm_e._choose_files(no_ask) == 0
+    assert seen["files"] == [str(deck)]
+
+
+def test_choose_files_cancel_in_the_native_picker_does_nothing(monkeypatch):
+    monkeypatch.setattr(dumm_e, "_native_pick", lambda: (True, None))
+
+    def no_ask(_question):
+        raise AssertionError("cancel must not fall back to typing a path")
+
+    assert dumm_e._choose_files(no_ask) == 0
 
 
 def test_assignment_errors_are_shown_as_one_readable_line(fake, capsys):

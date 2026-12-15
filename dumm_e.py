@@ -527,12 +527,44 @@ def _deck_history() -> None:
     panel.deck_history()
 
 
+def _native_pick() -> tuple[bool, Path | None]:
+    """``(available, chosen)`` from a native file dialog, or ``(False, None)`` when there is none.
+
+    ``available`` is False when tkinter or a display is missing (headless server); the caller
+    then falls back to typing a path. A cancel returns ``(True, None)``.
+    """
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except Exception:  # noqa: BLE001 - no tkinter: fall back to typing the path
+        return False, None
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            chosen = filedialog.askopenfilename(
+                title="Choose a rate deck file",
+                filetypes=[("Rate decks", "*.csv *.xlsx *.zip"), ("All files", "*.*")],
+            )
+        finally:
+            root.destroy()
+    except Exception:  # noqa: BLE001 - no display (Tk/TclError): fall back to typing
+        return False, None
+    return True, (Path(chosen) if chosen else None)
+
+
 def _choose_files(ask) -> int:
     """Let the user point at a file or folder instead of the inbox."""
-    answer = str(ask("path to a file or folder")).strip().strip('"')
-    if not answer:
-        return 0
-    path = Path(answer).expanduser()
+    available, picked = _native_pick()
+    if available:
+        if picked is None:                       # cancelled the dialog: do nothing
+            return 0
+        path = picked
+    else:
+        answer = str(ask("path to a file or folder")).strip().strip('"')
+        if not answer:
+            return 0
+        path = Path(answer).expanduser()
     if path.is_dir():
         files = scan_folder(path)
     elif path.is_file():
