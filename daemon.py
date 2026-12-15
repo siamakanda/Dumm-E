@@ -55,8 +55,12 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
             notify.send("job_failed", f"Job #{job['id']} failed during processing: {exc}",
                         job_id=job["id"], details={"error": str(exc)})
 
-    diff_jobs = [job for job in jobs.list_jobs(status="ready_for_review")
-                 if jobs.get_diff_summary(job["id"]) is None]
+    now_moment = _parse_stamp(stamp)
+    diff_jobs = []
+    for job in jobs.list_jobs(status="ready_for_review"):
+        summary = jobs.get_diff_summary(job["id"])
+        if summary is None or _diff_retry_due(summary, now_moment):
+            diff_jobs.append(job)
     approved_jobs = jobs.list_jobs(status="approved")
 
     conn = assignments.connect()
@@ -104,6 +108,25 @@ def tick(portal_factory=Portal, now: str | None = None) -> dict:
                                             "error": str(exc)})
     _emit_events(report)
     return report
+
+
+def _parse_stamp(stamp: str) -> dt.datetime:
+    return dt.datetime.strptime(stamp, config.UTC_FORMAT).replace(tzinfo=dt.timezone.utc)
+
+
+def _diff_retry_due(summary: dict, now_moment: dt.datetime) -> bool:
+    """Whether a previously unavailable diff should be attempted again automatically."""
+    counts = summary.get("counts") or {}
+    if not counts.get("unavailable"):
+        return False
+    if int(counts.get("attempts", 1)) >= int(config.DIFF_RETRY_ATTEMPTS):
+        return False
+    computed = summary.get("computed_at")
+    try:
+        when = _parse_stamp(str(computed))
+    except (TypeError, ValueError):
+        return True
+    return (now_moment - when).total_seconds() >= int(config.DIFF_RETRY_SECONDS)
 
 
 def _emit_events(report: dict) -> None:

@@ -6,13 +6,50 @@ deck cannot be read, the summary records ``unavailable`` + the error so the web 
 from __future__ import annotations
 
 import csv
+import inspect
+import time
 from decimal import Decimal, InvalidOperation
 
+import config
 import db
+import health
 import jobs
 
 RATE_COLUMNS = ("inter_rate", "intra_rate", "indeterminate_rate")
 TERM_COLUMNS = ("connect_fee", "init_duration", "increment", "grace_time")
+_ROWS_CACHE: dict[tuple[str, int], tuple[float, list[dict]]] = {}
+
+
+def clear_cache() -> None:
+    """Forget cached active-deck rows (used by tests and explicit refresh paths)."""
+    _ROWS_CACHE.clear()
+
+
+def _active_rows(portal, deck_id: int, *, on_progress=None) -> list[dict]:
+    key = (str(getattr(config, "BASE_URL", "")), int(deck_id))
+    ttl = int(config.DIFF_CACHE_SECONDS)
+    now = time.monotonic()
+    if ttl > 0:
+        for stale_key in [name for name, entry in _ROWS_CACHE.items()
+                          if now - entry[0] >= ttl]:
+            _ROWS_CACHE.pop(stale_key, None)
+        cached = _ROWS_CACHE.get(key)
+        if cached and now - cached[0] < ttl:
+            return cached[1]
+    if on_progress is not None and _supports_progress(portal):
+        rows = portal.get_deck_rows(deck_id, on_progress=on_progress)
+    else:
+        rows = portal.get_deck_rows(deck_id)
+    if ttl > 0 and rows is not None:
+        _ROWS_CACHE[key] = (now, list(rows))
+    return rows
+
+
+def _supports_progress(portal) -> bool:
+    try:
+        return "on_progress" in inspect.signature(portal.get_deck_rows).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None) -> dict:
@@ -30,10 +67,24 @@ def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None) -> d
         active_id = None
         active_rows = []
         error = None
+        prior = jobs.get_diff_summary(job_id, conn=active)
+        attempts = 1
+        if prior and (prior.get("counts") or {}).get("unavailable"):
+            attempts = int((prior.get("counts") or {}).get("attempts", 1)) + 1
+        last_beat = [time.monotonic()]
+
+        def touch(_count=None):
+            moment = time.monotonic()
+            if moment - last_beat[0] >= 15:
+                health.write_heartbeat(conn=active)
+                last_beat[0] = moment
+
         try:
+            health.write_heartbeat(conn=active)
             active_id = _active_deck_id(portal, job.get("trunk_id"))
             if active_id is not None:
-                active_rows = portal.get_deck_rows(active_id)
+                active_rows = _active_rows(portal, active_id, on_progress=touch)
+            health.write_heartbeat(conn=active)
         except Exception as exc:  # noqa: BLE001 - unreadable active deck blocks approval
             error = str(exc)
 
@@ -41,7 +92,7 @@ def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None) -> d
             summary = {
                 "active_deck_id": None,
                 "counts": {"unavailable": True, "error": error,
-                           "prefix_count": len(new_map)},
+                           "prefix_count": len(new_map), "attempts": attempts},
                 "avg_change_pct": None, "billing_terms_changed": 0,
                 "computed_at": stamp,
             }

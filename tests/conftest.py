@@ -7,10 +7,13 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import pytest
 
 import config
+import diff_runner
 
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
+    # Active-deck row cache is process-global; never carry it between tests.
+    diff_runner.clear_cache()
     # Deck responses must never land in the real data/ dir during tests.
     monkeypatch.setattr(config, "DECK_RESPONSES", tmp_path / "deck_responses.jsonl")
     # An empty drop folder, so tests never pick up real inbox files.
@@ -43,6 +46,8 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "NOTIFY_WEBHOOK_URL", "")
     monkeypatch.setattr(config, "NOTIFY_TELEGRAM_TOKEN", "")
     monkeypatch.setattr(config, "NOTIFY_TELEGRAM_CHAT_ID", "")
+    # Keep pagination pacing off in unit tests.
+    monkeypatch.setattr(config, "RATES_MIN_INTERVAL_SECONDS", 0.0)
     # Tests must never spawn a real Windows tray process.
     monkeypatch.setenv("DUMME_NO_TRAY", "1")
     # The worker tests exercise due assignment logic; let them behave as if a UI is alive.

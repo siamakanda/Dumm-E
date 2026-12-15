@@ -27,11 +27,16 @@ def _stub(portal, monkeypatch, pages, key, calls):
     monkeypatch.setattr(portal, "_request", fake_request)
 
 
+def test_page_size_uses_the_portal_max_of_500():
+    assert Portal.PAGE_SIZE == 500
+
+
 def test_list_decks_walks_every_page(monkeypatch):
     """The API returns 50 per page by default; a deck on page 3 must still be found."""
+    size = Portal.PAGE_SIZE
     pages = {
-        0: [{"id": i, "name": f"deck {i}"} for i in range(200)],
-        200: [{"id": i, "name": f"deck {i}"} for i in range(200, 260)],
+        0: [{"id": i, "name": f"deck {i}"} for i in range(size)],
+        size: [{"id": i, "name": f"deck {i}"} for i in range(size, size + 60)],
     }
     calls = []
     portal = Portal()
@@ -42,9 +47,9 @@ def test_list_decks_walks_every_page(monkeypatch):
         portal.session.close()
 
     ids = [d["deck_id"] for d in decks]
-    assert len(decks) == 260
-    assert ids[-1] == 259                       # the tail page is not lost
-    assert [params["offset"] for _, params in calls] == [0, 200]
+    assert len(decks) == size + 60
+    assert ids[-1] == size + 59                 # the tail page is not lost
+    assert [params["offset"] for _, params in calls] == [0, size]
     assert all(params["limit"] == Portal.PAGE_SIZE for _, params in calls)
 
 
@@ -87,7 +92,8 @@ def test_a_server_that_caps_the_page_size_is_still_walked(monkeypatch):
 
 
 def test_list_trunks_paginates_and_keeps_carrier_filter(monkeypatch):
-    pages = {0: [{"id": i, "name": f"trunk {i}", "rate_deck_id": None} for i in range(200)]}
+    pages = {0: [{"id": i, "name": f"trunk {i}", "rate_deck_id": None}
+                 for i in range(Portal.PAGE_SIZE)]}
     calls = []
     portal = Portal()
     _stub(portal, monkeypatch, pages, "carrier-trunks", calls)
@@ -96,7 +102,7 @@ def test_list_trunks_paginates_and_keeps_carrier_filter(monkeypatch):
     finally:
         portal.session.close()
 
-    assert len(trunks) == 200
+    assert len(trunks) == Portal.PAGE_SIZE
     assert calls[0][1]["carrier_id"] == 54
 
 
@@ -418,14 +424,15 @@ def test_upload_reauthenticates_once_on_401(monkeypatch, tmp_path):
 
 def test_get_deck_rows_paginates_and_keeps_only_rate_fields(monkeypatch):
     """A whole deck is six figures of rows; the diff needs only the four rate fields."""
+    size = Portal.PAGE_SIZE
     pages = {
         0: [{"id": i, "prefix": f"120{i:04d}", "inter_rate": "0.001",
              "intra_rate": "0.002", "indeterminate_rate": "0.002", "enabled": True}
-            for i in range(Portal.PAGE_SIZE)],
-        200: [{"id": 9, "prefix": "1201200", "inter_rate": "0.0012",
-               "intra_rate": "0.0012", "indeterminate_rate": "0.0012",
-               "connect_fee": "0", "init_duration": 12, "increment": 6,
-               "grace_time": 0}],
+            for i in range(size)],
+        size: [{"id": 9, "prefix": "1201200", "inter_rate": "0.0012",
+                "intra_rate": "0.0012", "indeterminate_rate": "0.0012",
+                "connect_fee": "0", "init_duration": 12, "increment": 6,
+                "grace_time": 0}],
     }
     calls = []
     portal = Portal()
@@ -441,14 +448,36 @@ def test_get_deck_rows_paginates_and_keeps_only_rate_fields(monkeypatch):
     finally:
         portal.session.close()
 
-    assert len(rows) == Portal.PAGE_SIZE + 1
+    assert len(rows) == size + 1
     assert calls[0][0] == "rate-decks/203/rates"
-    assert [offset for _, offset in calls] == [0, 200]
+    assert [offset for _, offset in calls] == [0, size]
     assert rows[-1] == {"prefix": "1201200", "inter_rate": "0.0012",
                         "intra_rate": "0.0012", "indeterminate_rate": "0.0012",
                         "connect_fee": "0", "init_duration": 12, "increment": 6,
                         "grace_time": 0}
     assert "id" not in rows[-1]              # extra portal fields are dropped
+
+
+def test_get_deck_rows_reports_progress_and_paces_requests(monkeypatch):
+    portal = Portal()
+    seen = []
+    captured = {}
+
+    def fake_paginate(path, key, params=None, **kwargs):
+        captured.update(kwargs)
+        for count in (Portal.PAGE_SIZE, Portal.PAGE_SIZE + 1):
+            kwargs["on_progress"](count)
+        return []
+
+    monkeypatch.setattr(portal, "_paginate", fake_paginate)
+    try:
+        monkeypatch.setattr(config, "RATES_MIN_INTERVAL_SECONDS", 0.25)
+        portal.get_deck_rows(203, on_progress=seen.append)
+    finally:
+        portal.session.close()
+
+    assert seen == [Portal.PAGE_SIZE, Portal.PAGE_SIZE + 1]
+    assert captured["min_interval"] == 0.25
 
 
 def test_get_deck_rows_uses_the_raised_diff_cap(monkeypatch):

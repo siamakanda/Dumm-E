@@ -10,8 +10,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import assignments
 import commands
 import daemon
+import diff_runner
 import directory
 import health
+import job_runner
 import jobs
 
 
@@ -110,6 +112,53 @@ def test_tick_processes_received_jobs_and_computes_their_diff(tmp_path):
     summary = jobs.get_diff_summary(job_id)
     assert summary["active_deck_id"] == 203
     assert summary["counts"]["unchanged"] == 1
+
+
+def _unavailable_summary(attempts=1, computed_at="2026-12-15T09:00:00Z"):
+    return {
+        "active_deck_id": None,
+        "counts": {"unavailable": True, "error": "429", "prefix_count": 1,
+                   "attempts": attempts},
+        "avg_change_pct": None, "billing_terms_changed": 0,
+        "computed_at": computed_at,
+    }
+
+
+def test_tick_retries_a_transiently_unavailable_diff(tmp_path):
+    directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
+    csv_path = tmp_path / "deck.csv"
+    csv_path.write_text(
+        "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+        "1201200,0.001,0.001,12,6,2027-01-01\n", encoding="utf-8")
+    job_id = jobs.create_job(trunk_id=87)
+    jobs.add_file(job_id, role="original", path=str(csv_path), sha256="x" * 64,
+                  size_bytes=10, original_name="deck.csv")
+    job_runner.process_job(job_id)
+    jobs.save_diff(job_id, _unavailable_summary(attempts=1,
+                                                computed_at="2026-12-15T09:00:00Z"), [])
+    portal = FakePortal()
+
+    report = daemon.tick(portal_factory=lambda: portal, now="2026-12-15T10:02:00Z")
+
+    assert report["diffs"] == [{"id": job_id, "status": "computed"}]
+    assert not jobs.get_diff_summary(job_id)["counts"].get("unavailable")
+
+
+def test_tick_does_not_retry_unavailable_diff_before_interval_or_after_max_attempts():
+    directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
+    recent = jobs.create_job(status="ready_for_review", trunk_id=87)
+    jobs.save_diff(recent, _unavailable_summary(attempts=1,
+                                                computed_at="2026-12-15T10:01:30Z"), [])
+    exhausted = jobs.create_job(status="ready_for_review", trunk_id=87)
+    jobs.save_diff(exhausted, _unavailable_summary(attempts=3,
+                                                   computed_at="2026-12-15T09:00:00Z"), [])
+
+    def no_portal():
+        raise AssertionError("no diff should be retried yet")
+
+    report = daemon.tick(portal_factory=no_portal, now="2026-12-15T10:02:00Z")
+
+    assert report["diffs"] == []
 
 
 def test_tick_publishes_an_approved_job(tmp_path):

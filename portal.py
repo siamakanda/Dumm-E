@@ -18,7 +18,9 @@ class Portal:
 
     RETRY_STATUS = frozenset({500, 502, 503, 504})
     RETRY_ATTEMPTS = 3
-    PAGE_SIZE = 200
+    # The switch caps rate pages at 500. A 29k-row active deck now needs ~59 GETs instead of
+    # 148, keeping the diff inside the endpoint's 120 requests/min rate limit.
+    PAGE_SIZE = 500
 
     def __init__(self):
         self.session = requests.Session()
@@ -106,17 +108,29 @@ class Portal:
             raise RuntimeError(f"{action} returned invalid JSON: {text[:300]}") from exc
 
     def _paginate(self, path: str, key: str, params: dict | None = None, *,
-                  max_items: int = 50_000) -> list[dict]:
+                  max_items: int = 50_000, min_interval: float = 0.0,
+                  on_progress=None) -> list[dict]:
         """Walk limit/offset pages - the API returns 50 per page unless asked otherwise."""
         items: list[dict] = []
         offset = 0
+        last_start = None
         while True:
+            if min_interval > 0 and last_start is not None:
+                wait = min_interval - (time.monotonic() - last_start)
+                if wait > 0:
+                    time.sleep(wait)
+            last_start = time.monotonic()
             query = {**(params or {}), "limit": self.PAGE_SIZE, "offset": offset}
             body = self._json_body(self._request("GET", path, params=query), f"GET {path}")
             batch = body.get(key) or []
             items.extend(batch)
             if not batch:
                 return items
+            if on_progress is not None:
+                try:
+                    on_progress(len(items))
+                except Exception:  # noqa: BLE001 - progress must never break pagination
+                    pass
             # The response reports the limit it actually applied. If the server capped below
             # our requested page size, a short page is not the end - keep walking.
             reported_limit = int(body.get("limit") or self.PAGE_SIZE)
@@ -178,16 +192,18 @@ class Portal:
         """How many rate rows the switch currently holds for a deck."""
         return int(self.get_deck(deck_id).get("rate_count") or 0)
 
-    def get_deck_rows(self, deck_id: int) -> list[dict]:
+    def get_deck_rows(self, deck_id: int, *, on_progress=None) -> list[dict]:
         """Every rate row in a deck, for the diff against the trunk's live deck.
 
         Only the fields the diff needs are kept. Money is a **string** on read (the API sets
         ``money: true``), so it is left untouched here - the diff compares it as ``Decimal``.
         The 50,000-item guard that protects list endpoints is raised for a whole deck, which is
-        routinely six figures of prefixes.
+        routinely six figures of prefixes. Requests are paced under the rates endpoint's
+        120/min limit and ``on_progress`` is called after each page.
         """
         rows = self._paginate(
-            f"rate-decks/{deck_id}/rates", "rates", max_items=config.DIFF_MAX_ROWS)
+            f"rate-decks/{deck_id}/rates", "rates", max_items=config.DIFF_MAX_ROWS,
+            min_interval=float(config.RATES_MIN_INTERVAL_SECONDS), on_progress=on_progress)
         fields = ("prefix", "inter_rate", "intra_rate", "indeterminate_rate",
                   "connect_fee", "init_duration", "increment", "grace_time")
         return [{name: row.get(name) for name in fields} for row in rows]

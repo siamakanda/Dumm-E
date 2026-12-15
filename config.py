@@ -59,6 +59,16 @@ SESSION_LOCK = DATA_DIR / "session.lock"
 PREFIX_COUNT_FULL_WARN = float(os.getenv("PREFIX_COUNT_FULL_WARN", "0.70"))
 # Hard ceiling on how many active-deck rows the diff will download before giving up.
 DIFF_MAX_ROWS = int(os.getenv("DIFF_MAX_ROWS", "1000000"))
+# Reuse freshly fetched active-deck rows for repeated diffs (the rates endpoint allows
+# 120 requests/min per key; a 500-row page keeps one fetch to ~59 requests for 29k rows).
+DIFF_CACHE_SECONDS = int(os.getenv("DIFF_CACHE_SECONDS", "300"))
+# A transiently unavailable diff (e.g. 429) is retried automatically after this delay, up to
+# this many total attempts; re-queueing the job resets the attempt count.
+DIFF_RETRY_SECONDS = int(os.getenv("DIFF_RETRY_SECONDS", "60"))
+DIFF_RETRY_ATTEMPTS = int(os.getenv("DIFF_RETRY_ATTEMPTS", "3"))
+# Minimum spacing between rate-deck row page requests (the rates endpoint allows 120/min;
+# 0.55s spacing = ~109/min, safely under the cap even for a 234k-row active deck).
+RATES_MIN_INTERVAL_SECONDS = float(os.getenv("RATES_MIN_INTERVAL_SECONDS", "0.55"))
 # A per-minute rate above this is almost certainly a typo or a wrong file (PROJECT_PLAN 4.4).
 MAX_RATE_WARN = float(os.getenv("MAX_RATE_WARN", "0.50"))
 

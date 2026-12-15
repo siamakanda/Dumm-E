@@ -213,3 +213,16 @@ answers to `DASHBOARD_PLAN.md` §12.
   for `main` (Windows scripts remain optional local desktop helpers).
 - Missed schedules return linked dashboard jobs to `uploaded` (ready to reschedule) while the
   failed assignment row stays in `assignments` for audit; README documents the reschedule step.
+
+## 3.0.1 hotfix — rate-limit-resilient rate diff (2026-12-15)
+- **Cause:** portal caps `/rate-decks/{id}/rates` pages at 500 and limits that endpoint to
+  120 requests/min per key. `PAGE_SIZE=200` required ~1,170 requests for active deck #247
+  (233,990 rows), so diffs hit 429 and approval stayed blocked; repeated Save & re-queue
+  compounded the request budget.
+- **Fix:** page size 500 (portal max), request pacing 0.55s between page starts (~109/min),
+  in-worker active-deck row cache (`DIFF_CACHE_SECONDS=300`, expired entries evicted),
+  auto-retry for unavailable summaries (`DIFF_RETRY_SECONDS=60`, up to
+  `DIFF_RETRY_ATTEMPTS=3`, attempts tracked in `job_diff_summary.counts`), and heartbeat
+  writes during paging via `Portal.get_deck_rows(on_progress=...)`.
+- **Live result:** job #15 diff computed successfully against deck #247; approval unblocked;
+  worker heartbeat OK after deploy; `/healthz` 200.

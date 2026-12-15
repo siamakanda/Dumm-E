@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `3.0.0` · **1173 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `3.0.1` · **1180 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 12,070 lines across 60 Python files (+ webapp/ templates & static) |
-| Tests | 14,835 lines, 1173 tests, ~86 s |
+| Application | 12,176 lines across 60 Python files (+ webapp/ templates & static) |
+| Tests | 14,976 lines, 1180 tests, ~87 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -227,7 +227,7 @@ New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-bac
 `test_validator.py`, and `get_deck_rows` in `test_portal.py` — 64 added (858 → 922); the dashboard
 foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (→ 1047), D3 adds
 13 more (→ 1060), D4 adds 31 more (→ 1091), D5 adds 22 more (→ 1113), D6 adds 25 more
-(→ 1138), and D8 adds 35 more (→ 1173).
+(→ 1138), D8 adds 35 more (→ 1173), and the 3.0.1 diff rate-limit hotfix adds 7 more (→ 1180).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -495,6 +495,26 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   (Windows Task Scheduler/tray scripts remain optional local desktop helpers).
 - Dashboard D0–D8, CLI safety invariants and D8 hardening are complete, deployed, verified live,
   committed, and pushed. Deferred: D7/M7/M9 (email/AI).
+
+### 2.19 Hotfix 3.0.1 — rate-deck diff resilience (2026-12-15)
+
+- **Incident:** uploaded job #15 (Fractel CVDELUXE Canada+Domestic, 234,207 rows, trunk 78,
+  active deck #247 with 233,990 rows) could not be approved because every diff failed with
+  `429 rate limit exceeded — rates allows 120 requests/min per key`. `PAGE_SIZE=200` needed
+  ~1,170 GETs; repeated operator saves/requeues added more pressure.
+- **Fix:** `Portal.PAGE_SIZE=500` (portal max); `RATES_MIN_INTERVAL_SECONDS=0.55` pacing
+  (~109/min) inside `_paginate`/`get_deck_rows`; active-deck row cache
+  (`DIFF_CACHE_SECONDS=300`, evicting expired entries); automatic retry for unavailable diffs
+  (`DIFF_RETRY_SECONDS=60`, `DIFF_RETRY_ATTEMPTS=3`, attempts stored in summary, reset on
+  requeue); heartbeat refreshed during long paging fetches.
+- **Recovered live:** worker restarted, job #15 diff computed against deck #247
+  (`new 217`, `increase 233,966`, `decrease 15`, `unchanged 9`, `terms_changed 233,990`,
+  `prefix_count 234,207`, `active_prefix_count 233,990`), `approve blockers: []`; worker
+  heartbeat OK; `/healthz` 200. Operator still needs to pick deck type, tick the two
+  `prefix_length` warnings and click Approve.
+- **Tests (+7: 1173 → 1180):** page size/progress pacing, row cache + disabled cache, unavailable
+  attempt counts, daemon auto-retry boundaries.
+- **Version:** 3.0.1 (`ui.py`, CHANGELOG).
 
 ## 3. What is left
 

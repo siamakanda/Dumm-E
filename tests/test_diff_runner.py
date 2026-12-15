@@ -4,6 +4,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
+import config
 import diff_runner
 import job_runner
 import jobs
@@ -73,6 +74,61 @@ def _processed_job(tmp_path, csv_text=DIFF_CSV):
                   size_bytes=len(csv_text), original_name="deck.csv")
     job_runner.process_job(job_id)
     return job_id
+
+
+def test_active_rows_are_cached_across_repeated_diffs(tmp_path):
+    job_one = _processed_job(tmp_path)
+    job_two = _processed_job(tmp_path)
+
+    class CountingPortal(_Portal):
+        def __init__(self):
+            super().__init__(deck_id=7, rows=ACTIVE_ROWS)
+            self.calls = 0
+
+        def get_deck_rows(self, deck_id):
+            self.calls += 1
+            return super().get_deck_rows(deck_id)
+
+    portal = CountingPortal()
+
+    first = diff_runner.compute_diff(portal, job_one)
+    second = diff_runner.compute_diff(portal, job_two)
+
+    assert portal.calls == 1
+    assert not first["counts"].get("unavailable")
+    assert not second["counts"].get("unavailable")
+
+
+def test_diff_cache_can_be_disabled(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DIFF_CACHE_SECONDS", 0)
+    job_id = _processed_job(tmp_path)
+
+    class CountingPortal(_Portal):
+        def __init__(self):
+            super().__init__(deck_id=7, rows=ACTIVE_ROWS)
+            self.calls = 0
+
+        def get_deck_rows(self, deck_id):
+            self.calls += 1
+            return super().get_deck_rows(deck_id)
+
+    portal = CountingPortal()
+    diff_runner.compute_diff(portal, job_id)
+    diff_runner.compute_diff(portal, job_id)
+
+    assert portal.calls == 2
+
+
+def test_unavailable_summary_counts_attempts(tmp_path):
+    job_id = _processed_job(tmp_path)
+    portal = _Portal(error="429 rate limit")
+
+    first = diff_runner.compute_diff(portal, job_id)
+    second = diff_runner.compute_diff(portal, job_id)
+
+    assert first["counts"]["unavailable"] is True
+    assert first["counts"]["attempts"] == 1
+    assert second["counts"]["attempts"] == 2
 
 
 def test_compute_diff_counts_rates_terms_and_averages(tmp_path):

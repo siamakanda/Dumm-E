@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.0.1 — 2026-12-15
+
+### Fixed
+
+- **Rate-deck diff 429 on large active decks:** the portal caps `/rates` pages at 500 rows and
+  allows 120 requests/min per key. `PAGE_SIZE=200` needed ~1,170 GETs for the 233,990-row active
+  deck #247, so every diff failed with `429` and blocked approval. Now:
+  - `Portal.PAGE_SIZE = 500` (portal max).
+  - Rates page requests are paced (`RATES_MIN_INTERVAL_SECONDS=0.55`, ~109/min < 120/min).
+  - Active-deck rows are cached in the worker for `DIFF_CACHE_SECONDS=300` and expired entries
+    are evicted.
+  - An unavailable diff auto-retries after `DIFF_RETRY_SECONDS=60`, up to
+    `DIFF_RETRY_ATTEMPTS=3` total attempts; re-queueing resets it.
+  - The diff refreshes the worker heartbeat while paging so long fetches do not show a false
+    stale worker.
+- **Recovered job #15:** its diff computed against active deck #247
+  (`new 217`, `increase 233,966`, `decrease 15`, `unchanged 9`, `terms_changed 233,990`,
+  `prefix_count 234,207`) and approval is unblocked.
+
+### Tests
+
+1180 tests passing; `ruff check .` clean.
+
 ## 3.0.0 — 2026-12-15
 
 Production target: Linux VPS (`https://dumm-e.autovoiceintegration.com`) behind nginx/TLS, with
