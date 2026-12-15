@@ -1,0 +1,69 @@
+"""The dashboard database layer: migrations, pragmas, and coexistence with assignments.py."""
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+
+import assignments
+import db
+
+
+def test_fresh_database_migrates_the_dashboard_tables(tmp_path):
+    conn = db.connect(tmp_path / "dashboard.db")
+    try:
+        tables = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        versions = [row[0] for row in conn.execute(
+            "SELECT version FROM schema_migrations ORDER BY version")]
+    finally:
+        conn.close()
+
+    assert {"settings", "carriers", "trunks", "jobs", "job_files", "job_events",
+            "commands", "job_diff_summary", "job_diff_rows",
+            "job_validation_findings"} <= tables
+    assert versions == [1]
+
+
+def test_migrations_are_idempotent_on_reconnect(tmp_path):
+    target = tmp_path / "dashboard.db"
+    first = db.connect(target)
+    first.close()
+
+    second = db.connect(target)
+    try:
+        versions = second.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
+    finally:
+        second.close()
+
+    assert versions == 1
+
+
+def test_pragmas_are_enabled(tmp_path):
+    conn = db.connect(tmp_path / "dashboard.db")
+    try:
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        assert mode.lower() == "wal"
+    finally:
+        conn.close()
+
+
+def test_shares_a_file_with_the_assignments_queue(tmp_path):
+    target = tmp_path / "shared.db"
+    queue = assignments.connect(target)
+    try:
+        job_id = assignments.schedule(
+            deck_id=412, deck_name="D", trunk_id=87, trunk_name="T",
+            run_at="2026-12-01T00:00:00Z")
+    finally:
+        queue.close()
+
+    conn = db.connect(target)
+    try:
+        tables = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+    finally:
+        conn.close()
+
+    assert job_id == 1
+    assert "assignments" in tables and "jobs" in tables
