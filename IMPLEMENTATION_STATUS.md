@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **1060 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **1113 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 10,086 lines across 52 Python files (+ webapp/ templates & static) |
-| Tests | 12,163 lines, 1060 tests, ~71 s |
+| Application | 10,793 lines across 54 Python files (+ webapp/ templates & static) |
+| Tests | 13,339 lines, 1113 tests, ~81 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (continuous systemd user service) |
@@ -225,8 +225,8 @@ the source of truth.
 New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-back cases in
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
 `test_validator.py`, and `get_deck_rows` in `test_portal.py` — 64 added (858 → 922); the dashboard
-foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (→ 1047), and D3 adds
-13 more (→ 1060).
+foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (→ 1047), D3 adds
+13 more (→ 1060), D4 adds 31 more (→ 1091), and D5 adds 22 more (→ 1113).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -279,8 +279,7 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   for `https://dumm-e.autovoiceintegration.com`; `/healthz` 200, unauth `/system` → login, logged-in
   `/system` shows Worker OK. `--test-worker` all OK; `--status` exit 0. Dashboard login credentials
   are in root-only `data/dashboard_login.txt` (mode 600, git-ignored).
-- **Next increments:** D4 approve + deck creation/upload, D5 schedule/rollback UI,
-  D6 learning/mapping/audit, D7 email/AI.
+- **Next increments:** D6 learning/mapping/audit, D7 email/AI.
 
 ### 2.11 Dashboard D1 — queue, trunks, upload (2026-12-15)
 
@@ -358,6 +357,62 @@ Notes: `docs/DASHBOARD_NOTES.md`.
 - **Live VPS (2026-12-15, HTTPS):** uploaded a test CSV → worker converted and diffed against the
   real active deck #250 (~29k prefixes) → Diff tab showed header, cards, Full-vs-Delta banner, rows
   and download link → filter and `diff.csv` worked → test job/diff/archive cleaned up.
+
+### 2.14 Dashboard D4 — approve/reject and worker publish/verify (2026-12-15)
+
+- **Approve/Reject panel** (job page, only for `ready_for_review`): deck-type radios
+  (full replacement / delta, no default), warning acknowledgement checklist, Full-vs-Delta
+  acknowledgement checkbox when below the coverage threshold, summary sentence
+  ("Create deck … for trunk … with N rows, LRN billing ON."), Approve and Reject forms, blockers
+  listed in red.
+- **Server-side approval rules (`approvals.py`, POST `/jobs/{id}/approve`):** 409 unless status is
+  `ready_for_review`; blocks (400) on validation errors, any unacknowledged warning, missing/invalid
+  deck type, unconfirmed billing cycle, unavailable/missing rate diff, unacknowledged
+  Full-vs-Delta warning, missing effective date/trunk, no converted rows. On success stores deck_type, deck name (`[Trunk] MM/DD/YYYY`), approved_by/at,
+  acknowledges warnings and transitions to `approved` with audit. Reject requires a reason and moves
+  to `failed` with `Rejected: <reason>` (no separate rejected state). CSRF required.
+- **Worker publish (`job_publisher.py`):** the continuous worker takes `approved` jobs: intent log
+  (`operations.jsonl`, job-scoped) → reuse-or-create deck (`lrn_billing=True`, name collision →
+  `needs_input`, returned-name mismatch → `needs_input`) → upload converted CSV(s) → verify
+  imported count and switch deck `rate_count` against expected rows (row drop/error → `failed` with
+  reason) → `uploaded` with audit events. Resumes a pending create; skips re-upload when the deck
+  already holds the expected rows. No trunk assignment here (D5).
+- **Status/polling:** `approved` keeps polling (200); `uploaded` is now a polling stop (286).
+- **Portal:** `get_deck_row_count(deck_id)`.
+- **Tests (+31: 1060 → 1091):** `test_job_publisher`, `test_web_d4`; daemon test for approved publish.
+- **Live VPS (2026-12-15, HTTPS, BTCL TNT TRUNK only):** uploaded a 2-row CSV → worker converted +
+  diffed → confirmed billing cycle via Understood → approve panel unblocked → approved → worker
+  created deck **253** `BTCL TNT 02/02/2027`, uploaded and verified 2/2 rates → status `uploaded`
+  (partial 286) → test deck **253 deleted**, local job/files/diff cleaned up; trunk stayed on #250.
+  Full-vs-Delta acknowledgement was also live-verified: approve without it returned 400 and left the
+  job `ready_for_review`.
+
+### 2.15 Dashboard D5 — schedule, cancel, rollback, activation (2026-12-15)
+
+- **Assignments queue:** `job_id` column (schema v3 migration), `schedule_job()` with atomic
+  cancel+create replacement (pending on trunk blocks unless `replace_existing`; running blocks
+  always), `pending_for_trunk()`.
+- **Schedule panel** (job page for `uploaded`/`scheduled`): UTC date+time inputs, live UTC echo via
+  `/jobs/{id}/partial/schedule-echo` (`Will activate at ...Z (in ...)`), current UTC, trunk, deck
+  name/id, last-synced active deck, existing-pending warning naming the job+time, Replace existing
+  schedule checkbox, Cancel schedule while pending. POST `/jobs/{id}/schedule` enforces 409 state
+  guard, 400 past/too-soon (<2 min)/malformed, replacement semantics (old linked job back to
+  `uploaded`), job → `scheduled` with audit. POST `/jobs/{id}/schedule/cancel` cancels pending only
+  and moves the job back to `uploaded`.
+- **Worker activation:** when an assignment linked to a dashboard job finishes and passes readback,
+  the job records the real `previous_deck_id` and moves `scheduled → active` (audit `activated`).
+- **Rollback panel** (active jobs): shows deck to be restored, reason + typed `ROLLBACK`,
+  enqueues exactly one `commands` rollback row (`job_id` + reason; duplicate/double-click → 409);
+  pending note shown. Worker executes `worker.rollback_job` (readback verified), then moves the job
+  `active → rolled_back` with audit (actor = requester). 409 for non-active jobs.
+- **System page:** recent 20 worker commands (kind/job/status/requested/finished).
+- **Tests (+22: 1091 → 1113):** `test_schedule_store`, `test_web_d5`; daemon tests for linked-job
+  activation and job-scoped rollback command; assignments migration test updated.
+- **Live VPS (2026-12-15, HTTPS, BTCL TNT TRUNK only):** uploaded/approved a 2-row deck (deck **255**
+  `BTCL TNT 07/07/2027`) → scheduled a UTC activation → worker activated it, trunk read back #255
+  and job `active` with previous #250 → status partial 286 → UI rollback with typed confirmation →
+  worker restored trunk to **#250** and job `rolled_back` → deck 255 deleted, local rows/files
+  cleaned up. Trunk ended on #250.
 
 ## 3. What is left
 

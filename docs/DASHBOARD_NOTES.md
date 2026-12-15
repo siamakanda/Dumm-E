@@ -85,8 +85,53 @@ answers to `DASHBOARD_PLAN.md` §12.
   error}` and the Diff tab shows a red approval-blocking banner. A trunk with no assigned deck is a
   valid comparison where every prefix is new.
 - **Full-vs-Delta banner** uses the converted deck's total `prefix_count` against
-  `active_prefix_count` and `PREFIX_COUNT_FULL_WARN`; approval-time acknowledgement arrives in D4.
+  `active_prefix_count` and `PREFIX_COUNT_FULL_WARN`; approval requires the matching
+  acknowledgement checkbox (added in D4).
 - **CSV guard:** the formula-injection guard now lives in `csvsafe.py` and is shared by the
   run-log export, file downloads and `diff.csv`.
 - **100k rows:** diff query sort/filter stays under 300 ms in tests (indexed by
   `(job_id, change)` + PK `(job_id, prefix)`); the page renders 100 rows at a time.
+
+## D4 — approve/reject and worker publish/verify (built 2026-12-15)
+- **Approval rules** live in `approvals.py` and are shared by the panel's blocker list and the POST
+  handler: validation errors, unacknowledged warnings, deck type, billing-cycle confirmation,
+  readable rate diff, Full-vs-Delta acknowledgement (when below threshold), effective date/trunk,
+  converted rows. Invalid status → 409; rule failures → 400 with the blockers listed.
+- **Reject** has no dedicated status in the PROJECT_PLAN state machine, so it moves the job to
+  `failed` with `failure_reason = "Rejected: <reason>"` and a `rejected` audit event; Retry can
+  still requeue it.
+- **Deck name** uses the existing `domain.build_deck_name` convention `[Trunk] MM/DD/YYYY`
+  (e.g. `BTCL TNT 02/02/2027`), not ISO.
+- **Publishing** (`job_publisher.py`) reuses `operations.jsonl` intents keyed by deck name with
+  `job_id` in the request: a pending intent (or matching `switch_deck_id`) reuses the existing deck;
+  any other existing deck of that name is a `needs_input` collision. Returned-name mismatch also
+  becomes `needs_input`. Upload errors, rejected rows, imported-count mismatch and switch deck
+  `rate_count` mismatch all fail the job with a reason; LRN billing is always true. A resumed deck
+  already holding the expected row count skips re-uploading.
+- **No switch assignment** happens here; scheduling/activation/rollback is D5. Live tests used
+  **BTCL TNT TRUNK** only and deleted the created deck afterwards (trunk left on #250).
+
+## D5 — schedule, cancel, rollback, activation (built 2026-12-15)
+- **Queue reuse:** the existing `assignments` table is the schedule store; it gained a nullable
+  `job_id` (schema v3 migration) plus `schedule_job()` / `pending_for_trunk()`. CLI scheduling
+  leaves `job_id` NULL and keeps working.
+- **Replacement** happens in one transaction: pending rows on the trunk are cancelled and the new
+  pending row created together (reusing a cancelled/failed row with the same deck/trunk/time is
+  permitted; a DONE row at that tuple is refused). A running assignment always blocks. When a
+  replaced pending row belonged to another dashboard job, that job moves `scheduled → uploaded`.
+- **Times:** UTC only — date `YYYY-MM-DD` + time `HH:MM`, minimum lead 2 minutes, echo fragment
+  rendered by HTMX on change. The panel shows the trunk's last-synced active deck; the worker
+  records the real previous deck at activation time for rollback.
+- **Cancel:** pending only; cancelling moves the job back to `uploaded`. A running/finished job
+  returns 409.
+- **Activation:** `worker._run_one` still verifies the deck and reads the trunk back (I6); when the
+  assignment carries a `job_id`, it stores `previous_deck_id` on the job and moves
+  `scheduled → active` with an `activated` audit event.
+- **Rollback:** the web route writes one `commands` row (`kind='rollback'`, `job_id`, reason) after
+  checking status `active`, non-empty reason and exact `ROLLBACK` confirmation; a pending/running
+  rollback for the same job is refused (409) so double-clicks cannot enqueue twice. The worker
+  resolves the job's assignment, runs `worker.rollback_job` (previous restored + readback
+  verified), then moves the job `active → rolled_back`. Rollback refusal leaves the job `active`
+  and fails the command.
+- **System page:** now lists the latest 20 worker commands (kind/job/status/times) alongside the
+  pending/running counts.
