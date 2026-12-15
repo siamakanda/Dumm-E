@@ -1,0 +1,13 @@
+# Example /etc/logrotate.d/dumm-e — rotate the systemd-appended logs.
+# worker.jsonl is rotated by the app itself (WORKER_LOG_MAX_BYTES).
+/opt/Dumm-E/logs/worker.log /opt/Dumm-E/logs/web.log /opt/Dumm-E/logs/backup.log {
+    weekly
+    size 5M
+    rotate 5
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su root root
+}

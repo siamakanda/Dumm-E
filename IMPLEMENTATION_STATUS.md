@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `3.0.3` · **1196 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `3.0.4` · **1205 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 12,568 lines across 60 Python files (+ webapp/ templates & static) |
-| Tests | 15,427 lines, 1196 tests, ~87 s |
+| Application | 12,959 lines across 61 Python files (+ webapp/ templates & static) |
+| Tests | 15,657 lines, 1205 tests, ~89 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -228,8 +228,8 @@ New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-bac
 foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (→ 1047), D3 adds
 13 more (→ 1060), D4 adds 31 more (→ 1091), D5 adds 22 more (→ 1113), D6 adds 25 more
 (→ 1138), D8 adds 35 more (→ 1173), the 3.0.1 diff rate-limit hotfix adds 7 more (→ 1180), and
-the 3.0.2 polish increment adds 11 more (→ 1191), and the 3.0.3 gap-closure patch adds 5 more
-(→ 1196).
+the 3.0.2 polish increment adds 11 more (→ 1191), the 3.0.3 gap-closure patch adds 5 more
+(→ 1196), and the 3.0.4 retention/conversion patch adds 9 more (→ 1205).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -555,6 +555,27 @@ Notes: `docs/DASHBOARD_NOTES.md`.
 - **Tests (+5: 1191 → 1196):** diff-retry route/UI/guard/audit, login 429 retry + Retry-After,
   exhausted-login error/backoff, PortalSession reuse across leases and work ticks.
 - **Version:** 3.0.3 (`ui.py`, CHANGELOG, README).
+
+### 2.22 Gap closure 3.0.4 — background conversion + retention + restore guard (2026-12-15)
+
+- **Background conversion:** `daemon.ConversionDispatcher` daemon thread with duplicate guard,
+  `job_runner.process_job(progress=...)` reporting converting/validating file position/total,
+  progress stored via `jobs.set_job_progress`/`get_job_progress` (`settings` key
+  `job_progress:<id>`), shown on the job status panel (“Converting deck — file X of Y”). Ticks
+  submit and return; direct tick without manager remains synchronous; `run_forever` closes the
+  dispatcher on shutdown.
+- **Retention/rotation:** `worker_log` rotates `worker.jsonl` to `.1` at
+  `WORKER_LOG_MAX_BYTES` (5MB); `deploy/logrotate-dumm-e` template for systemd logs; pre-restore
+  safety copies rotate to `PRE_RESTORE_KEEP` (5); `retention.py` + `--cleanup-archive`
+  (dry-run/`--yes`) deletes only old unreferenced archive files (referenced `job_files` never
+  touched) and prunes empty directories, `ARCHIVE_RETENTION_DAYS=180`.
+- **Restore guard:** `backup.live_writers` detects recent heartbeat (< HEARTBEAT_OK_SECONDS) and
+  local web listener; `restore_database`/`--restore-db` refuses unless `--force` (still requires
+  `--yes`). Service tests use `WEB_PORT=0` isolation.
+- **Tests (+9: 1196 → 1205):** job_runner progress, ConversionDispatcher background/duplicate/
+  progress/tick drain, conversion-progress UI, restore heartbeat/web-port/CLI `--force` guard,
+  pre-restore rotation, worker.jsonl rotation, retention plan/dry-run/apply + CLI.
+- **Version:** 3.0.4 (`ui.py`, CHANGELOG, README).
 
 ## 3. What is left
 

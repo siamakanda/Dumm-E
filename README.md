@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.0.3 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.0.4 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -446,10 +446,24 @@ systemctl --user enable --now dumm-e-backup.timer   # 03:00 UTC daily, keep BACK
 .venv/bin/python dumm_e.py --verify-backup data/backups/<file>.db
 
 # Restore: stop the writers first, keep the pre-restore safety copy, then restart.
+# The command refuses if a recent worker heartbeat or the local web port is still active;
+# pass --force only once you are certain the services are stopped.
 systemctl --user stop dumm-e-web.service dumm-e-worker.service
 .venv/bin/python dumm_e.py --restore-db data/backups/<file>.db --yes
 systemctl --user start dumm-e-worker.service dumm-e-web.service
+
+# Cleanup/retention:
+.venv/bin/python dumm_e.py --cleanup-archive          # dry-run: old unreferenced archive files
+.venv/bin/python dumm_e.py --cleanup-archive --yes    # delete those files (referenced kept)
 ```
+
+Old unreferenced files under `data/archive/` older than `ARCHIVE_RETENTION_DAYS` (180) are
+listed by `--cleanup-archive` and deleted only with `--yes`; files referenced by any job are
+never touched. `pre-restore-*.db` safety copies are rotated to `PRE_RESTORE_KEEP` (5). The worker
+rotates `logs/worker.jsonl` to `.1` at `WORKER_LOG_MAX_BYTES` (5 MB); use
+`deploy/logrotate-dumm-e` for the systemd-appended `worker.log`/`web.log`/`backup.log`. Received
+uploads convert in a background worker thread (job page shows “Converting deck — file X of Y”),
+so scheduled activations and commands are not blocked by large conversions.
 
 If the host has no systemd at all, `install.sh` says so instead of failing obscurely, and you can
 run the one-shot worker from cron:

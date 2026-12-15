@@ -47,6 +47,20 @@ def test_emit_writes_jsonl_with_job_id_and_tail_reads_newest_first(tmp_path):
     assert worker_log.tail(1)[0]["event"] == "tick_failed"
 
 
+def test_worker_log_rotates_when_it_reaches_the_size_limit(monkeypatch):
+    monkeypatch.setattr(config, "WORKER_LOG_MAX_BYTES", 40)
+    worker_log.emit("first", job_id=1)
+    worker_log.emit("second", job_id=2)
+
+    path = pathlib.Path(config.WORKER_LOG)
+    backup = path.with_name(path.name + ".1")
+    assert backup.is_file()
+    current = _records()
+    assert [item["event"] for item in current] == ["second"]
+    previous = [json.loads(line) for line in backup.read_text(encoding="utf-8").splitlines()]
+    assert [item["event"] for item in previous] == ["first"]
+
+
 def test_emit_never_raises_when_the_log_cannot_be_written(monkeypatch):
     monkeypatch.setattr(config, "WORKER_LOG", config.BACKUP_DIR)
     pathlib.Path(config.BACKUP_DIR).mkdir(parents=True, exist_ok=True)

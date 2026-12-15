@@ -167,6 +167,21 @@ def test_confirmation_only_understood_save_keeps_ready_and_diff(client, tmp_path
     assert '"requeued": false' in event["details_json"]
 
 
+def test_received_job_shows_conversion_progress(client, tmp_path):
+    job_id = _make_job(tmp_path, process=False)
+    jobs.set_job_progress(job_id, "running", stage="converting", position=1, total=2)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}")
+    assert page.status_code == 200
+    assert "Converting deck" in page.text
+    assert "file" in page.text and "1 of 2" in page.text
+
+    partial = client.get(f"/jobs/{job_id}/partial/status")
+    assert partial.status_code == 200
+    assert "Converting deck" in partial.text
+
+
 def test_retry_diff_clears_unavailable_summary_and_audits(client, tmp_path):
     job_id = _make_job(tmp_path)
     jobs.save_diff(job_id, {

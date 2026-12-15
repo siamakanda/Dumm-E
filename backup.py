@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import socket
 import sqlite3
 from pathlib import Path
 
@@ -69,9 +70,58 @@ def validate_backup(backup_path: str | Path) -> dict:
             "jobs": jobs_count, "assignments": assignments_count}
 
 
+def live_writers(*, target: str | Path | None = None, now: dt.datetime | None = None,
+                 web_host: str | None = None, web_port: int | None = None) -> list[str]:
+    """Reasons the live services look active (recent worker heartbeat, local web port open)."""
+    reasons: list[str] = []
+    target_path = Path(target or config.ASSIGNMENTS_DB)
+    moment = now or dt.datetime.now(dt.timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=dt.timezone.utc)
+    age = _recent_heartbeat_age(target_path, moment)
+    if age is not None:
+        reasons.append(f"worker heartbeat is recent ({age}s ago)")
+    host = config.WEB_HOST if web_host is None else web_host
+    port = config.WEB_PORT if web_port is None else web_port
+    if port and int(port) > 0 and host in ("", "127.0.0.1", "localhost", "::1", "0.0.0.0"):
+        probe_host = "127.0.0.1" if host in ("", "0.0.0.0") else host
+        try:
+            with socket.create_connection((probe_host, int(port)), timeout=0.5):
+                reasons.append(f"dashboard web port {probe_host}:{int(port)} is listening")
+        except OSError:
+            pass
+    return reasons
+
+
+def _recent_heartbeat_age(target: Path, now: dt.datetime) -> int | None:
+    if not target.is_file():
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{target}?mode=ro", uri=True, timeout=2)
+    except sqlite3.Error:
+        return None
+    try:
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key='worker_heartbeat'").fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    if not row or not row[0]:
+        return None
+    try:
+        seen = dt.datetime.strptime(str(row[0]), config.UTC_FORMAT).replace(
+            tzinfo=dt.timezone.utc)
+    except ValueError:
+        return None
+    age = max(0, int((now - seen).total_seconds()))
+    return age if age < int(config.HEARTBEAT_OK_SECONDS) else None
+
+
 def restore_database(backup_path: str | Path, *, target: str | Path | None = None,
                      verify_only: bool = False, target_dir: str | Path | None = None,
-                     now: dt.datetime | None = None) -> dict:
+                     now: dt.datetime | None = None, force: bool = False,
+                     check_live: bool = True) -> dict:
     """Validate a backup and restore it into the live database.
 
     With ``verify_only=True`` only the validation runs. Otherwise the current database (if any)
@@ -87,6 +137,12 @@ def restore_database(backup_path: str | Path, *, target: str | Path | None = Non
     moment = now or dt.datetime.now(dt.timezone.utc)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=dt.timezone.utc)
+    if check_live and not force:
+        reasons = live_writers(target=target_path, now=moment)
+        if reasons:
+            raise RuntimeError(
+                "refusing to restore while services appear live: " + "; ".join(reasons)
+                + " - stop the web/worker services or pass --force")
     safety_copy = None
     if target_path.is_file():
         safety_dir = Path(target_dir or config.BACKUP_DIR)
@@ -95,7 +151,7 @@ def restore_database(backup_path: str | Path, *, target: str | Path | None = Non
             safety_dir, f"pre-restore-{moment.strftime('%Y%m%d-%H%M%S')}.db")
         _copy_online(target_path, safety_copy)
         validate_backup(safety_copy)
-        _rotate(safety_dir, config.BACKUP_KEEP)
+        _rotate_pattern(safety_dir, "pre-restore-*.db", config.PRE_RESTORE_KEEP)
     temporary = target_path.with_name(target_path.name + ".restore-tmp")
     try:
         _copy_online(source_backup, temporary)
@@ -139,9 +195,16 @@ def _unique_path(directory: Path, name: str) -> Path:
 
 
 def _rotate(directory: Path, keep: int) -> int:
+    return _rotate_pattern(directory, _BACKUP_GLOB, keep)
+
+
+def _rotate_pattern(directory: Path, pattern: str, keep: int) -> int:
     keep = max(1, int(keep))
-    backups = sorted(directory.glob(_BACKUP_GLOB),
-                     key=lambda path: (path.stat().st_mtime_ns, path.name))
+    try:
+        backups = sorted(directory.glob(pattern),
+                         key=lambda path: (path.stat().st_mtime_ns, path.name))
+    except OSError:
+        return 0
     removed = 0
     for stale in backups[:-keep]:
         try:

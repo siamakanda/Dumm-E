@@ -128,7 +128,10 @@ def main(argv: list[str] | None = None) -> int:
         return _verify_backup(args.verify_backup)
 
     if args.restore_db:
-        return _restore_db(args.restore_db, confirmed=args.yes)
+        return _restore_db(args.restore_db, confirmed=args.yes, force=args.force)
+
+    if args.cleanup_archive:
+        return _cleanup_archive(apply=args.yes)
 
     if args.tray:
         from tray import run as run_tray
@@ -198,7 +201,7 @@ def _verify_backup(path: str) -> int:
     return 0
 
 
-def _restore_db(path: str, *, confirmed: bool) -> int:
+def _restore_db(path: str, *, confirmed: bool, force: bool = False) -> int:
     import backup
 
     if not confirmed:
@@ -206,8 +209,8 @@ def _restore_db(path: str, *, confirmed: bool) -> int:
                       "first and pass --yes")
         return 2
     try:
-        result = backup.restore_database(path)
-    except (OSError, ValueError, sqlite3.Error) as exc:
+        result = backup.restore_database(path, force=force)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         console.error(str(exc))
         return 2
     print(f"restored: {result['restored']} (from {result['backup']}, "
@@ -215,6 +218,27 @@ def _restore_db(path: str, *, confirmed: bool) -> int:
     if result.get("safety_copy"):
         print(f"safety copy: {result['safety_copy']}")
     return 0
+
+
+def _cleanup_archive(*, apply: bool) -> int:
+    import retention
+
+    try:
+        result = retention.cleanup_archive(dry_run=not apply)
+    except (OSError, sqlite3.Error) as exc:
+        console.error(str(exc))
+        return 2
+    verb = "deleted" if apply else "would delete"
+    print(f"archive cleanup ({'applied' if apply else 'dry-run'}): "
+          f"{result['would_delete']} unreferenced file(s), {result['total_bytes']} bytes "
+          f"older than {result['days']} days (cutoff {result['cutoff']})")
+    for item in result["files"]:
+        print(f"  {verb}: {item['path']} ({item['size_bytes']} bytes, {item['modified_at']})")
+    for error in result["errors"]:
+        console.error(f"could not delete {error['path']}: {error['error']}")
+    if not apply and result["would_delete"]:
+        print("pass --yes to delete these unreferenced files")
+    return 1 if result["errors"] else 0
 
 
 def _needs_setup(args: argparse.Namespace) -> bool:
@@ -238,7 +262,8 @@ def _is_interactive_conversion(args: argparse.Namespace) -> bool:
     return not any((args.install_scheduler, args.remove_scheduler, args.list_assignments,
                     args.cancel_assignment is not None, args.run_scheduled, args.test_worker,
                     args.version, args.status, args.tray, args.dry_run, args.worker,
-                    args.backup_db, args.verify_backup, args.restore_db, args.yes))
+                    args.backup_db, args.verify_backup, args.restore_db, args.cleanup_archive,
+                    args.yes, args.force))
 
 
 def _paint_setup() -> None:
@@ -1250,7 +1275,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--restore-db", metavar="PATH",
                         help="restore a SQLite backup into the live database (needs --yes)")
     parser.add_argument("--yes", action="store_true",
-                        help="confirm --restore-db (stop the web/worker services first)")
+                        help="confirm --restore-db or apply --cleanup-archive")
+    parser.add_argument("--force", action="store_true",
+                        help="with --restore-db, bypass the live worker/web guard")
+    parser.add_argument("--cleanup-archive", action="store_true",
+                        help="list (dry-run) old unreferenced archive files; --yes deletes them")
     parser.add_argument("--menu", action="store_true",
                         help="show the interactive control panel")
     parser.add_argument("--install-scheduler", action="store_true",

@@ -47,6 +47,7 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "NOTIFY_WEBHOOK_URL", "")
     monkeypatch.setattr(config, "NOTIFY_TELEGRAM_TOKEN", "")
     monkeypatch.setattr(config, "NOTIFY_TELEGRAM_CHAT_ID", "")
+    monkeypatch.setattr(config, "WEB_PORT", 0)          # never probe the live web port in tests
     # Keep pagination pacing off in unit tests.
     monkeypatch.setattr(config, "RATES_MIN_INTERVAL_SECONDS", 0.0)
     # Tests must never spawn a real Windows tray process.

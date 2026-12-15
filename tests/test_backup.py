@@ -1,6 +1,7 @@
 """D8/M10: SQLite online backup, rotation, verified restore and CLI flags."""
 import datetime as dt
 import pathlib
+import socket
 import sqlite3
 import sys
 
@@ -11,6 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import backup
 import config
 import dumm_e
+import health
 import jobs
 
 UTC = dt.timezone.utc
@@ -51,6 +53,48 @@ def test_restore_replaces_modified_data_and_keeps_a_safety_copy(tmp_path):
     assert safety.is_file()
     assert backup.validate_backup(safety)["jobs"] == 2
     assert result["integrity"] == "ok"
+
+
+def test_restore_refuses_recent_heartbeat_and_listening_web_port(monkeypatch):
+    _seed_job()
+    snap = backup.backup_database(now=dt.datetime(2026, 12, 15, 3, 0, tzinfo=UTC))
+    second = _seed_job(status="failed")
+    health.write_heartbeat(now=dt.datetime.now(UTC).strftime(config.UTC_FORMAT))
+
+    with pytest.raises(RuntimeError, match="worker heartbeat is recent"):
+        backup.restore_database(snap, target_dir=config.BACKUP_DIR)
+    assert jobs.get_job(second) is not None
+
+    backup.restore_database(snap, target_dir=config.BACKUP_DIR, force=True)
+    assert jobs.get_job(second) is None
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    port = sock.getsockname()[1]
+    monkeypatch.setattr(config, "WEB_HOST", "127.0.0.1")
+    monkeypatch.setattr(config, "WEB_PORT", port)
+    try:
+        with pytest.raises(RuntimeError, match="web port"):
+            backup.restore_database(snap, target_dir=config.BACKUP_DIR)
+        assert backup.restore_database(
+            snap, target_dir=config.BACKUP_DIR, force=True)["integrity"] == "ok"
+    finally:
+        sock.close()
+
+
+def test_pre_restore_safety_copies_are_rotated(monkeypatch):
+    monkeypatch.setattr(config, "PRE_RESTORE_KEEP", 2)
+    _seed_job()
+    snap = backup.backup_database(now=dt.datetime(2026, 12, 15, 3, 0, tzinfo=UTC))
+
+    for minute in range(4):
+        backup.restore_database(
+            snap, target_dir=config.BACKUP_DIR,
+            now=dt.datetime(2026, 12, 15, 4, minute, tzinfo=UTC))
+
+    safety = list(pathlib.Path(config.BACKUP_DIR).glob("pre-restore-*.db"))
+    assert len(safety) == 2
 
 
 def test_verify_only_does_not_touch_the_target(tmp_path):
@@ -121,6 +165,21 @@ def test_cli_backup_verify_restore_roundtrip(tmp_path, capsys, monkeypatch):
     out = capsys.readouterr().out
     assert "restored:" in out and "safety copy:" in out
     assert jobs.get_job(first) is not None
+    assert jobs.get_job(second) is None
+
+
+def test_cli_restore_refuses_live_worker_unless_force(capsys):
+    _seed_job()
+    snap = backup.backup_database()
+    second = _seed_job(status="failed")
+    health.write_heartbeat(now=dt.datetime.now(UTC).strftime(config.UTC_FORMAT))
+
+    assert dumm_e.main(["--restore-db", str(snap), "--yes"]) == 2
+    error = capsys.readouterr().err
+    assert "refusing to restore" in error and "heartbeat" in error
+    assert jobs.get_job(second) is not None
+
+    assert dumm_e.main(["--restore-db", str(snap), "--yes", "--force"]) == 0
     assert jobs.get_job(second) is None
 
 

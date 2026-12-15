@@ -117,6 +117,9 @@ ASSIGN_MAX_LATENESS_HOURS = int(os.getenv("ASSIGN_MAX_LATENESS_HOURS", "24"))
 # ---- SQLite backups (M10 / D8) -------------------------------------------
 BACKUP_DIR = Path(os.getenv("BACKUP_DIR", str(DATA_DIR / "backups")))
 BACKUP_KEEP = int(os.getenv("BACKUP_KEEP", "14"))
+PRE_RESTORE_KEEP = int(os.getenv("PRE_RESTORE_KEEP", "5"))
+# Archive cleanup only deletes unreferenced files older than this (job_files references are kept).
+ARCHIVE_RETENTION_DAYS = int(os.getenv("ARCHIVE_RETENTION_DAYS", "180"))
 
 # ---- notifications (M10 / D8) --------------------------------------------
 # none|slack|discord|webhook|telegram - failures and rollbacks only.
@@ -129,6 +132,8 @@ NOTIFY_TIMEOUT_SECONDS = int(os.getenv("NOTIFY_TIMEOUT_SECONDS", "10"))
 # ---- structured worker logs (M10 / D8) ------------------------------------
 # JSONL records (one object per line) with job_id where relevant; shown on /system.
 WORKER_LOG = Path(os.getenv("WORKER_LOG", str(ROOT / "logs" / "worker.jsonl")))
+# Rotate worker.jsonl to worker.jsonl.1 once it reaches this size (0 disables rotation).
+WORKER_LOG_MAX_BYTES = int(os.getenv("WORKER_LOG_MAX_BYTES", "5242880"))
 
 # ---- worker schedule (step 7, the hourly/daily poll) ---------------------
 # How often the worker wakes to process due assignments. Configurable from the panel; the

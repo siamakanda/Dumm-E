@@ -44,7 +44,8 @@ sitting and has its own test file.
 | `jobs.py` | Job state machine: `ALLOWED_TRANSITIONS` table, `create_job`, `transition` (transactional update + `job_events` audit row), files and event helpers. |
 | `commands.py` | Web→worker command queue (`pending`→`running`→`done`/`failed`): atomic `claim_next`, `finish`, `reclaim_stale`. |
 | `health.py` | Worker heartbeat in `settings` (`write_heartbeat`/`heartbeat`), `worker_state` thresholds (ok <120 s, warn <300 s, fail), `system_info` for the System page. |
-| `daemon.py` | Continuous worker loop (`tick`, `run_forever`): heartbeat, received jobs (`job_runner`), rate diffs (`diff_runner`, background `DiffDispatcher` thread with per-job progress in `settings`), approved jobs (`job_publisher`), due assignments via `worker.run_due`, command execution (`sync_trunks`, `rollback`), persistent `PortalSession` reuse (main loop + diff thread). |
+| `daemon.py` | Continuous worker loop (`tick`, `run_forever`): heartbeat, received jobs (`job_runner`, background `ConversionDispatcher` with `job_progress`), rate diffs (`diff_runner`, background `DiffDispatcher` thread with `diff_progress`), approved jobs (`job_publisher`), due assignments via `worker.run_due`, command execution (`sync_trunks`, `rollback`), persistent `PortalSession` reuse (main loop + diff thread). |
+| `retention.py` | Conservative archive cleanup: plans/deletes only old unreferenced files under `ARCHIVE_DIR` (never `job_files` references), prunes empty dirs. |
 | `diff_runner.py` | Rate diff vs active deck with paced 500-row pages, gzip disk row cache (`data/diff_cache`, 24h, rate-count validated), progress callbacks, stale-result guard. |
 | `directory.py` | `sync_trunks(portal)` upserts carriers/trunks into the DB; `list_trunks` reads them. |
 | `uploads.py` | Web upload staging/validation/archiving: CSV/XLSX whitelist, streaming SHA-256 with size cap, `ARCHIVE_DIR/<yyyy>/<mm>/<sha16>_<safe-name>`, duplicate lookup on non-failed jobs. |
@@ -52,9 +53,9 @@ sitting and has its own test file.
 | `learning.py` | Learned mappings (D6): normalized header fingerprint, carrier-scoped `header_profile` lookup/save/toggle/list, scoped `trunk_alias` save/find/toggle/list (never global), and "review needed" flags for failed/rolled-back source jobs. |
 | `migrations/002_learning.sql` | Adds job mapping columns, `trunk_alias` (scope CHECK) and `header_profile` (partial unique active index). |
 | `migrations/003_review.sql` | Adds `reviewed_at`/`reviewed_by` to `header_profile` and `trunk_alias` for the keep/disable review prompt. |
-| `backup.py` | SQLite online backup (single-file snapshot, integrity+schema validation, rotation), verified restore with pre-restore safety copy and sidecar cleanup. |
+| `backup.py` | SQLite online backup (single-file snapshot, integrity+schema validation, rotation), verified restore with pre-restore safety-copy rotation, live writer/web-port guard (`--force` override), and sidecar cleanup. |
 | `notify.py` | Best-effort failure/rollback notifications for Slack, Discord, generic webhook and Telegram; redacts secrets from errors. |
-| `worker_log.py` | Structured JSONL worker event log (`logs/worker.jsonl`) with `job_id`, plus `tail()` used by `/system`. |
+| `worker_log.py` | Structured JSONL worker event log (`logs/worker.jsonl`) with `job_id`, size-based rotation to `.1`, plus `tail()` used by `/system`. |
 | `diff_runner.py` | Worker-side rate diff vs the trunk's active deck: fetches active rows, compares rates/billing terms per prefix with Decimal, stores `job_diff_rows` + `job_diff_summary` (or an `unavailable` summary when the deck cannot be read). |
 | `approvals.py` | Approval checklist shared by the Approve panel and POST handler (errors, warnings, deck type, billing confirmation, readable diff, Full-vs-Delta acknowledgement, date/trunk, converted rows) and deck-name helper. |
 | `job_publisher.py` | Worker-side publishing of `approved` jobs: job-scoped create-deck intent, reuse/collision/name checks, `lrn_billing=True`, upload converted CSV(s), verify imported + switch deck row counts, resume-safe; transitions to `uploaded`/`needs_input`/`failed` with audit. |

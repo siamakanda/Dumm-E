@@ -27,7 +27,7 @@ class NeedsInput(ValueError):
     """Information only the operator can supply (e.g. several effective dates)."""
 
 
-def process_job(job_id: int, *, now: str | None = None) -> str:
+def process_job(job_id: int, *, now: str | None = None, progress=None) -> str:
     """Process a ``received`` job and return its status afterwards."""
     conn = db.connect()
     try:
@@ -36,12 +36,21 @@ def process_job(job_id: int, *, now: str | None = None) -> str:
             raise LookupError(f"job {job_id} not found")
         if job["status"] != "received":
             return job["status"]
-        return _process(job, conn, now=now)
+        return _process(job, conn, now=now, progress=progress)
     finally:
         conn.close()
 
 
-def _process(job: dict, conn, *, now: str | None = None) -> str:
+def _emit_progress(progress, stage: str, position=None, total=None) -> None:
+    if progress is None:
+        return
+    try:
+        progress(stage=stage, position=position, total=total)
+    except Exception:  # noqa: BLE001 - UI progress must never break conversion
+        pass
+
+
+def _process(job: dict, conn, *, now: str | None = None, progress=None) -> str:
     job_id = job["id"]
     originals = [f for f in jobs.list_files(job_id, conn=conn) if f["role"] == "original"]
     if not originals:
@@ -60,8 +69,11 @@ def _process(job: dict, conn, *, now: str | None = None) -> str:
                   else (f"trunk {job['trunk_id']}" if job.get("trunk_id") else None))
 
     try:
-        prepared = [_convert_one(original, job, carrier_id=carrier_id, conn=conn)
-                    for original in originals]
+        prepared = []
+        for index, original in enumerate(originals, start=1):
+            _emit_progress(progress, "converting", index - 1, len(originals))
+            prepared.append(_convert_one(original, job, carrier_id=carrier_id, conn=conn))
+            _emit_progress(progress, "converting", index, len(originals))
         chosen_date, date_source = _resolve_date(job, [item["frame"] for item in prepared])
         for item in prepared:
             if chosen_date:
@@ -72,6 +84,7 @@ def _process(job: dict, conn, *, now: str | None = None) -> str:
         findings: list[dict] = []
         converted_rows = 0
         for index, item in enumerate(prepared, start=1):
+            _emit_progress(progress, "validating", index - 1, len(prepared))
             frame = item["frame"]
             converted_rows += len(frame)
             issues = validate(frame)
@@ -88,6 +101,7 @@ def _process(job: dict, conn, *, now: str | None = None) -> str:
                     "file_id": file_id, "severity": issue.level, "code": issue.code,
                     "message": issue.message, "rows": list(issue.rows),
                 })
+            _emit_progress(progress, "validating", index, len(prepared))
 
         extracted = _extracted(originals, carrier_name, trunk_name, chosen_date,
                                date_source, used_cycle, cycle_source)

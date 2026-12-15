@@ -346,6 +346,38 @@ def set_diff_progress(job_id: int, state: str, *, rows: int | None = None,
     return record
 
 
+_JOB_PROGRESS_PREFIX = "job_progress:"
+
+
+def set_job_progress(job_id: int, state: str, *, stage: str | None = None,
+                     position: int | None = None, total: int | None = None,
+                     error: str | None = None, updated_at: str | None = None,
+                     conn: sqlite3.Connection | None = None) -> dict:
+    """Store a small UI record for background upload conversion progress."""
+    record = {"state": str(state), "stage": stage, "position": position,
+              "total": total, "error": error, "updated_at": updated_at or db.now_utc()}
+    with _conn(conn) as active, active:
+        active.execute(
+            "INSERT INTO settings(key, value) VALUES(?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (f"{_JOB_PROGRESS_PREFIX}{int(job_id)}", json.dumps(record)))
+    return record
+
+
+def get_job_progress(job_id: int, *,
+                     conn: sqlite3.Connection | None = None) -> dict | None:
+    with _conn(conn) as active:
+        row = active.execute("SELECT value FROM settings WHERE key=?",
+                             (f"{_JOB_PROGRESS_PREFIX}{int(job_id)}",)).fetchone()
+    if row is None:
+        return None
+    try:
+        item = json.loads(row[0])
+    except ValueError:
+        return None
+    return item if isinstance(item, dict) else None
+
+
 def get_diff_progress(job_id: int, *,
                       conn: sqlite3.Connection | None = None) -> dict | None:
     with _conn(conn) as active:

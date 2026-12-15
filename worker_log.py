@@ -6,10 +6,13 @@ One JSON object per line in ``logs/worker.jsonl`` with ``ts``, ``level``, ``even
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import config
 import db
+
+_WRITE_LOCK = threading.Lock()
 
 
 def emit(event: str, *, level: str = "info", job_id: int | None = None,
@@ -26,11 +29,32 @@ def emit(event: str, *, level: str = "info", job_id: int | None = None,
     for key, value in fields.items():
         if value is not None:
             record[key] = value
+    path = Path(config.WORKER_LOG)
     try:
-        config.append_jsonl(Path(config.WORKER_LOG), record)
+        with _WRITE_LOCK:
+            _rotate_if_needed(path)
+            config.append_jsonl(path, record)
     except OSError:
         pass
     return record
+
+
+def _rotate_if_needed(path: Path) -> None:
+    limit = int(config.WORKER_LOG_MAX_BYTES)
+    if limit <= 0:
+        return
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return
+    if size < limit:
+        return
+    backup = path.with_name(path.name + ".1")
+    try:
+        backup.unlink(missing_ok=True)
+        path.rename(backup)
+    except OSError:
+        pass
 
 
 def tail(limit: int = 20, *, path: str | Path | None = None) -> list[dict]:

@@ -1,5 +1,29 @@
 # Changelog
 
+## 3.0.4 — 2026-12-15
+
+### Improved
+
+- **Background conversion with progress:** `daemon.ConversionDispatcher` converts received
+  uploads in a daemon thread (single worker, duplicate-safe) so scheduled activations and
+  commands are not blocked by large files. `job_runner.process_job(progress=...)` reports
+  `converting`/`validating` file position/total; the job page and status poll show
+  “Converting deck — file X of Y”. Direct `tick()` remains synchronous when no manager is given.
+- **Retention and log rotation:**
+  - `worker_log.emit` rotates `logs/worker.jsonl` to `.1` at `WORKER_LOG_MAX_BYTES` (5 MB).
+  - `deploy/logrotate-dumm-e` template rotates the systemd-appended logs (copytruncate).
+  - `pre-restore-*.db` safety copies rotate to `PRE_RESTORE_KEEP` (5).
+  - `retention.py` + `dumm_e.py --cleanup-archive` (dry-run by default, `--yes` to delete) removes
+    only unreferenced archive files older than `ARCHIVE_RETENTION_DAYS` (180); files referenced by
+    any `job_files` row are never touched, and emptied subdirectories are pruned.
+- **Restore safety guard:** `backup.restore_database` / `--restore-db` now refuses when a recent
+  worker heartbeat or the local dashboard web port looks alive, unless `--force` is passed (in
+  addition to `--yes`). `--force` is documented for emergency use only.
+
+### Tests
+
+1205 tests passing; `ruff check .` clean.
+
 ## 3.0.3 — 2026-12-15
 
 ### Fixed

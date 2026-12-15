@@ -69,6 +69,97 @@ class PortalSession:
                 pass
 
 
+class ConversionDispatcher:
+    """Single background daemon thread for received-job conversion (so ticks stay responsive)."""
+
+    def __init__(self, processor=None):
+        self.processor = processor or job_runner.process_job
+        self._queue: queue.Queue = queue.Queue()
+        self._done: queue.Queue = queue.Queue()
+        self._pending: set[int] = set()
+        self._lock = threading.Lock()
+        self._thread = threading.Thread(target=self._loop, name="dumm-e-convert",
+                                        daemon=True)
+        self._thread.start()
+
+    def submit(self, job_id: int, *, now: str) -> bool:
+        job_id = int(job_id)
+        with self._lock:
+            if job_id in self._pending:
+                return False
+            self._pending.add(job_id)
+        jobs.set_job_progress(job_id, "queued", stage="queued", position=0, total=0,
+                              updated_at=now)
+        self._queue.put((job_id, now))
+        return True
+
+    def _loop(self) -> None:
+        while True:
+            item = self._queue.get()
+            if item is None:
+                return
+            job_id, now = item
+            self._done.put(self._run_one(job_id, now))
+
+    def _run_one(self, job_id: int, now: str) -> dict:
+        last_update = [0.0]
+
+        def progress(*, stage: str, position=None, total=None):
+            moment = time.monotonic()
+            if (position in (0, None) or stage == "converting"
+                    or moment - last_update[0] >= 2.0):
+                jobs.set_job_progress(job_id, "running", stage=stage,
+                                      position=position, total=total,
+                                      updated_at=db.now_utc())
+                last_update[0] = moment
+
+        try:
+            jobs.set_job_progress(job_id, "running", stage="preparing", position=0,
+                                  total=0, updated_at=db.now_utc())
+            new_status = self.processor(job_id, now=now, progress=progress)
+            jobs.set_job_progress(job_id, new_status, stage="done",
+                                  updated_at=db.now_utc())
+            if new_status == "failed":
+                job = jobs.get_job(job_id)
+                reason = (job or {}).get("failure_reason")
+                notify.send("job_failed",
+                            f"Job #{job_id} failed during processing: "
+                            f"{reason or 'processing failed'}",
+                            job_id=job_id, details={"reason": reason})
+            return {"id": job_id, "status": new_status}
+        except Exception as exc:  # noqa: BLE001 - one bad job must not kill the dispatcher
+            try:
+                jobs.transition(job_id, "failed", action="process",
+                                failure_reason=str(exc))
+            except Exception:  # noqa: BLE001
+                pass
+            jobs.set_job_progress(job_id, "failed", stage="failed", error=str(exc),
+                                  updated_at=db.now_utc())
+            notify.send("job_failed", f"Job #{job_id} failed during processing: {exc}",
+                        job_id=job_id, details={"error": str(exc)})
+            return {"id": job_id, "status": "failed", "error": str(exc)}
+
+    def drain(self) -> list[dict]:
+        out: list[dict] = []
+        while True:
+            try:
+                item = self._done.get_nowait()
+            except queue.Empty:
+                break
+            with self._lock:
+                self._pending.discard(int(item["id"]))
+            out.append(item)
+        return out
+
+    def pending(self) -> set[int]:
+        with self._lock:
+            return set(self._pending)
+
+    def close(self) -> None:
+        self._queue.put(None)
+        self._thread.join(timeout=1.0)
+
+
 class DiffDispatcher:
     """Single background thread for rate diffs so slow active-deck reads never block a tick."""
 
@@ -148,7 +239,8 @@ class DiffDispatcher:
         self._thread.join(timeout=1.0)
 
 
-def tick(portal_factory=Portal, now: str | None = None, diff_manager=None) -> dict:
+def tick(portal_factory=Portal, now: str | None = None, diff_manager=None,
+         conversion_manager=None) -> dict:
     """Run one worker iteration and return what happened (used by the loop and tests)."""
     stamp = now or db.now_utc()
     health.write_heartbeat(stamp)
@@ -157,26 +249,34 @@ def tick(portal_factory=Portal, now: str | None = None, diff_manager=None) -> di
                     "diffs": [], "publishes": []}
     if diff_manager is not None:
         report["diffs"].extend(diff_manager.drain())
+    if conversion_manager is not None:
+        report["jobs"].extend(conversion_manager.drain())
 
-    for job in jobs.list_jobs(status="received"):
-        try:
-            new_status = job_runner.process_job(job["id"], now=stamp)
-            report["jobs"].append({"id": job["id"], "status": new_status})
-            if new_status == "failed":
-                reason = (jobs.get_job(job["id"]) or {}).get("failure_reason")
-                notify.send("job_failed", f"Job #{job['id']} failed during processing: "
-                                          f"{reason or 'processing failed'}",
-                            job_id=job["id"], details={"reason": reason})
-        except Exception as exc:  # noqa: BLE001 - one bad job must not stop the tick
+    received_jobs = jobs.list_jobs(status="received")
+    if conversion_manager is not None and received_jobs:
+        for job in received_jobs:
+            conversion_manager.submit(job["id"], now=stamp)
+    elif conversion_manager is None:
+        for job in received_jobs:
             try:
-                jobs.transition(job["id"], "failed", action="process",
-                                failure_reason=str(exc))
-                status = "failed"
-            except Exception:  # noqa: BLE001
-                status = "failed"
-            report["jobs"].append({"id": job["id"], "status": status, "error": str(exc)})
-            notify.send("job_failed", f"Job #{job['id']} failed during processing: {exc}",
-                        job_id=job["id"], details={"error": str(exc)})
+                new_status = job_runner.process_job(job["id"], now=stamp)
+                report["jobs"].append({"id": job["id"], "status": new_status})
+                if new_status == "failed":
+                    reason = (jobs.get_job(job["id"]) or {}).get("failure_reason")
+                    notify.send("job_failed", f"Job #{job['id']} failed during processing: "
+                                              f"{reason or 'processing failed'}",
+                                job_id=job["id"], details={"reason": reason})
+            except Exception as exc:  # noqa: BLE001 - one bad job must not stop the tick
+                try:
+                    jobs.transition(job["id"], "failed", action="process",
+                                    failure_reason=str(exc))
+                    status = "failed"
+                except Exception:  # noqa: BLE001
+                    status = "failed"
+                report["jobs"].append({"id": job["id"], "status": status,
+                                       "error": str(exc)})
+                notify.send("job_failed", f"Job #{job['id']} failed during processing: {exc}",
+                            job_id=job["id"], details={"error": str(exc)})
 
     now_moment = _parse_stamp(stamp)
     diff_jobs = []
@@ -375,13 +475,15 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
     main_session = PortalSession(portal_factory=portal_factory)
     diff_session = PortalSession(portal_factory=portal_factory)
     dispatcher = DiffDispatcher(portal_factory=diff_session)
+    conversion_manager = ConversionDispatcher()
     try:
         while not stop_event.is_set():
             stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             try:
                 report = tick(portal_factory=main_session,
                               now=now_fn() if now_fn else None,
-                              diff_manager=dispatcher)
+                              diff_manager=dispatcher,
+                              conversion_manager=conversion_manager)
                 _log_report(report, stamp)
             except KeyboardInterrupt:
                 break
@@ -394,6 +496,7 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
                 break
     finally:
         dispatcher.close()
+        conversion_manager.close()
         main_session.close()
         diff_session.close()
         if restore is not None:

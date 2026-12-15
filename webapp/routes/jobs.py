@@ -146,6 +146,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood") -> dic
         trunks = directory.list_trunks(conn=conn)
         diff_summary = jobs.get_diff_summary(job_id, conn=conn)
         diff_progress = jobs.get_diff_progress(job_id, conn=conn)
+        job_progress = jobs.get_job_progress(job_id, conn=conn)
         learning_review = (learning.rows_for_job(job_id, conn=conn)
                            if job["status"] in ("failed", "rolled_back")
                            else {"profiles": [], "aliases": []})
@@ -185,6 +186,9 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood") -> dic
         diff_state in ("queued", "running")
         or (job["status"] == "ready_for_review"
             and bool(job.get("converted_row_count")) and diff_summary is None))
+    conversion_pending = bool(
+        job["status"] == "received"
+        and (job_progress or {}).get("state") in ("queued", "running"))
     return {
         "job": job, "files": files, "findings": findings, "events": events,
         "trunk": trunk, "trunks": trunks, "extracted": _extracted(job),
@@ -192,6 +196,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood") -> dic
         "retryable": job["status"] == "failed", "errors": errors or [],
         "diff_summary": diff_summary, "warnings": warnings,
         "diff_progress": diff_progress, "diff_pending": diff_pending,
+        "job_progress": job_progress, "conversion_pending": conversion_pending,
         "error_findings": error_findings,
         "deck_name": approvals.deck_name_for(job, trunk),
         "approve_blockers": approvals.checklist(job, findings, diff_summary,
@@ -798,6 +803,7 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
                        for f in files},
         "steps": _steps(job, files), "active_tab": "preview",
         "diff_progress": jobs.get_diff_progress(job_id), "diff_pending": False,
+        "job_progress": jobs.get_job_progress(job_id), "conversion_pending": False,
         "retryable": job["status"] == "failed", "errors": [],
     })
 
@@ -916,6 +922,7 @@ def job_diff(request: Request, job_id: int) -> HTMLResponse:
     return render(request, "jobs/diff.html", {
         "job": job, "files": files, "trunk": trunk, "summary": summary,
         "diff_progress": diff_progress, "diff_pending": diff_pending,
+        "job_progress": jobs.get_job_progress(job_id), "conversion_pending": False,
         "unavailable": unavailable, "rows": rows, "total": total, "page": page,
         "pages": pages, "change": change, "q": q, "sort": sort, "order": order,
         "counts": summary["counts"] if summary else {},

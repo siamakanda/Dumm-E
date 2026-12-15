@@ -163,7 +163,7 @@ def test_tick_does_not_retry_unavailable_diff_before_interval_or_after_max_attem
     assert report["diffs"] == []
 
 
-def _ready_job(tmp_path):
+def _received_job(tmp_path):
     directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
     csv_path = tmp_path / "deck.csv"
     csv_path.write_text(
@@ -172,8 +172,83 @@ def _ready_job(tmp_path):
     job_id = jobs.create_job(trunk_id=87)
     jobs.add_file(job_id, role="original", path=str(csv_path), sha256="x" * 64,
                   size_bytes=10, original_name="deck.csv")
+    return job_id
+
+
+def _ready_job(tmp_path):
+    job_id = _received_job(tmp_path)
     job_runner.process_job(job_id)
     return job_id
+
+
+def test_job_runner_reports_conversion_progress(tmp_path):
+    job_id = _received_job(tmp_path)
+    seen = []
+
+    status = job_runner.process_job(job_id, progress=lambda **kw: seen.append(kw))
+
+    assert status == "ready_for_review"
+    assert {"stage": "converting", "position": 1, "total": 1} in seen
+    assert {"stage": "validating", "position": 1, "total": 1} in seen
+
+
+class BlockingProcessor:
+    def __init__(self, gate):
+        self.gate = gate
+
+    def __call__(self, job_id, *, now, progress):
+        progress(stage="converting", position=1, total=2)
+        self.gate.wait(5)
+        jobs.transition(job_id, "ready_for_review", action="processed", actor="system")
+        return "ready_for_review"
+
+
+def test_conversion_dispatcher_runs_in_background_and_reports_progress(tmp_path):
+    job_id = _received_job(tmp_path)
+    gate = threading.Event()
+    manager = daemon.ConversionDispatcher(processor=BlockingProcessor(gate))
+    try:
+        started = time.monotonic()
+        report = daemon.tick(
+            portal_factory=lambda: (_ for _ in ()).throw(AssertionError("no portal")),
+            now="2026-12-15T10:01:00Z", conversion_manager=manager)
+        elapsed = time.monotonic() - started
+        assert elapsed < 1.0
+        assert report["jobs"] == []
+        assert jobs.get_job(job_id)["status"] == "received"
+
+        deadline = time.time() + 2
+        progress = None
+        while time.time() < deadline:
+            progress = jobs.get_job_progress(job_id)
+            if progress and progress["state"] == "running":
+                break
+            time.sleep(0.02)
+        assert progress["state"] == "running"
+        assert progress["stage"] == "converting"
+        assert (progress["position"], progress["total"]) == (1, 2)
+
+        # A tick while conversion is blocked must not duplicate the job.
+        assert manager.submit(job_id, now="2026-12-15T10:01:10Z") is False
+        daemon.tick(
+            portal_factory=lambda: (_ for _ in ()).throw(AssertionError("no portal")),
+            now="2026-12-15T10:01:15Z", conversion_manager=manager)
+
+        gate.set()
+        collected = []
+        deadline = time.time() + 3
+        while time.time() < deadline and not collected:
+            next_report = daemon.tick(
+                portal_factory=FakePortal,
+                now="2026-12-15T10:01:30Z", conversion_manager=manager)
+            collected.extend(next_report["jobs"])
+            time.sleep(0.02)
+        assert {"id": job_id, "status": "ready_for_review"} in collected
+        assert jobs.get_job(job_id)["status"] == "ready_for_review"
+        assert jobs.get_job_progress(job_id)["state"] == "ready_for_review"
+    finally:
+        gate.set()
+        manager.close()
 
 
 class BlockingPortal:

@@ -253,3 +253,14 @@ answers to `DASHBOARD_PLAN.md` §12.
 - Live scheduler verification on BTCL TNT TRUNK (87) preceded this patch: deck #257 scheduled
   21:15 UTC activated (readback #257, previous #250), rolled back to #250, deck deleted, job
   cleaned; an extra verification login hit the switch's sign-in throttle, motivating this fix.
+
+## 3.0.4 gap closure — background conversion, retention, restore guard (2026-12-15)
+- **Conversion:** `ConversionDispatcher` mirrors the diff dispatcher (single daemon thread,
+  pending-set duplicate guard, drain in next tick); `job_runner` emits converting/validating
+  progress with file position/total stored in `settings` (`job_progress:<id>`), shown in
+  `_status.html`. `run_forever` owns/closes it; direct `tick()` remains synchronous for tests.
+- **Retention:** `worker_log` size-rotates to `.1`; `deploy/logrotate-dumm-e` for systemd logs;
+  `PRE_RESTORE_KEEP=5`; `retention.py --cleanup-archive` dry-run/`--yes` deletes only old
+  unreferenced archive files and prunes empty dirs; references from `job_files` are protected.
+- **Restore guard:** `backup.live_writers` checks recent heartbeat and local `WEB_HOST:WEB_PORT`
+  listener; restore refuses (after `--yes`) unless `--force`; tests isolate `WEB_PORT=0`.

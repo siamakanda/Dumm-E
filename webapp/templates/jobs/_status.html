@@ -7,6 +7,13 @@
       <li class="step step-{{ step.state }}">{{ step.label }}</li>
     {% endfor %}
   </ol>
+  {% if conversion_pending %}
+    <p role="status" class="muted">
+      Converting deck{% if job_progress and job_progress.total %}: file
+      {{ job_progress.position or 0 }} of {{ job_progress.total }}{% if job_progress.stage %} ({{ job_progress.stage }}){% endif %}{% endif %}
+      &mdash; workers stay responsive while this runs.
+    </p>
+  {% endif %}
   {% if diff_pending %}
     <p role="status" class="muted">
       Rate diff computing{% if diff_progress and diff_progress.rows %}: {{ diff_progress.rows }}
