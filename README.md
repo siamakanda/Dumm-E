@@ -183,7 +183,9 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--status` | print worker health, next run and interval, then exit (0 healthy / 1 unhealthy) |
 | `--json` | with `--status`, print one machine-readable JSON object (same exit code) |
 | `--tray` | Windows: stay alive with a system-tray icon and hold the worker session lock |
-| `--run-scheduled` | worker mode: assign every due deck and exit (for Task Scheduler / cron) |
+| `--run-scheduled` | one-shot worker: assign every due deck and exit (Windows Task Scheduler / cron) |
+| `--worker` | continuous dashboard worker: tick assignments/commands and write the heartbeat |
+| `--hash-password` | print a `WEB_PASSWORD_HASH=scrypt$...` line for the dashboard login |
 | `--test-worker` | self-check the worker (scheduler, schedule, queue, login) and exit |
 | `--list-assignments` | show scheduled assignments and exit |
 | `--cancel-assignment ID` | cancel a pending assignment by id and exit |
@@ -285,18 +287,20 @@ Install the worker once. The command is the same everywhere; it picks the right 
 ```
 
 ```bash
-./install.sh                  # Linux: systemd user timer
+./install.sh                  # Linux: continuous systemd user service (see below)
 ```
 
 ### Run interval
 
-The worker wakes on a schedule you choose, in 5-minute slots:
+On Linux the worker is now a **continuous service** (`dumm_e.py --worker`, ~15 s tick), so there
+is no poll interval to choose there. The interval setting applies to the Windows Task Scheduler
+path, where the worker wakes on a schedule you choose, in 5-minute slots:
 
-| Slot | Task Scheduler | systemd |
-|---|---|---|
-| 5 / 10 / 15 / 20 / 30 min | `/SC MINUTE /MO n` | `*-*-* *:00/n:00` |
-| 1 hour (default) | `/SC HOURLY /MO 1` | `hourly` |
-| 2 hours | `/SC HOURLY /MO 2` | `*-*-* 00/2:00:00` |
+| Slot | Task Scheduler |
+|---|---|
+| 5 / 10 / 15 / 20 / 30 min | `/SC MINUTE /MO n` |
+| 1 hour (default) | `/SC HOURLY /MO 1` |
+| 2 hours | `/SC HOURLY /MO 2` |
 
 Change it from the panel (**Worker Settings → Set Run Interval**), or headlessly:
 
@@ -374,57 +378,76 @@ scheduler's timestamps.
 
 ### Linux (systemd)
 
-`install.sh` writes two **user** units to `~/.config/systemd/user/`, reloads systemd and enables the
-timer:
+`install.sh` writes a **continuous user service** to `~/.config/systemd/user/`, reloads systemd
+and enables it (retiring the old hourly timer if present):
 
 ```ini
-# dumm-e-assignments.service
+# dumm-e-worker.service
 [Service]
-Type=oneshot
+Type=simple
 WorkingDirectory=/opt/Dumm-E
-ExecStart=/opt/Dumm-E/.venv/bin/python /opt/Dumm-E/dumm_e.py --run-scheduled
+ExecStart=/opt/Dumm-E/.venv/bin/python /opt/Dumm-E/dumm_e.py --worker
+Restart=on-failure
+RestartSec=5
 ```
 
-```ini
-# dumm-e-assignments.timer
-[Timer]
-OnCalendar=hourly
-Persistent=true
-```
-
-`Persistent=true` means a run missed while the host was down still happens. A *user* unit only runs
-while that user has a session, so on a server enable lingering once:
+The worker ticks about every 15 s (`WORKER_TICK_SECONDS`), assigns due decks, executes queued
+dashboard commands, and writes `worker_heartbeat` into the database for the dashboard's status
+pill. A *user* service stops at logout unless lingering is on, so enable it once on a server:
 
 ```bash
-sudo loginctl enable-linger "$USER"
+loginctl enable-linger "$USER"
 ```
 
-The panel reports this honestly: with lingering off it says the worker only runs while you are
-logged in, exactly as it does for the interactive-only Windows task. The TUI/tray session-lock gate
-is **Windows-only** — a Linux systemd timer runs unattended without any tray process.
+The TUI/tray session-lock gate is **Windows-only** — this service runs unattended without a tray.
 
 Live logs:
 
 ```bash
-journalctl --user -u dumm-e-assignments -f
-tail -f logs/scheduler.log
+journalctl --user -u dumm-e-worker -f
+tail -f logs/worker.log
 ```
 
-A worker run writes **one timestamped line**, not a banner — it is read hours later to answer
-"when did this last run, and did it work":
+The worker logs one timestamped line only when something happened:
 
 ```text
-2026-12-09 03:00:01  ran  nothing due
 2026-12-09 04:00:02  ran  1 assigned
-2026-12-09 05:00:01  failed  Set PORTAL_USERNAME and PORTAL_PASSWORD in .env
+2026-12-09 05:00:01  ran  2 command(s) (1 failed)
 ```
 
 If the host has no systemd at all, `install.sh` says so instead of failing obscurely, and you can
-use cron:
+run the one-shot worker from cron:
 
 ```
 0 * * * * cd /opt/Dumm-E && .venv/bin/python dumm_e.py --run-scheduled >> logs/scheduler.log 2>&1
 ```
+
+### Dashboard web shell
+
+The D0 dashboard serves a login page and a `/system` status page (worker heartbeat, DB, disk,
+version). It runs as its own process on `127.0.0.1` behind nginx/TLS.
+
+1. Add to `.env` (never commit):
+   ```bash
+   WEB_USERNAME="admin"
+   WEB_PASSWORD_HASH="$(python dumm_e.py --hash-password)"   # prompts twice; prints the line
+   WEB_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+   WEB_COOKIE_SECURE="1"
+   ```
+2. Install the web unit (`deploy/dumm-e-web.service` is a template — adjust the path):
+   ```bash
+   systemctl --user daemon-reload
+   systemctl --user enable --now dumm-e-web.service
+   ```
+3. nginx vhost + TLS (`deploy/nginx-dumm-e.conf` proxies to `127.0.0.1:8000`):
+   ```bash
+   cp deploy/nginx-dumm-e.conf /etc/nginx/sites-available/dumm-e
+   ln -s /etc/nginx/sites-available/dumm-e /etc/nginx/sites-enabled/dumm-e
+   nginx -t && systemctl reload nginx
+   certbot --nginx -d dumm-e.autovoiceintegration.com
+   ```
+4. Verify: `curl -fsS https://dumm-e.autovoiceintegration.com/healthz` → `{"status":"ok"}`;
+   open the domain, sign in, and check `/system` shows `Worker OK`.
 
 ## Safety
 
@@ -533,20 +556,27 @@ publish.py    create/reuse the deck and upload the CSV(s)
 assignments.py  SQLite queue of scheduled deck assignments
 scheduling.py   the assignment date + time prompt (writes the queue)
 worker.py       the due worker (assigns decks, retries, audits)
-scheduler.py      install/remove the worker at a chosen interval (any platform)
-worker_schedule.py  interval -> schtasks args / systemd OnCalendar
+daemon.py       continuous dashboard worker: heartbeat, due assignments, command queue
+db.py           dashboard SQLite store + numbered migrations (migrations/*.sql)
+jobs.py         job state machine + audit events
+commands.py     web -> worker command queue (sync_trunks, rollback)
+health.py       worker heartbeat + system facts for the dashboard
+directory.py    synced switch carriers/trunks
+scheduler.py      install/remove the worker (Windows Task Scheduler / Linux service)
+worker_schedule.py  interval -> schtasks args / systemd OnCalendar (Windows schedule)
 worker_check.py     the read-only self-check behind --test-worker
-session_lock.py     one lock held by the TUI/tray; gates scheduled runs
+session_lock.py     one lock held by the TUI/tray; gates scheduled runs on Windows
 tray.py             Windows system-tray daemon (Open panel / Run Due / Quit)
 setup_check.py      cold-start gate: credentials + inbox, checked before any prompt
-systemd_timer.py  the Linux half: systemd user service + timer units
+systemd_timer.py  the Linux half: continuous systemd user service unit
 state.py        last-used choices (data/state.json)
 portal.py     switch portal JSON API client (the only place with endpoints)
+webapp/       dashboard FastAPI shell (auth, CSRF, headers, /healthz, /system)
 dumm_e.py     the Dumm-E CLI
 run.bat       launcher: double-click (interactive) or --run-scheduled (worker)
 install.bat   install/remove the worker (Windows Task Scheduler)
 run.sh        launcher for Linux/macOS (same arguments as run.bat)
-install.sh    install/remove the worker (Linux systemd user timer)
+install.sh    install/remove the worker (Linux continuous systemd user service)
 inbox\              drop folder for carrier files (git-ignored)
 inbox\converted\    converted / merged decks, ready to upload (git-ignored)
 inbox\processed\    successfully uploaded originals (git-ignored)

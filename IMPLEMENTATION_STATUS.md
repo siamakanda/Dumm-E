@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **922 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **984 tests passing**
 
 ---
 
@@ -15,11 +15,11 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 7,382 lines across 30 modules |
-| Tests | 9,740 lines, 922 tests, ~55 s |
-| Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`) |
-| Storage | SQLite queue (`data/dumm_e.db`), JSONL audit logs, `state.json` for last choices |
-| Platforms | Windows (Task Scheduler) and Linux (systemd user timer) |
+| Application | 8,440 lines across 43 Python files (+ webapp/ templates & static) |
+| Tests | 10,502 lines, 984 tests, ~61 s |
+| Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
+| Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
+| Platforms | Windows (Task Scheduler) and Linux (continuous systemd user service) |
 
 Nothing in the test suite touches the live portal — `tests/conftest.py` redirects every persistent
 path to a temp directory, so tests cannot pollute real data.
@@ -224,7 +224,8 @@ the source of truth.
 
 New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-back cases in
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
-`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 64 added (858 → 922).
+`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 64 added (858 → 922); the dashboard
+foundation adds 62 more (→ 984).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -243,6 +244,37 @@ rolled back.
 and logged `ran nothing due`. `--test-worker` reports every check OK (exit 0), `--status` exit 0.
 This host exposed the session-lock bug: the gate used to skip *all* Linux runs because no tray holds
 the lock; it is now Windows-only (`session_lock.required()`).
+
+### 2.10 Dashboard foundation (DASHBOARD_PLAN D0, 2026-12-15)
+
+Owner decision: expand the CLI with the dashboard, adapting `DASHBOARD_PLAN.md` to the flat-module
+repo (no `dummy/` rename); this supersedes AGENTS.md's "no web UI" line for the dashboard shell.
+Notes: `docs/DASHBOARD_NOTES.md`.
+
+- **Store:** `db.py` + `migrations/001_init.sql` sharing `data/dumm_e.db` (own `schema_migrations`,
+  coexists with `assignments.py`). Tables: `settings`, `carriers`, `carrier_domains`, `trunks`,
+  `jobs`, `job_files`, `job_events`, `commands`, `job_diff_summary`, `job_diff_rows`,
+  `job_validation_findings`.
+- **State machine:** `jobs.py` — single `ALLOWED_TRANSITIONS` table, transactional `transition`
+  with a `job_events` audit row, failure reason handling, file/event helpers.
+- **Commands:** `commands.py` — web→worker queue (`sync_trunks`, `rollback`), atomic claim, finish,
+  stale reclaim.
+- **Continuous worker:** `daemon.py` (`dumm_e.py --worker`) — heartbeat in `settings` via
+  `health.py`, due assignments via existing `worker.run_due`, command handlers (`sync_trunks` via
+  `directory.py`, `rollback`), quiet logging, per-tick error isolation. Linux supervision switched
+  from the hourly timer to the long-running `dumm-e-worker.service` (`Type=simple`, Restart on
+  failure); legacy timer retired. Windows keeps Task Scheduler. `--test-worker`/`--status` read the
+  service state (+ heartbeat check in the self-check).
+- **D0 web shell (`webapp/`):** FastAPI + Jinja2 + vendored HTMX (no CDN/no SPA), single-operator
+  scrypt login (`--hash-password`), signed 12 h session cookie (`SameSite=Strict`, secure flag from
+  `.env`), per-session CSRF (header + form), per-IP login throttle (5 fails/15 min → 429), security
+  headers (CSP, nosniff, referrer policy, no-store), `/login`, `/logout`, `/healthz`, `/system`
+  (worker pill + down banner, DB/disk/version), error pages, no inline scripts/styles.
+- **Tests (+62: 922 → 984):** `test_db`, `test_jobs`, `test_commands`, `test_health`, `test_daemon`,
+  `test_web_security`, `test_web_shell`; `test_systemd_timer`/`test_scheduler`/`test_worker_check`
+  updated for the continuous service.
+- **Next increments:** D1 queue/upload/trunks UI, D2 Understood/Preview, D3 diff, D4 approve +
+  job runner, D5 schedule/rollback UI, D6 learning/mapping/audit, D7 email/AI.
 
 ## 3. What is left
 

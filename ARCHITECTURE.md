@@ -40,6 +40,13 @@ sitting and has its own test file.
 | `domain.py` | The vocabulary the rest shares: `Conversion`, `UnknownLayout`, `MissingInput`, `build_deck_name`, `parse_billing_cycle`, `needs_billing_cycle`. No I/O. |
 | `diff.py` | `compare_files` / `delta_warning` — the rate diff between the converted CSV(s) and the deck currently assigned to the trunk (PROJECT_PLAN I4). Counts new/removed/changed prefixes and up/down rate cells, keeps the largest moves as `Decimal`, and warns (`delta_as_full`) when the new deck covers less than `PREFIX_COUNT_FULL_WARN` of the active one. Pure and offline; the caller supplies the active rows. |
 | `operations.py` | Append-only intent log (`data/operations.jsonl`). A `pending` `create_deck` line written before the create call, and read back by `publish`, is what stops a crashed run from creating a second deck (PROJECT_PLAN I5). |
+| `db.py` | Dashboard SQLite store: connects to the shared `data/dumm_e.db` (WAL, FK on) and applies numbered `migrations/*.sql` tracked in `schema_migrations` (coexists with `assignments.py`'s PRAGMA user_version). |
+| `jobs.py` | Job state machine: `ALLOWED_TRANSITIONS` table, `create_job`, `transition` (transactional update + `job_events` audit row), files and event helpers. |
+| `commands.py` | Web→worker command queue (`pending`→`running`→`done`/`failed`): atomic `claim_next`, `finish`, `reclaim_stale`. |
+| `health.py` | Worker heartbeat in `settings` (`write_heartbeat`/`heartbeat`), `worker_state` thresholds (ok <120 s, warn <300 s, fail), `system_info` for the System page. |
+| `daemon.py` | Continuous worker loop (`tick`, `run_forever`): heartbeat, reclaim stale work, due assignments via `worker.run_due`, command execution (`sync_trunks`, `rollback`). |
+| `directory.py` | `sync_trunks(portal)` upserts carriers/trunks into the DB; `list_trunks` reads them. |
+| `webapp/` | D0 FastAPI dashboard shell: `app.py` (middleware order security→session→auth, error pages), `security.py` (scrypt, throttle, CSRF, CSP), `deps.py` (CSRF dependency, template render), `routes/auth.py` (`/login`, `/logout`), `routes/system.py` (`/healthz`, `/`, `/system`), Jinja templates + vendored HTMX/CSS/JS. |
 | `export.py` | `export_run_log()` — writes `assignments.csv` + `deck_responses.csv` into `data/exports/` (PROJECT_PLAN §4.1), prefixing any formula-like cell with `'`. Read-only on the data dir. |
 | `prompting.py` | `make_ask()`, `ask_required()`, `ask_confirm()`, `ask_choice()`, and `ask_prefilled()`. The selector is a boxed panel (notes right-aligned to the border, selected row filled edge-to-edge) with a footer advertising only bindings that work: arrows/j/k, Home/End, 1-9, Enter, `Q` (the Quit row when the menu has one, else abort), `H`/`?` for a help overlay, Ctrl-C. There is also a pre-filled line editor, a `_select_many`/`ask_many` picker for the inbox, and non-tty/EOF → `MissingInput`. ESC/Q raise `domain.Cancelled` (deliberately not a `ValueError`, so it is never confused with `MissingInput`). All prompts lead with `▸` (`console.lead`); none use `?`. |
 | `inputs.py` | `resolve_inputs(files)` — the named paths, or every deck in `inbox/` — and `scan_folder()`. |
@@ -51,15 +58,15 @@ sitting and has its own test file.
 | `setup_check.py` | The cold-start gate: are portal credentials present, and is the inbox usable? `blocking()` is true only for a real blocker. Run at launch so a fresh clone is told what is missing before it picks files and a trunk, instead of failing later. |
 | `scheduling.py` | `schedule_after_upload()` — the separate prompt: **date and time**, both pre-filled (the effective date, and the current clock time), both validated so a typo re-prompts. The picker speaks local time and converts once into the queue's UTC instant via `dates.to_local_instant`; the confirmation shows both zones. `--assign-date` alone still means 00:00 UTC, so existing automation keeps its meaning. Past instants assign immediately. |
 | `worker.py` | `run_due()` / `run_job()` — verify the deck, PATCH `rate_deck_id`, **read the trunk back and require it to point at the deck** (PROJECT_PLAN I6; a silent no-op fails the job), exponential retry (up to 3×), reclaim stale jobs, audit to `data/assignments.jsonl`, and report each job. `rollback_job()` reverses a completed assignment: restores the recorded `previous_deck_id` (or clears the field), reads the trunk back to confirm, stamps `rolled_back_at`, and audits it. It refuses when the job never completed, when no prior deck was captured, when the trunk has been re-pointed since, or when the read-back does not match — overwriting newer state with history is worse than doing nothing. |
-| `scheduler.py` | One interface, two supervisors. `backend()` is the only place that branches: `schtasks` on Windows, a systemd user timer on Linux, `unsupported` otherwise. `task_status()` / `installed()` / `worker_health()` / `install(interval_minutes)` / `remove()` behave identically either way, so the control panel never checks the OS. The run interval (5/10/15/20/30/60/120 min) is passed through `worker_schedule` and saved in `state.json`, so it survives restarts. Reads back enabled state, last run, last exit code **and the interval actually in force**, so the UI reports real worker health rather than mere registration. A non-US Windows date format is reported as a locale problem rather than “never ran”. Also usable as `python scheduler.py status` / `install --interval 15`, and `python dumm_e.py --status` prints the same health for scripts/SSH. |
+| `scheduler.py` | One interface, two supervisors. `backend()` is the only place that branches: `schtasks` on Windows, a continuous systemd user service on Linux, `unsupported` otherwise. `task_status()` / `installed()` / `worker_health()` / `install(interval_minutes)` / `remove()` behave identically either way, so the control panel never checks the OS. The run interval (5/10/15/20/30/60/120 min) applies to the Windows Task Scheduler path and is saved in `state.json`; Linux runs a ~15 s tick service and reports health via the DB heartbeat. Reads back enabled state, last run and last exit code so the UI reports real worker health rather than mere registration. A non-US Windows date format is reported as a locale problem rather than “never ran”. Also usable as `python scheduler.py status` / `install --interval 15`, and `python dumm_e.py --status` prints the same health for scripts/SSH. |
 | `worker_schedule.py` | Pure translation between a chosen interval and each scheduler's language: `schtasks_args()` (`/SC MINUTE /MO 15`, `/SC HOURLY /MO 1`) and `on_calendar()` (`*-*-* *:00/15:00`, `hourly`). `normalise()` snaps any stray value to an allowed slot, so a hand-edited state file can never produce a schedule the backends cannot express. No I/O. |
-| `worker_check.py` | The read-only self-check (`--test-worker`, or Worker Settings → Test Worker). Returns `Check(name, level, detail)` rows for: scheduler present, installed, enabled, survives logout, next run, interval, active TUI/tray session, queue readable, and a real portal login. Nothing is created, claimed or assigned. Exit code is non-zero when any check fails, so it doubles as a health probe. |
-| `session_lock.py` | The cross-process “is a TUI or tray alive?” lock. The panel and tray hold it; on Windows `required()` is true so `--run-scheduled` skips when nobody holds it, stopping the worker when the app is shut down. On a headless Linux host `required()` is false — the systemd timer runs unattended. |
+| `worker_check.py` | The read-only self-check (`--test-worker`, or Worker Settings → Test Worker). Returns `Check(name, level, detail)` rows for: scheduler present, installed, enabled, survives logout, next run/interval (Windows) or the DB heartbeat (Linux continuous service), active TUI/tray session (Windows), queue readable, and a real portal login. Nothing is created, claimed or assigned. Exit code is non-zero when any check fails, so it doubles as a health probe. |
+| `session_lock.py` | The cross-process “is a TUI or tray alive?” lock. The panel and tray hold it; on Windows `required()` is true so `--run-scheduled` skips when nobody holds it, stopping the worker when the app is shut down. On a headless Linux host `required()` is false — the continuous systemd service runs unattended. |
 | `tray.py` | Windows system-tray daemon: holds the session lock, offers Open Control Panel / Run Due Assignments / Quit, and disappears when Quit is chosen. |
-| `systemd_timer.py` | The Linux half: generates `dumm-e-assignments.service` (`Type=oneshot`) and `.timer` (`OnCalendar=hourly`, `Persistent=true`), writes them to `~/.config/systemd/user/`, then `systemctl --user daemon-reload` + `enable --now`. Prefers the project `.venv/bin/python`, quotes unit paths, and appends worker output to `logs/scheduler.log`. Reads state back with `systemctl show --timestamp=unix` (epoch seconds, so nothing depends on locale or timezone), ignores the monotonic clock for display, and checks `loginctl Linger` — without lingering a user timer dies at logout, so that is surfaced as `interactive_only`. An unreachable user D-Bus is reported as an actionable error instead of “no scheduler”. |
+| `systemd_timer.py` | The Linux half: generates the continuous `dumm-e-worker.service` (`Type=simple`, `ExecStart=... dumm_e.py --worker`, `Restart=on-failure`, logs to `logs/worker.log`), retires the legacy hourly timer/oneshot, enables it with `systemctl --user`, reads back `ActiveState`/`SubState`/`ExecMainStartTimestamp`/`ExecMainStatus` + lingering; active=ok, failed=fail. An unreachable user D-Bus is an actionable error. |
 | `pipeline.py` | `convert_files()` — six named steps: read, billing cycle, convert, merge, validate, date, stamp, write. Returns a `Conversion`. No network. The billing cycle is **remembered per trunk** in `state.json` (`billing_cycle:<trunk>`, global as fallback; `_ask_billing_cycle` puts the last answer first and pre-selects it, so a repeat run is one Enter); `--billing-cycle` overrides without teaching. |
 | `portal.py` | The only module with portal URLs. Login, list carriers/trunks/decks, find a deck by name, get a deck/trunk, `get_trunk_active_deck_id`, `get_deck_rows` (the active deck's rates, for the diff — paginated past the 50k list guard), `assign_rate_deck` (PATCH `rate_deck_id`), create a deck (`lrn_billing=true`), upload a CSV via the async import job and poll it, delete a deck (orphan cleanup). |
-| `dumm_e.py` | The Dumm-E CLI: argument parsing (`--version` prints one plain line and `--status` prints worker health, both without a banner or setup prompt; `--dry-run` converts and validates without touching the portal, `--no-diff` skips the active-deck comparison, and `--status --json` emits a machine-readable probe), the control panel (Convert & Upload Ratedeck / What's Live / Scheduled Assignments / Run Due / Worker Settings / Open Folders / Quit) with submenus, wiring, and the exit code. There is **no in-app login**: credentials are edited in `.env` by hand, and `_needs_setup` only explains the file. `menu_items()` drops Open Folders where no file manager exists. "Choose files from another folder" uses a native `tkinter` dialog when a display is available and falls back to a typed path otherwise. `_run_action` catches `Cancelled`, so backing out of any submenu or prompt repaints the panel instead of ending the program. `_gather_state()` is cached for `STATE_TTL_SECONDS` and invalidated after every action, so a burst of repaints costs one read. `--run-scheduled` takes a separate presentation path (`_run_scheduled_logged`) that writes one timestamped line per run instead of a banner, because a headless worker's output is read hours later. Panel views live in `panel.py`; `convert_files()` is a lazy wrapper so `--version`/`--status` do not import pandas or the pipeline. The panel releases its session lock on exit and, on Windows, starts the `--tray` daemon. |
+| `dumm_e.py` | The Dumm-E CLI: argument parsing (`--version` prints one plain line and `--status` prints worker health, both without a banner or setup prompt; `--dry-run` converts and validates without touching the portal, `--no-diff` skips the active-deck comparison, `--status --json` emits a machine-readable probe, `--worker` runs the continuous dashboard worker, and `--hash-password` prints a `WEB_PASSWORD_HASH`), the control panel (Convert & Upload Ratedeck / What's Live / Scheduled Assignments / Run Due / Worker Settings / Open Folders / Quit) with submenus, wiring, and the exit code. There is **no in-app login**: credentials are edited in `.env` by hand, and `_needs_setup` only explains the file. `menu_items()` drops Open Folders where no file manager exists. "Choose files from another folder" uses a native `tkinter` dialog when a display is available and falls back to a typed path otherwise. `_run_action` catches `Cancelled`, so backing out of any submenu or prompt repaints the panel instead of ending the program. `_gather_state()` is cached for `STATE_TTL_SECONDS` and invalidated after every action, so a burst of repaints costs one read. `--run-scheduled` takes a separate presentation path (`_run_scheduled_logged`) that writes one timestamped line per run instead of a banner, because a headless worker's output is read hours later. Panel views live in `panel.py`; `convert_files()` is a lazy wrapper so `--version`/`--status` do not import pandas or the pipeline. The panel releases its session lock on exit and, on Windows, starts the `--tray` daemon. |
 | `state.py` | The last-used choices (`last_trunk`, `billing_cycle`, `worker_interval`) in `data/state.json`. A corrupt or unreadable file is ignored rather than fatal - a preference is never worth failing a run over. |
 
 ## Data flow
@@ -139,6 +146,13 @@ Details and sample payloads: `docs/Learnings.md`.
 | `test_golden.py` | each real fixture converts byte-for-byte to `tests/golden/**/expected.csv` |
 | `test_operations.py` | the create-deck intent log and resuming an interrupted create (no duplicate) |
 | `test_export.py` | CSV run-log export: headers, rows, formula-safe cells, empty logs |
+| `test_db.py` | dashboard migrations, pragmas, coexistence with the assignments queue |
+| `test_jobs.py` | state machine: every allowed edge, disallowed raises, audit rows, files |
+| `test_commands.py` | command queue enqueue/claim/finish/stale reclaim |
+| `test_health.py` | heartbeat thresholds and system facts |
+| `test_daemon.py` | tick heartbeat/idle/due assignments/commands, loop survives a raising tick |
+| `test_web_security.py` | scrypt hashes, credential check, throttle window, CSRF helpers, CLI hash |
+| `test_web_shell.py` | auth coverage of every route, CSRF, login throttle, headers, /system, errors |
 | `test_inputs.py` | named paths, drop-folder scan, empty-inbox message |
 | `test_prompting.py` | non-tty / EOF → `MissingInput` |
 | `test_trunks.py` | exact match, menu fallback, ambiguous names, refusals |
@@ -167,35 +181,41 @@ Details and sample payloads: `docs/Learnings.md`.
 The convert path above is one half. The other half runs headless, and has its own modules:
 
 ```
-   scheduler.py  (interval -> schtasks | systemd timer)
+   scheduler.py  (Windows: schtasks interval | Linux: continuous systemd user service)
         │
-        ├── worker_schedule.py   pure: minutes -> argv / OnCalendar
-        ├── systemd_timer.py     the Linux backend
-        └── worker_check.py      read-only self-check (--test-worker)
+        ├── worker_schedule.py   pure: minutes -> argv / OnCalendar (Windows schedule)
+        ├── systemd_timer.py     the Linux backend: dumm-e-worker.service (--worker)
+        └── worker_check.py      read-only self-check (--test-worker; heartbeat on Linux)
 
-   dumm_e.py --run-scheduled
+   dumm_e.py --worker  (continuous, systemd on Linux; writes heartbeat)
         │
-        └── worker.py  run_due() ──> assignments.py (SQLite queue)
-                              │            │
-                              │            └── data/dumm_e.db
+        └── daemon.tick()
+              ├── health.write_heartbeat()      settings.worker_heartbeat
+              ├── assignments.due() -> worker.run_due() -> portal.py PATCH rate_deck_id
+              └── commands.claim_next() -> sync_trunks (directory.py) | rollback (worker.py)
+
+   dumm_e.py --run-scheduled  (Windows Task Scheduler / cron one-shot)
+        └── worker.py run_due() ──> assignments.py (SQLite queue, data/dumm_e.db)
                               └── portal.py (PATCH rate_deck_id)
-                                       │
                                        └── data/assignments.jsonl (audit)
+
+   webapp/  FastAPI shell ──reads/writes──> db.py (shared data/dumm_e.db)
+        │  auth/CSRF/security headers, /healthz, /system
+        └── commands.enqueue()  ── worker executes (never a portal call from web)
 
    setup_check.py  cold-start gate, run before any interactive prompt
    scheduling.py   the date+time prompt; asks_for_instant() is shared with rescheduling
-   session_lock.py TUI/tray liveness lock; --run-scheduled skips without it
+   session_lock.py TUI/tray liveness lock; Windows-only gate on --run-scheduled
    tray.py         Windows tray daemon (Open panel / Run Due / Quit)
 ```
 
 ## Known gaps — NOT COMPLETED
 
-Kept here so this file and `IMPLEMENTATION_STATUS.md` cannot drift apart. **1 is the only item
-that has never been verified against the real thing.**
+Kept here so this file and `IMPLEMENTATION_STATUS.md` cannot drift apart.
 
 | # | Gap | What "done" looks like |
 |---|---|---|
-| 1 | **The systemd path has never run on a real host.** Units and `systemctl show` parsing are tested against mocked output only | `./install.sh`, then `./run.sh --test-worker`, on the actual VPS |
+| 1 | ~~The systemd path has never run on a real host~~ | **Done (2026-12-15).** Verified on the production VPS; the continuous service is now the Linux backend |
 | 2 | ~~`_deck_records()` re-reads the whole `deck_responses.jsonl` on each panel repaint~~ | **Done.** The unused per-repaint count is gone; Deck History reads the log only when opened |
 | 3 | ~~`UnknownLayout` messages read like developer prose~~ | **Done.** The message names the expected Prefix / Inter / Intra columns and what to check |
 | 4 | `--version`, `.xls`, billing-cycle memory, `--status` and `--dry-run` are **done** — see `IMPLEMENTATION_STATUS.md` §2.7 | — |

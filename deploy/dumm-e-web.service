@@ -1,0 +1,17 @@
+# Example systemd *user* unit for the dashboard web process.
+# Install at ~/.config/systemd/user/dumm-e-web.service (adjust WorkingDirectory/ExecStart to
+# your checkout), then: systemctl --user daemon-reload && systemctl --user enable --now dumm-e-web
+[Unit]
+Description=Dumm-E dashboard web (uvicorn)
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/Dumm-E
+ExecStart=/opt/Dumm-E/.venv/bin/python -m uvicorn webapp.app:app --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/opt/Dumm-E/logs/web.log
+StandardError=append:/opt/Dumm-E/logs/web.log
+
+[Install]
+WantedBy=default.target
