@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}System &mdash; Dumm-E{% endblock %}
+{% block content %}
+<h1>System</h1>
+
+<section class="card">
+  <h2>Worker</h2>
+  <p><span class="pill {{ worker.level }}" role="status">{{ worker.label }}</span></p>
+  <p class="muted">{{ worker.message }}</p>
+  {% if worker.level == 'fail' %}
+    <p role="alert" class="error">
+      Approvals and activations will not run until the worker is back.
+    </p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Runtime</h2>
+  <dl class="facts">
+    <dt>Version</dt>
+    <dd>{{ info.version }}</dd>
+    <dt>Database</dt>
+    <dd class="mono">{{ info.db_path }} ({{ info.db_bytes }} bytes)</dd>
+    <dt>Disk free</dt>
+    <dd>{{ info.disk_free_bytes }} bytes ({{ info.disk_free_pct }}%)</dd>
+    <dt>Commands</dt>
+    <dd>{{ info.pending_commands }} pending, {{ info.running_commands }} running</dd>
+  </dl>
+</section>
+{% endblock %}

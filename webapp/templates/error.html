@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ status }} &mdash; Dumm-E{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>{{ status }}</h1>
+  <p role="alert" class="error">{{ message }}</p>
+  <p class="muted">Request ID: <span class="mono">{{ request_id }}</span></p>
+  <p><a href="/system">Back to System</a></p>
+</section>
+{% endblock %}

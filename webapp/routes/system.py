@@ -1,0 +1,31 @@
+"""Health probe, root redirect and the /system page (DASHBOARD_PLAN D0)."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+import health
+from webapp.deps import render, worker_badge
+
+router = APIRouter()
+
+
+@router.get("/healthz")
+def healthz() -> JSONResponse:
+    return JSONResponse({"status": "ok"})
+
+
+@router.get("/")
+def root() -> RedirectResponse:
+    return RedirectResponse("/system", status_code=303)
+
+
+@router.get("/system", response_class=HTMLResponse)
+def system_page(request: Request) -> HTMLResponse:
+    level, message, age = health.worker_state()
+    worker = {"level": level, "message": message, "age": age,
+              "label": worker_badge(level)}
+    return render(request, "system.html", {
+        "worker": worker,
+        "info": health.system_info(),
+    })
