@@ -135,3 +135,28 @@ answers to `DASHBOARD_PLAN.md` §12.
   and fails the command.
 - **System page:** now lists the latest 20 worker commands (kind/job/status/times) alongside the
   pending/running counts.
+
+## D6 — learning, mapping editor, audit (built 2026-12-15)
+- **Schema:** `migrations/002_learning.sql` adds `jobs.column_map_json`/`transforms_json`,
+  `trunk_alias` (with CHECK carrier_id OR sender_domain) and `header_profile` (carrier_id NOT NULL;
+  partial unique index on active carrier+fingerprint so saving a new profile retires the old one).
+- **Header fingerprint:** SHA-256 of normalized headers (lowercase, underscores→spaces, collapsed
+  whitespace) joined with `|`.
+- **Conversion order** in `job_runner`: the job's own saved mapping, then the active
+  `header_profile` for the trunk's carrier + headers, then built-in static aliases, then
+  `needs_input` (reason mentions the Mapping tab). A job's own mapping keeps working even if the
+  learned profile is later disabled; new files afterwards need mapping again.
+- **Transforms:** `strip_currency` removes `$£€,`; `rate_scale` multiplies money columns with
+  `Decimal` and emits plain text (no scientific notation). Applied to inter/intra/indeterminate and
+  connect_fee; mapped billing cycle comes from mapped init_duration/increment columns (CSV source
+  when uniform, else operator/default).
+- **Scoping:** header profiles require a carrier (a carrier-less trunk can still save a job-only
+  mapping but cannot remember it); aliases require a carrier or sender domain, enforced in both
+  `learning.save_alias` and the schema CHECK. "Review needed" flags rows whose source job is
+  `failed`/`rolled_back` while still active.
+- **Mapping page:** one form with a dropdown per target (9 targets; prefix/inter_rate/intra_rate
+  required), sample table of first 10 source rows, HTMX preview of first 5 converted rows on change,
+  and a default-checked remember checkbox. Saving stores the job mapping, optionally creates the
+  profile, logs `mapping_saved`, and re-queues.
+- **Audit page:** `job_events` newest-first, filters job/actor/action/UTC date range (inclusive
+  days), paginated 100/page; bad dates render an inline error instead of tracebacks.

@@ -430,12 +430,15 @@ The dashboard serves `/login`, `/system` (worker heartbeat, DB, disk, version), 
 **Understood** (extracted fields with provenance + edit/confirm), **Preview** (findings + streamed
 paginated rows), **Diff** (rate diff against the switch's active deck: cards, Full-vs-Delta banner,
 filter/sort/search/paginated rows, CSV download), **Files** (authenticated downloads), **History**,
-an **Approve/Reject** panel (deck type, warning acknowledgements, summary sentence, server-side
-approval rules), a **Schedule** panel (UTC date/time with live echo, replace/cancel) and a
-**Rollback** panel (typed `ROLLBACK` confirmation), a polling progress panel, and Retry for failed
-jobs. The worker converts/validates new uploads, computes the diff, creates/uploads/verifies
-approved decks (LRN on), activates due schedules with read-back verification, and executes
-rollbacks; the System page lists recent worker commands.
+a **Mapping** tab (column editor with live transformed preview + carrier-scoped remember) for
+unknown layouts, an **Approve/Reject** panel (deck type, warning acknowledgements, summary sentence,
+server-side approval rules), a **Schedule** panel (UTC date/time with live echo, replace/cancel) and
+a **Rollback** panel (typed `ROLLBACK` confirmation), a polling progress panel, and Retry for failed
+jobs. `/learning` manages learned header profiles and carrier/domain-scoped trunk aliases with
+enable/disable toggles; `/audit` filters the job event log. The worker converts/validates new
+uploads (including learned mappings), computes the diff, creates/uploads/verifies approved decks
+(LRN on), activates due schedules with read-back verification, and executes rollbacks; the System
+page lists recent worker commands.
 It runs as its own process on `127.0.0.1` behind nginx/TLS.
 
 1. Add to `.env` (never commit):

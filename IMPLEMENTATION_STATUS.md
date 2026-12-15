@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **1113 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **1138 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 10,793 lines across 54 Python files (+ webapp/ templates & static) |
-| Tests | 13,339 lines, 1113 tests, ~81 s |
+| Application | 11,502 lines across 57 Python files (+ webapp/ templates & static) |
+| Tests | 13,996 lines, 1138 tests, ~83 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (continuous systemd user service) |
@@ -226,7 +226,8 @@ New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-bac
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
 `test_validator.py`, and `get_deck_rows` in `test_portal.py` — 64 added (858 → 922); the dashboard
 foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (→ 1047), D3 adds
-13 more (→ 1060), D4 adds 31 more (→ 1091), and D5 adds 22 more (→ 1113).
+13 more (→ 1060), D4 adds 31 more (→ 1091), D5 adds 22 more (→ 1113), and D6 adds 25 more
+(→ 1138).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -279,7 +280,7 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   for `https://dumm-e.autovoiceintegration.com`; `/healthz` 200, unauth `/system` → login, logged-in
   `/system` shows Worker OK. `--test-worker` all OK; `--status` exit 0. Dashboard login credentials
   are in root-only `data/dashboard_login.txt` (mode 600, git-ignored).
-- **Next increments:** D6 learning/mapping/audit, D7 email/AI.
+- **Next increments:** D7 email/AI.
 
 ### 2.11 Dashboard D1 — queue, trunks, upload (2026-12-15)
 
@@ -413,6 +414,39 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   and job `active` with previous #250 → status partial 286 → UI rollback with typed confirmation →
   worker restored trunk to **#250** and job `rolled_back` → deck 255 deleted, local rows/files
   cleaned up. Trunk ended on #250.
+
+### 2.16 Dashboard D6 — learning, mapping editor, audit (2026-12-15)
+
+- **Migration `002_learning.sql`:** `jobs.column_map_json` / `jobs.transforms_json`,
+  `trunk_alias` (CHECK carrier_id or sender_domain — never global) and `header_profile`
+  (carrier-scoped, one active per carrier+fingerprint).
+- **Learning store (`learning.py`):** normalized header fingerprint (SHA-256 of normalized lower
+  headers joined with `|`), carrier-scoped active profile lookup/save (new save retires old active),
+  toggle enable/disable, alias save/list/find/toggle with scope enforcement, `review needed`
+  computed for rows whose source job is `failed`/`rolled_back`.
+- **Mapper:** explicit `column_map` (exact normalized source headers, overrides built-ins) and
+  transforms `strip_currency` (`$£€,` removed) + `rate_scale` (Decimal multiply, no float).
+- **Job runner:** lookup order job mapping → active profile for the trunk's carrier → built-in
+  aliases → `needs_input` ("map them on the Mapping tab"); mapped billing cycle read from mapped
+  init/increment columns; transforms applied on every reprocess.
+- **Mapping tab** (`/jobs/{id}/mapping`, shown for `needs_input` or a job with a saved mapping):
+  source sample (first 10 rows), dropdown per template target (required marked), strip-currency and
+  rate-scale controls, live HTMX preview fragment (`/partial/mapping-preview`, first 5 converted
+  rows), "Remember this mapping for this carrier" checkbox (disabled/refused for carrier-less
+  trunks), validation (required targets, unknown columns, positive scale), saves job mapping,
+  optionally creates profile, logs `mapping_saved`, re-queues.
+- **Learning page** (`/learning`): profiles table (carrier, fingerprint, mapping summary, confirmed,
+  source job, active/review needed, enable/disable) and aliases table with scoped "Remember an
+  alias" form (carrier or sender-domain; global attempts → 400); toggles CSRF-protected.
+- **Audit page** (`/audit`): `job_events` with job/actor/action/UTC date-range filters, newest-first
+  server pagination, links to jobs, readable errors on bad dates.
+- **Tests (+25: 1113 → 1138):** `test_learning_store`, `test_mapping_runner`, `test_web_d6`;
+  `test_db` updated for migration 2.
+- **Live VPS (2026-12-15, HTTPS, local-only):** uploaded unknown-header CSV → worker `needs_input` →
+  mapping page previewed/mapped with `strip_currency` + `rate_scale` + remember → re-queued →
+  `ready_for_review` with converted `0.0012/0.0015` → second identical upload skipped `needs_input`
+  via the learned profile → disabled profile on Learning → third upload `needs_input` again →
+  re-enabled → audit page showed `mapping_saved` and job filter → test profile/jobs/files removed.
 
 ## 3. What is left
 
