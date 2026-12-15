@@ -72,3 +72,12 @@ def is_held(path: str | Path) -> bool:
         probe.release()
         return False
     return True
+
+
+def required() -> bool:
+    """True where the scheduled worker is tied to the interactive session (Windows).
+
+    On a headless Linux host the systemd timer is the unattended worker and there is no
+    TUI/tray to hold the lock, so the gate must not skip every run.
+    """
+    return os.name == "nt"

@@ -1533,6 +1533,7 @@ def _worker_lines(captured):
 
 
 def test_the_worker_skips_without_an_active_tui_or_tray(monkeypatch, capsys):
+    monkeypatch.setattr("session_lock.required", lambda: True)
     monkeypatch.setattr("session_lock.is_held", lambda _path: False)
     monkeypatch.setattr(dumm_e, "Portal",
                         lambda: (_ for _ in ()).throw(AssertionError("no portal")))
@@ -1543,6 +1544,21 @@ def test_the_worker_skips_without_an_active_tui_or_tray(monkeypatch, capsys):
     assert code == 0
     assert "skipped" in out
     assert "no active TUI/tray" in out
+
+
+def test_the_worker_runs_headless_without_a_tui_or_tray(monkeypatch, capsys):
+    """A Linux VPS has no tray to hold the lock; the gate must not skip every run."""
+    monkeypatch.setattr("session_lock.required", lambda: False)
+    monkeypatch.setattr("session_lock.is_held", lambda _path: False)
+    monkeypatch.setattr(dumm_e, "Portal", lambda: _NoJobsPortal())
+    monkeypatch.setattr(dumm_e, "run_due", lambda _portal: [])
+
+    code = dumm_e.main(["--run-scheduled"])
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "nothing due" in out
+    assert "skipped" not in out
 
 
 def test_the_worker_run_is_one_timestamped_line(monkeypatch, capsys):

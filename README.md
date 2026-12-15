@@ -400,7 +400,8 @@ sudo loginctl enable-linger "$USER"
 ```
 
 The panel reports this honestly: with lingering off it says the worker only runs while you are
-logged in, exactly as it does for the interactive-only Windows task.
+logged in, exactly as it does for the interactive-only Windows task. The TUI/tray session-lock gate
+is **Windows-only** — a Linux systemd timer runs unattended without any tray process.
 
 Live logs:
 

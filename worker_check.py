@@ -43,7 +43,9 @@ def run(portal_factory=None) -> list[Check]:
 
 
 def _session_check() -> Check:
-    """The scheduled worker now runs only while a TUI/tray owns the session lock."""
+    """Windows ties the worker to a live TUI/tray; a headless Linux host runs unattended."""
+    if not session_lock.required():
+        return Check("Session", OK, "not required on this host - the worker runs unattended")
     try:
         active = session_lock.is_held(config.SESSION_LOCK)
     except Exception:  # noqa: BLE001 - a lock probe must not crash the self-check

@@ -31,7 +31,9 @@ def test_installed_false(monkeypatch):
 
 
 def test_installed_off_windows(monkeypatch):
+    """No scheduler at all: posix with no systemd/timer backend available."""
     monkeypatch.setattr(scheduler.os, "name", "posix")
+    monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: False)
 
     assert scheduler.installed() is None
 

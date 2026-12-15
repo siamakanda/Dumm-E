@@ -784,17 +784,22 @@ def _status(*, as_json: bool = False) -> int:
             console.fail(f"status check failed: {console.reason(exc)}")
         return 1
     level, message = scheduler.worker_health(status)
+    required = session_lock.required()
     try:
-        active = session_lock.is_held(config.SESSION_LOCK)
+        active = session_lock.is_held(config.SESSION_LOCK) if required else False
     except OSError:
         active = False
 
     if as_json:
-        print(json.dumps(_status_payload(level, message, status, active), ensure_ascii=False))
+        print(json.dumps(_status_payload(level, message, status, active, required),
+                         ensure_ascii=False))
         return 0 if level == "ok" else 1
 
     console.line(f"Worker: {message}")
-    console.line(f"Session: {'active' if active else 'not running'}")
+    if required:
+        console.line(f"Session: {'active' if active else 'not running'}")
+    else:
+        console.line("Session: not required (headless worker)")
     if status:
         if status.get("next_run"):
             console.line(f"Next run: {display_local(status['next_run'])}")
@@ -803,9 +808,11 @@ def _status(*, as_json: bool = False) -> int:
     return 0 if level == "ok" else 1
 
 
-def _status_payload(level: str, message: str, status: dict | None, active: bool) -> dict:
+def _status_payload(level: str, message: str, status: dict | None, active: bool,
+                    required: bool = True) -> dict:
     """The JSON shape of ``--status``: stable keys, raw timestamps plus a local rendering."""
-    payload: dict = {"level": level, "message": message, "session_active": active}
+    payload: dict = {"level": level, "message": message, "session_active": active,
+                     "session_required": required}
     if status:
         for key in ("installed", "enabled", "last_run", "last_result", "next_run",
                     "interval_minutes", "interactive_only", "locale_error"):
@@ -948,7 +955,7 @@ def _run_scheduled_logged() -> int:
     timestamp and a result on one line beat a box that repeats identically forever.
     """
     stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    if not session_lock.is_held(config.SESSION_LOCK):
+    if session_lock.required() and not session_lock.is_held(config.SESSION_LOCK):
         console.line(f"{stamp}  skipped  no active TUI/tray session")
         return 0
     try:

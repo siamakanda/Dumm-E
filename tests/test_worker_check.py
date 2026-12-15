@@ -90,12 +90,22 @@ def test_unsupported_scheduler_is_a_failure(monkeypatch):
 
 
 def test_no_active_tui_or_tray_warns(healthy, monkeypatch):
+    monkeypatch.setattr("session_lock.required", lambda: True)
     monkeypatch.setattr("session_lock.is_held", lambda _path: False)
 
     checks = _by_name(worker_check.run(portal_factory=_Portal))
 
     assert checks["Session"].level == worker_check.WARN
     assert "skipped" in checks["Session"].detail
+
+
+def test_session_lock_is_not_required_on_a_headless_host(healthy, monkeypatch):
+    monkeypatch.setattr("session_lock.required", lambda: False)
+
+    checks = _by_name(worker_check.run(portal_factory=_Portal))
+
+    assert checks["Session"].level == worker_check.OK
+    assert "unattended" in checks["Session"].detail
 
 
 def test_a_missing_windows_launcher_is_a_failure(healthy, tmp_path):

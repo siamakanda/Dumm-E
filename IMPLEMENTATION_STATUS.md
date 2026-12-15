@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **918 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `2.4.0` · **922 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 7,364 lines across 30 modules |
-| Tests | 9,703 lines, 918 tests, ~56 s |
+| Application | 7,382 lines across 30 modules |
+| Tests | 9,740 lines, 922 tests, ~55 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`) |
 | Storage | SQLite queue (`data/dumm_e.db`), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (systemd user timer) |
@@ -148,9 +148,10 @@ path to a temp directory, so tests cannot pollute real data.
   emits the same as one machine-readable object (same exit code). Same read-only behaviour as
   `--test-worker` minus the checks.
 - **Windows tray lifecycle:** closing the panel starts a tray icon. The tray holds
-  `data/session.lock`; `--run-scheduled` skips (`skipped no active TUI/tray session`) when neither
-  the panel nor the tray is alive. Tray → Quit stops the background worker; Tray → Open Control
-  Panel hands the lock back to the panel.
+  `data/session.lock`; on **Windows only**, `--run-scheduled` skips (`skipped no active TUI/tray
+  session`) when neither the panel nor the tray is alive. A headless Linux host has no tray to hold
+  it, so `session_lock.required()` is false there and the systemd timer runs unattended. Tray → Quit
+  stops the background worker; Tray → Open Control Panel hands the lock back to the panel.
 
 ### 2.6 The interface (`ui.py`, `prompting.py`, `dumm_e.py`, `report.py`)
 
@@ -223,7 +224,7 @@ the source of truth.
 
 New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-back cases in
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
-`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 60 added (858 → 918).
+`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 64 added (858 → 922).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -237,13 +238,19 @@ confirmed #250 → deleted deck 252. Final state: trunk on #250, test deck gone.
 `operations.jsonl`, `deck_responses.jsonl`, `assignments.jsonl`, and the queue row marked done and
 rolled back.
 
+**Production VPS (2026-12-15):** `loginctl enable-linger root`, systemd user timer installed
+(`dumm-e-assignments.timer`, hourly, enabled) and the service was triggered manually: it exited 0
+and logged `ran nothing due`. `--test-worker` reports every check OK (exit 0), `--status` exit 0.
+This host exposed the session-lock bug: the gate used to skip *all* Linux runs because no tray holds
+the lock; it is now Windows-only (`session_lock.required()`).
+
 ## 3. What is left
 
 ### 3.1 Known gaps, in priority order
 
 | # | Gap | Impact | Effort |
 |---|---|---|---|
-| 1 | **systemd path unverified on a real host** | The units and `systemctl show` parsing are tested against *mocked* output. If systemd differs on your VPS, the first real `./install.sh` is where it shows | Run `./install.sh` then `./run.sh --test-worker` on the server |
+| 1 | ~~systemd path unverified on a real host~~ | **Done (2026-12-15).** On the production VPS: linger on, timer installed/enabled, service ran (exit 0, `ran nothing due`), `--test-worker` exit 0. Fixed the session-lock gate to be Windows-only | — |
 | 2 | ~~`_deck_records()` re-reads the whole JSONL per repaint~~ | **Done.** The unused per-repaint count was removed; Deck History still reads the log when you open it, which is the right time | — |
 | 3 | ~~`UnknownLayout` messages read like developer prose~~ | **Done.** The message now names the expected Prefix / Inter / Intra columns and what to check | — |
 | 4 | ~~"Choose files from another folder…" still asks you to type a path~~ | **Done.** Opens a native `tkinter` file dialog where a desktop is available; otherwise falls back to the typed path | — |
@@ -347,7 +354,7 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 918 passed
+python -m pytest -q                  # 922 passed
 python dumm_e.py --version           # Dumm-E CLI 2.4.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
