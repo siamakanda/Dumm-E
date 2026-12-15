@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-14 · branch `main` · version `2.4.0` · **908 tests passing**
+**Last updated:** 2026-12-14 · branch `main` · version `2.4.0` · **909 tests passing**
 
 ---
 
@@ -16,7 +16,7 @@ headless Linux server, with the same code and the same commands.
 | | |
 |---|---|
 | Application | 6,820 lines across 27 modules |
-| Tests | 9,562 lines, 908 tests, ~56 s |
+| Tests | 9,575 lines, 909 tests, ~56 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`) |
 | Storage | SQLite queue (`data/dumm_e.db`), JSONL audit logs, `state.json` for last choices |
 | Platforms | Windows (Task Scheduler) and Linux (systemd user timer) |
@@ -223,7 +223,7 @@ the source of truth.
 
 New tests: `test_diff.py`, `test_operations.py`, `test_golden.py`, plus read-back cases in
 `test_assign.py`/`test_rollback.py`, diff cases in `test_dumm_e.py`, formula cases in
-`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 50 added (858 → 908).
+`test_validator.py`, and `get_deck_rows` in `test_portal.py` — 51 added (858 → 909).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -247,7 +247,7 @@ rolled back.
 | 2 | ~~`_deck_records()` re-reads the whole JSONL per repaint~~ | **Done.** The unused per-repaint count was removed; Deck History still reads the log when you open it, which is the right time | — |
 | 3 | ~~`UnknownLayout` messages read like developer prose~~ | **Done.** The message now names the expected Prefix / Inter / Intra columns and what to check | — |
 | 4 | "Choose files from another folder…" still asks you to type a path | The inbox has a tick-box picker now; a folder outside it does not. A `tkinter` dialog would close the last gap | Small |
-| 5 | What's Live shows only the last 10 decks | Historical view only; it now includes each deck's creation time | Small |
+| 5 | ~~What's Live shows only the last 10 decks~~ | **Done.** Deck History now lists every saved deck (oldest first) with a count | — |
 | 6 | ~~Rate diff not yet run against the live switch~~ | **Done (2026-12-14).** Read-only against **BTCL TNT TRUNK**: `get_deck_rows` fetched all 29,479 rows of active deck #250 in ~43 s (money as strings); the BLC diff and `delta_as_full` warning rendered correctly | — |
 
 ### 3.2 Findings from the live logs (2026-12-09)
@@ -346,7 +346,7 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 908 passed
+python -m pytest -q                  # 909 passed
 python dumm_e.py --version           # Dumm-E CLI 2.4.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands

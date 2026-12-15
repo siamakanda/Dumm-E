@@ -686,6 +686,19 @@ def test_deck_history_says_so_when_empty(tmp_path, monkeypatch, capsys):
     assert "No Decks Created Yet" in capsys.readouterr().out
 
 
+def test_deck_history_shows_every_deck_not_just_the_last_ten(tmp_path, monkeypatch, capsys):
+    log = tmp_path / "deck_responses.jsonl"
+    log.write_text("".join(f'{{"id": {i}, "name": "deck-{i:02d}"}}\n'
+                           for i in range(1, 16)), encoding="utf-8")
+    monkeypatch.setattr(config, "DECK_RESPONSES", log)
+
+    dumm_e._deck_history()
+    out = capsys.readouterr().out
+
+    assert "deck-01" in out and "deck-05" in out and "deck-15" in out
+    assert "15 deck(s)" in out
+
+
 def test_trunk_status_flags_a_deck_that_was_deleted(monkeypatch, capsys):
     """A trunk can keep pointing at an id the switch no longer has - say so."""
     class _Portal:

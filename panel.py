@@ -122,12 +122,13 @@ def deck_records() -> list[dict]:
 
 
 def deck_history() -> None:
-    """Recently created decks, newest last, straight from the switch's own responses."""
-    records = deck_records()[-10:]
+    """Every deck created from here, oldest first, straight from the switch's own responses."""
+    records = deck_records()
     if not records:
         console.ok("No Decks Created Yet")
         return
     console.section("Deck History")
+    console.line(f"{console.dim(f'{len(records):,} deck(s), oldest first')}")
     console.table(
         ("ID", "DECK", "LRN", "CREATED"),
         ((str(r.get("id", "?")), short(r.get("name", "?"), 40),
