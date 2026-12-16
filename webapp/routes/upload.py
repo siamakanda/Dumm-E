@@ -23,7 +23,7 @@ router = APIRouter()
 
 def _form_context(request: Request, *, errors=None, duplicate_files=None,
                   trunk_id=None, effective_date="", billing_cycle="",
-                  confirm_billing_cycle=False) -> dict:
+                  confirm_billing_cycle=False, merge_files=False) -> dict:
     return {
         "trunks": directory.list_trunks(),
         "errors": errors or [],
@@ -32,6 +32,7 @@ def _form_context(request: Request, *, errors=None, duplicate_files=None,
         "effective_date": effective_date,
         "billing_cycle": billing_cycle,
         "confirm_billing_cycle": confirm_billing_cycle,
+        "merge_files": bool(merge_files),
         "default_billing_cycle": config.DEFAULT_BILLING_CYCLE,
         "max_upload_mb": config.MAX_UPLOAD_MB,
         "accepted": ",".join(uploads.ALLOWED_EXTENSIONS),
@@ -51,6 +52,7 @@ def upload_submit(
     effective_date: str = Form(""),
     billing_cycle: str = Form(""),
     confirm_billing_cycle: str = Form(""),
+    merge_files: str = Form(""),
     confirm_duplicate: str = Form(""),
     files: list[UploadFile] | None = File(default=None),
 ) -> HTMLResponse:
@@ -77,10 +79,12 @@ def upload_submit(
         "1", "on", "true", "yes")
     selected = [item for item in (files or []) if item and item.filename]
     if not selected:
-        errors.append("Choose at least one CSV or XLSX file.")
+        errors.append("Choose at least one CSV, XLSX or ZIP file.")
+    merge_flag = str(merge_files or "").strip().lower() in ("1", "on", "true", "yes")
     form_values = {
         "trunk_id": trunk_id, "effective_date": effective_date,
         "billing_cycle": billing_cycle, "confirm_billing_cycle": confirmed,
+        "merge_files": merge_flag,
     }
     if errors:
         return render(request, "upload/form.html",
@@ -93,9 +97,14 @@ def upload_submit(
         staged = []
         for item in selected:
             try:
-                staged.append(uploads.stage_upload(
+                source = uploads.stage_upload(
                     item.file, item.filename, staging_dir=staging_dir,
-                    max_bytes=max_bytes))
+                    max_bytes=max_bytes)
+                if source.original_name.lower().endswith(".zip"):
+                    staged.extend(uploads.extract_archive(
+                        source, staging_dir=staging_dir, max_bytes=max_bytes))
+                else:
+                    staged.append(source)
             except uploads.UploadError as exc:
                 errors.append(str(exc))
         if errors:
@@ -117,7 +126,7 @@ def upload_submit(
         job_id = _create_upload_job(
             int(trunk_id), committed, actor=user, trunk_name=chosen_trunk["name"],
             effective_date=date_value, billing_cycle=cycle_text or None,
-            billing_cycle_confirmed=confirmed)
+            billing_cycle_confirmed=confirmed, merge_files=merge_flag)
         return RedirectResponse(f"/jobs/{job_id}?notice=inputs_collected",
                                 status_code=303)
     finally:
@@ -126,7 +135,7 @@ def upload_submit(
 
 def _create_upload_job(trunk_id: int, committed, *, actor: str,
                        trunk_name: str, effective_date=None, billing_cycle=None,
-                       billing_cycle_confirmed=False) -> int:
+                       billing_cycle_confirmed=False, merge_files=False) -> int:
     extracted = [{"field": "trunk", "value": trunk_name,
                   "source": "operator", "confidence": 1.0}]
     if effective_date:
@@ -147,7 +156,8 @@ def _create_upload_job(trunk_id: int, committed, *, actor: str,
             effective_date=effective_date, extracted=extracted, conn=conn)
         jobs.update_job_fields(
             job_id, conn=conn, billing_cycle=billing_cycle,
-            billing_cycle_confirmed=1 if billing_cycle_confirmed else 0)
+            billing_cycle_confirmed=1 if billing_cycle_confirmed else 0,
+            merge_files=1 if merge_files else 0)
         for staged, path in committed:
             jobs.add_file(job_id, role="original", path=str(path),
                           sha256=staged.sha256, size_bytes=staged.size_bytes,

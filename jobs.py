@@ -94,6 +94,7 @@ def inputs_hash(job: dict, files: list[dict]) -> str:
         "billing_cycle": job.get("billing_cycle") or "",
         "column_map_json": job.get("column_map_json") or "",
         "transforms_json": job.get("transforms_json") or "",
+        "merge_files": int(job.get("merge_files") or 0),
         "files": sorted(str(item.get("sha256") or "")
                         for item in files if item.get("role") == "original"),
     }
@@ -207,7 +208,7 @@ _MUTABLE_FIELDS = {
     "extracted_json", "deck_type", "requested_deck_name", "switch_deck_id",
     "previous_deck_id", "converted_row_count", "approved_by", "approved_at",
     "ai_used", "failure_reason", "column_map_json", "transforms_json",
-    "processed_inputs_hash",
+    "processed_inputs_hash", "merge_files",
 }
 
 

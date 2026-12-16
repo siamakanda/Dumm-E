@@ -364,3 +364,10 @@ answers to `DASHBOARD_PLAN.md` §12.
 - `webapp/routes/jobs.py` split into `job_context.py`, `job_pages.py`, `job_actions.py`; `jobs.py`
   now composes the page and action routers.
 - **Tests:** 1262 passing.
+
+## 3.5.0 — ZIP extraction and merge (2026-12-16)
+- Upload expands CSV/XLSX files from all nested ZIP folders across multiple archives; source files
+  appear on the Inputs page.
+- Merge checkbox on Upload/Inputs controls one merged converted deck vs one per file; migration
+  005 adds `jobs.merge_files`, included in `inputs_hash`.
+- **Tests:** 1265 passing.

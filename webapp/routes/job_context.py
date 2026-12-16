@@ -278,6 +278,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
     form_billing_cycle = values.get("billing_cycle", job.get("billing_cycle") or "")
     form_confirm = bool(values.get("confirm_billing_cycle",
                                    job.get("billing_cycle_confirmed")))
+    form_merge = bool(values.get("merge_files", job.get("merge_files")))
     form_schedule_date = values.get("activate_date", default_date)
     form_schedule_time = values.get("activate_time", default_time)
     form_replace = bool(values.get("replace_existing", False))
@@ -292,6 +293,8 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         "form_effective_date": form_effective_date,
         "form_billing_cycle": form_billing_cycle,
         "form_confirm": form_confirm,
+        "form_merge": form_merge,
+        "source_files": [f for f in files if f["role"] == "original"],
         "form_schedule_date": form_schedule_date,
         "form_schedule_time": form_schedule_time,
         "form_replace": form_replace,

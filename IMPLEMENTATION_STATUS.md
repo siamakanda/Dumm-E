@@ -4,9 +4,9 @@ Living record of what is built, what is verified, what is left, and what could c
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
 > Release-by-release entries are kept for history; where older ones conflict with a later release,
-> the latest section (currently §2.31, 3.4.0) is authoritative.
+> the latest section (currently §2.32, 3.5.0) is authoritative.
 
-**Last updated:** 2026-12-16 · branch `main` · version `3.4.0` · **1262 tests passing**
+**Last updated:** 2026-12-16 · branch `main` · version `3.5.0` · **1265 tests passing**
 
 ---
 
@@ -18,8 +18,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 14,516 lines across 67 Python files (+ webapp/ templates & static) |
-| Tests | 16,990 lines, 1262 tests, ~98 s |
+| Application | 14,622 lines across 67 Python files (+ webapp/ templates & static) |
+| Tests | 17,077 lines, 1265 tests, ~97 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -237,7 +237,8 @@ patch adds 7 more (→ 1212), 3.1.0 deck-retention/profiling adds 10 more (→ 1
 export-first active-deck fetch adds 2 more (→ 1224), 3.1.2 UI smoothing adds 6 more (→ 1230),
 3.1.3 loading/activity indicators add 5 more (→ 1235), 3.2.0 responsiveness/ui-order
 adds 5 more (→ 1240), 3.3.0 input gate/task pages adds 9 more (→ 1249), and 3.3.1 review
-follow-ups add 6 more (→ 1255), and 3.4.0 portal probe/route split adds 7 more (→ 1262).
+follow-ups add 6 more (→ 1255), 3.4.0 portal probe/route split adds 7 more (→ 1262),
+and 3.5.0 ZIP extraction/merge adds 3 more (→ 1265).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -725,6 +726,15 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   partials), `job_actions.py` (POST actions), with `jobs.py` as router facade.
 - **Tests (+7: 1255 → 1262).** Docs synced; version 3.4.0.
 
+### 2.32 ZIP extraction and dashboard merge 3.5.0 (2026-12-16)
+
+- Recursive ZIP extraction (`uploads.extract_archive`) expands all CSV/XLSX members across nested
+  folders/multiple ZIPs with safe size/empty checks; non-deck hidden/macOS entries skipped.
+- Migration 005 adds `jobs.merge_files`; upload/Inputs merge checkbox; `job_runner` merges frames
+  into one converted deck when enabled, or converts each source separately.
+- **Tests (+3: 1262 → 1265):** nested multi-ZIP extraction + merged conversion, separate conversion,
+  empty-ZIP rejection, merge input-hash; migration count 5.
+
 ## 3. What is left
 
 ### 3.1 Known gaps, in priority order
@@ -837,8 +847,8 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 1262 passed
-python dumm_e.py --version           # Dumm-E CLI 3.4.0
+python -m pytest -q                  # 1265 passed
+python dumm_e.py --version           # Dumm-E CLI 3.5.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
 python dumm_e.py --backup-db         # verified SQLite snapshot in data/backups/

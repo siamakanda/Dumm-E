@@ -33,6 +33,22 @@
   {% endif %}
 </section>
 
+<section class="card" id="source-files">
+  <h2>Source files ({{ source_files | length }})</h2>
+  {% if source_files %}
+    <ul class="findings">
+      {% for item in source_files %}
+        <li class="finding"><span class="mono">{{ item.original_name }}</span>
+          <span class="muted">({{ item.size_bytes | bytesize }})</span></li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">No source files attached.</p>
+  {% endif %}
+  <p class="muted">Merge into one converted deck:
+    <strong>{{ "Yes" if job.merge_files else "No" }}</strong>.</p>
+</section>
+
 <section class="card" id="edit-fields">
   <h2>Edit fields</h2>
   {% if editable %}

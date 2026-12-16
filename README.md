@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.4.0 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.5.0 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -556,9 +556,12 @@ the tab is hidden, and updates status/action panels without reloading the page. 
 current primary action above the tabs, keep job details collapsed at the bottom, and collapse the
 optional edit form on ready-for-review jobs so Approve is the clear primary action.
 
-Uploads accept CSV, XLSX and ZIP (a single CSV/XLSX inside the ZIP converts; several candidates stop
-as `needs_input` rather than guessing). Uploads are input-first: the Upload form collects trunk,
-optional effective date, optional billing cycle and files, then creates a `draft` job. The worker ignores drafts. Saving fields or mapping
+Uploads accept CSV, XLSX and ZIP. ZIP archives are expanded recursively — every CSV/XLSX file in
+every subfolder becomes a separate source file on the Inputs page; non-deck files and macOS
+`__MACOSX` debris are ignored. Tick **Merge all source files** on Upload or Inputs to combine
+multiple files (across a ZIP, multiple ZIPs, or loose files) into one converted deck; leave it
+unticked to convert each file separately. Uploads are input-first: the Upload form collects
+trunk, optional effective date, optional billing cycle and files, then creates a `draft` job. The worker ignores drafts. Saving fields or mapping
 only stores inputs; it never starts conversion. Click **Start processing** on the Inputs page to
 queue conversion once; the rate diff runs once afterward. Later input edits mark the preview/diff
 stale and require an explicit **Reprocess deck** click before approval unlocks. The workflow uses

@@ -49,6 +49,11 @@
              {% if confirm_billing_cycle %}checked{% endif %}>
       Confirm the billing cycle I supplied above
     </label>
+    <label class="check">
+      <input type="checkbox" name="merge_files" value="1"
+             {% if merge_files %}checked{% endif %}>
+      Merge all source files (including ZIP subfolders) into one converted deck
+    </label>
     <label for="files">Files ({{ accepted }}; each up to {{ max_upload_mb }} MB)</label>
     <div class="dropzone">
       <input id="files" name="files" type="file" multiple accept="{{ accepted }}" required>

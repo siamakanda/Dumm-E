@@ -276,24 +276,111 @@ def test_dashboard_upload_accepts_zip_and_converts(client, tmp_path):
     assert job_runner.process_job(job_id) == "ready_for_review"
 
 
-def test_dashboard_zip_with_multiple_csvs_stops_as_needs_input(client):
+def _one_row_csv(prefix):
+    return ("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+            f"{prefix},0.001,0.001,12,6,2027-01-01\n")
+
+
+def _zip_payload(entries):
     import io
     import zipfile
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def test_zip_extracts_nested_files_and_merges(client):
     _login(client)
     directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
     token = _token(client.get("/upload").text)
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("a.csv", CSV)
-        archive.writestr("b.csv", CSV)
+    first_zip = _zip_payload({
+        "rates/a/north.csv": _one_row_csv("1201200"),
+        "rates/b/south.csv": _one_row_csv("1201201"),
+        "readme.txt": "ignore me",
+        "__MACOSX/__MACOSX/a.csv": _one_row_csv("999"),
+    })
+    second_zip = _zip_payload({"sub/dir/east.csv": _one_row_csv("1201202")})
     response = client.post("/upload", data={
         "csrf_token": token, "trunk_id": "87",
-    }, files={"files": ("multi.zip", buffer.getvalue(), "application/zip")})
+        "effective_date": "2027-01-01", "billing_cycle": "12/6",
+        "confirm_billing_cycle": "1", "merge_files": "1",
+    }, files=[
+        ("files", ("bundle.zip", first_zip, "application/zip")),
+        ("files", ("extra.zip", second_zip, "application/zip")),
+    ])
     assert response.status_code == 303
     job_id = int(response.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
-    jobs.transition(job_id, "received", action="start_processing", actor="admin")
-    assert job_runner.process_job(job_id) == "needs_input"
-    assert "more than one file in the zip" in jobs.get_job(job_id)["failure_reason"]
+    job = jobs.get_job(job_id)
+    assert job["status"] == "draft" and job["merge_files"] == 1
+    originals = [f for f in jobs.list_files(job_id) if f["role"] == "original"]
+    assert [f["original_name"] for f in originals] == [
+        "bundle.zip/rates/a/north.csv",
+        "bundle.zip/rates/b/south.csv",
+        "extra.zip/sub/dir/east.csv",
+    ]
+    page = client.get(f"/jobs/{job_id}").text
+    assert "bundle.zip/rates/a/north.csv" in page
+    assert "Merge into one converted deck" in page
+    assert "checked" in page
+
+    process_token = _token(page)
+    assert client.post(f"/jobs/{job_id}/process",
+                       data={"csrf_token": process_token}).status_code == 303
+    assert job_runner.process_job(job_id) == "ready_for_review"
+    converted = [f for f in jobs.list_files(job_id) if f["role"] == "converted"]
+    assert len(converted) == 1
+    text = pathlib.Path(converted[0]["path"]).read_text(encoding="utf-8")
+    assert text.count("\n") == 4
+    assert "1201200" in text and "1201201" in text and "1201202" in text
+    assert jobs.get_job(job_id)["converted_row_count"] == 3
+
+
+def test_zip_extracted_files_convert_separately_without_merge(client):
+    _login(client)
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    token = _token(client.get("/upload").text)
+    archive = _zip_payload({
+        "one.csv": _one_row_csv("1201200"),
+        "nested/two.csv": _one_row_csv("1201201"),
+    })
+    response = client.post("/upload", data={
+        "csrf_token": token, "trunk_id": "87",
+        "effective_date": "2027-01-01", "billing_cycle": "12/6",
+        "confirm_billing_cycle": "1",
+    }, files={"files": ("multi.zip", archive, "application/zip")})
+    assert response.status_code == 303
+    job_id = int(response.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
+    assert jobs.get_job(job_id)["merge_files"] == 0
+    token = _token(client.get(f"/jobs/{job_id}").text)
+    assert client.post(f"/jobs/{job_id}/process",
+                       data={"csrf_token": token}).status_code == 303
+    assert job_runner.process_job(job_id) == "ready_for_review"
+    converted = [f for f in jobs.list_files(job_id) if f["role"] == "converted"]
+    assert len(converted) == 2
+    assert jobs.get_job(job_id)["converted_row_count"] == 2
+
+
+def test_zip_without_deck_files_is_rejected(client):
+    _login(client)
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    token = _token(client.get("/upload").text)
+    archive = _zip_payload({"readme.txt": "no", "notes/readme.txt": "ignore"})
+    response = client.post("/upload", data={
+        "csrf_token": token, "trunk_id": "87",
+    }, files={"files": ("empty.zip", archive, "application/zip")})
+    assert response.status_code == 400
+    assert "no CSV or XLSX files" in response.text
+    assert jobs.list_jobs() == []
+
+
+def test_merge_flag_changes_inputs_hash():
+    job = {"trunk_id": 87, "effective_date": "2027-01-01",
+           "billing_cycle": "12/6", "merge_files": 0}
+    files = [{"role": "original", "sha256": "abc"}]
+    merged = {**job, "merge_files": 1}
+    assert jobs.inputs_hash(job, files) != jobs.inputs_hash(merged, files)
 
 
 def test_legacy_ready_job_without_hash_needs_reprocess():

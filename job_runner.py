@@ -9,6 +9,8 @@ import datetime as dt
 import json
 from pathlib import Path
 
+import pandas as pd
+
 import config
 import dates
 import db
@@ -82,6 +84,15 @@ def _process(job: dict, conn, *, now: str | None = None, progress=None) -> str:
                 item["frame"].loc[:, "effective_date"] = chosen_date
 
         used_cycle, cycle_source = _overall_cycle(prepared, job)
+        if int(job.get("merge_files") or 0) and len(prepared) > 1:
+            combined = pd.concat([item["frame"] for item in prepared],
+                                 ignore_index=True)
+            prepared = [{
+                "original": {"original_name": "merged", "path": "merged"},
+                "frame": combined,
+                "cycle": used_cycle,
+                "cycle_source": cycle_source,
+            }]
         moment = _moment(now)
         findings: list[dict] = []
         converted_rows = 0

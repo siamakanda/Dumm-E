@@ -19,6 +19,11 @@
            {% if form_confirm %}checked{% endif %}>
     Confirm billing cycle {{ form_billing_cycle or "" }}
   </label>
+  <label class="check">
+    <input type="checkbox" name="merge_files" value="1"
+           {% if form_merge %}checked{% endif %}>
+    Merge all source files into one converted deck
+  </label>
   <button type="submit">Save inputs</button>
 </form>
 <p class="muted">

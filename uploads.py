@@ -7,14 +7,90 @@ import os
 import re
 import shutil
 import tempfile
+import zipfile
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import config
 import db
 
-ALLOWED_EXTENSIONS = (".csv", ".xlsx", ".zip")
+DECK_EXTENSIONS = (".csv", ".xlsx")
+ALLOWED_EXTENSIONS = (*DECK_EXTENSIONS, ".zip")
 CHUNK = 1024 * 1024
+
+
+def _usable_zip_member(name: str) -> bool:
+    """CSV/XLSX entries only, skipped macOS debris/hidden files, only relative safe paths."""
+    path = PurePosixPath(str(name).replace("\\", "/"))
+    if not path.parts or path.is_absolute():
+        return False
+    if any(part.startswith(".") or part == "__MACOSX" for part in path.parts):
+        return False
+    if ".." in path.parts:
+        return False
+    return path.suffix.lower() in DECK_EXTENSIONS
+
+
+def extract_archive(staged: StagedFile, *, staging_dir: Path,
+                    max_bytes: int) -> list[StagedFile]:
+    """Extract every CSV/XLSX member (including nested folders) from a staged zip."""
+    extracted: list[StagedFile] = []
+    created: list[Path] = []
+    total_all = 0
+    try:
+        with zipfile.ZipFile(staged.temp_path) as archive:
+            members = [
+                info for info in archive.infolist()
+                if not info.is_dir() and _usable_zip_member(info.filename)
+            ]
+            if not members:
+                raise UploadError(
+                    f"{staged.original_name}: no CSV or XLSX files found in the zip")
+            declared = sum(info.file_size for info in members)
+            if declared > max_bytes:
+                raise UploadError(
+                    f"{staged.original_name}: archive expands beyond the "
+                    f"{max_bytes // (1024 * 1024)} MB upload limit")
+            for info in members:
+                member_path = PurePosixPath(str(info.filename).replace("\\", "/"))
+                display = f"{staged.original_name}/{member_path.as_posix()}"
+                clean = safe_name(member_path.name)
+                fd, tmp_name = tempfile.mkstemp(
+                    dir=staging_dir, prefix="unzipped-",
+                    suffix=Path(clean).suffix.lower())
+                os.close(fd)
+                temp_path = Path(tmp_name)
+                created.append(temp_path)
+                hasher = hashlib.sha256()
+                total = 0
+                with archive.open(info) as source, open(temp_path, "wb") as out:
+                    while True:
+                        chunk = source.read(CHUNK)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        total_all += len(chunk)
+                        if total_all > max_bytes:
+                            raise UploadError(
+                                f"{staged.original_name}: archive expands beyond the "
+                                f"{max_bytes // (1024 * 1024)} MB upload limit")
+                        hasher.update(chunk)
+                        out.write(chunk)
+                if total == 0:
+                    raise UploadError(f"{display}: file is empty")
+                extracted.append(StagedFile(
+                    temp_path=temp_path, original_name=display, safe_name=clean,
+                    sha256=hasher.hexdigest(), size_bytes=total))
+    except UploadError:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, OSError) as exc:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise UploadError(f"{staged.original_name}: cannot extract zip: {exc}") from exc
+    staged.temp_path.unlink(missing_ok=True)
+    return extracted
 
 
 class UploadError(ValueError):

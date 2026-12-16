@@ -51,6 +51,7 @@ def job_understood_save(
     effective_date: str = Form(""),
     billing_cycle: str = Form(""),
     confirm_billing_cycle: str = Form(""),
+    merge_files: str = Form(""),
 ) -> HTMLResponse:
     user = request.session.get("user") or "operator"
     conn = db.connect()
@@ -86,12 +87,15 @@ def job_understood_save(
                 errors.append("billing cycle must look like 12/6")
         confirmed = 1 if str(confirm_billing_cycle).strip().lower() in (
             "1", "on", "true", "yes") else 0
+        merge_flag = 1 if str(merge_files).strip().lower() in (
+            "1", "on", "true", "yes") else 0
         if errors:
             return _render_understood(
                 request, job_id, errors=errors, status_code=400,
                 values={"trunk_id": trunk_id, "effective_date": effective_date,
                         "billing_cycle": billing_cycle,
-                        "confirm_billing_cycle": confirmed})
+                        "confirm_billing_cycle": confirmed,
+                        "merge_files": merge_flag})
 
         trunk_name = chosen_trunk["name"] if chosen_trunk else ""
         carrier_name = chosen_trunk.get("carrier_name") if chosen_trunk else None
@@ -131,9 +135,10 @@ def job_understood_save(
         updated = jobs.update_job_fields(
             job_id, conn=conn, trunk_id=new_trunk_id, effective_date=date_value,
             billing_cycle=cycle_value, billing_cycle_confirmed=confirmed,
-            extracted_json=extracted)
+            merge_files=merge_flag, extracted_json=extracted)
         details = {"trunk_id": new_trunk_id, "effective_date": date_value,
-                   "billing_cycle": cycle_value, "confirmed": bool(confirmed)}
+                   "billing_cycle": cycle_value, "confirmed": bool(confirmed),
+                   "merge_files": bool(merge_flag)}
         current = job["status"]
         files = jobs.list_files(job_id, conn=conn)
         dirty = _is_reprocess_needed(updated, files)

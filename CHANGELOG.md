@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.5.0 — 2026-12-16
+
+### ZIP extraction and dashboard merge
+
+- **Recursive ZIP extraction:** upload expands every CSV/XLSX member from all nested folders in
+  each ZIP (including multiple ZIPs in one upload), skips hidden/`__MACOSX`/non-deck files, guards
+  size/empty-file/traversal cases, and lists each extracted file on the Inputs page.
+- **Merge choice:** new upload checkbox and Inputs checkbox `merge_files`; true merges all source
+  frames into one converted deck in `job_runner` (one converted file, one validation pass), false
+  keeps one converted file per source. Migration `005_merge_files.sql` adds `jobs.merge_files`;
+  merge flag changes trigger `reprocess_needed` via the inputs hash.
+- **Tests (+3: 1262 → 1265):** nested multi-ZIP extraction, separate-vs-merge conversion, empty-ZIP
+  rejection, merge inputs-hash behavior; migration version updated to 5.
+
+### Maintenance
+
+- Version 3.5.0; docs updated.
+
 ## 3.4.0 — 2026-12-16
 
 ### Portal contract probe and route split
