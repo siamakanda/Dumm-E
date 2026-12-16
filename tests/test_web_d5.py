@@ -95,11 +95,11 @@ def _pending(trunk_id=87):
 
 # --- schedule panel ---------------------------------------------------------
 
-def test_schedule_panel_renders_for_uploaded_job(client):
+def test_schedule_panel_renders_for_uploaded_j_job(client):
     job_id = _make_job("uploaded")
     _login(client)
 
-    html = client.get(f"/jobs/{job_id}").text
+    html = client.get(f"/jobs/{job_id}/schedule").text
 
     assert "Schedule activation" in html
     assert "All times are UTC" in html and "Current UTC:" in html
@@ -117,7 +117,7 @@ def test_schedule_panel_names_an_existing_pending_schedule(client):
     second = _make_job("uploaded", deck_id=413, name="BTCL TNT 03/03/2027")
     _login(client)
 
-    html = client.get(f"/jobs/{second}").text
+    html = client.get(f"/jobs/{second}/schedule").text
 
     assert "pending schedule already exists" in html
     assert f"job {first}" in html and "2027-05-05T05:05:00Z" in html
@@ -175,7 +175,7 @@ def test_schedule_creates_pending_assignment_and_moves_job(client):
     assert job["status"] == "scheduled"
     event = jobs.events_for(job_id)[-1]
     assert event["action"] == "scheduled" and event["actor"] == "admin"
-    page = client.get(f"/jobs/{job_id}").text
+    page = client.get(f"/jobs/{job_id}/schedule").text
     assert "Current schedule:" in page and "2099-06-01T12:30:00Z" in page
     assert "Cancel schedule" in page
 
@@ -306,7 +306,7 @@ def test_rollback_panel_renders_for_active_job(client):
     job_id = _make_job("active")
     _login(client)
 
-    html = client.get(f"/jobs/{job_id}").text
+    html = client.get(f"/jobs/{job_id}/rollback").text
 
     assert 'id="rollback"' in html
     assert "restore deck" in html and "#203" in html
@@ -351,7 +351,7 @@ def test_rollback_enqueues_exactly_one_command(client):
     payload = json.loads(row["payload_json"])
     assert payload == {"job_id": job_id, "reason": "wrong rates"}
     assert jobs.get_job(job_id)["status"] == "active"
-    assert "Rollback requested" in client.get(f"/jobs/{job_id}").text
+    assert "Rollback requested" in client.get(f"/jobs/{job_id}/rollback").text
 
     second = client.post(f"/jobs/{job_id}/rollback", data=body)
     assert second.status_code == 409

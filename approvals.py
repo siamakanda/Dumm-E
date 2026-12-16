@@ -30,9 +30,13 @@ def deck_name_for(job: dict, trunk: dict | None) -> str | None:
 
 
 def checklist(job: dict, findings: list[dict], diff_summary: dict | None, *,
-              trunk: dict | None, diff_progress: dict | None = None) -> list[str]:
+              trunk: dict | None, diff_progress: dict | None = None,
+              reprocess_needed: bool = False) -> list[str]:
     """Everything that blocks approval, in the order the operator should fix it."""
     blockers: list[str] = []
+    if reprocess_needed:
+        blockers.append(
+            "Inputs changed since processing — click Reprocess deck before approving.")
     if any(f["severity"] == "error" for f in findings):
         blockers.append("Fix the validation errors in Preview before approving.")
     if diff_summary is None or diff_summary["counts"].get("unavailable"):

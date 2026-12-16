@@ -27,7 +27,7 @@ def test_fresh_database_migrates_the_dashboard_tables(tmp_path):
     assert {"column_map_json", "transforms_json"} <= job_columns
     assert {"reviewed_at", "reviewed_by"} <= profile_columns
     assert {"reviewed_at", "reviewed_by"} <= alias_columns
-    assert versions == [1, 2, 3]
+    assert versions == [1, 2, 3, 4]
 
 
 def test_migrations_are_idempotent_on_reconnect(tmp_path):
@@ -41,7 +41,7 @@ def test_migrations_are_idempotent_on_reconnect(tmp_path):
     finally:
         second.close()
 
-    assert versions == 3
+    assert versions == 4
 
 
 def test_pragmas_are_enabled(tmp_path):

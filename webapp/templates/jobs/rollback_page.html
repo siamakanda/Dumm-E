@@ -1,0 +1,15 @@
+{% extends "jobs/base.html" %}
+{% block tab_content %}
+{% if job.status == 'active' %}
+  {% include "jobs/_rollback.html" %}
+{% else %}
+  <section class="card" id="rollback-unavailable">
+    <h2>Rollback</h2>
+    <p class="muted">
+      This job is <strong>{{ job.status }}</strong>. Rollback is available only while the deck
+      is active.
+      <a href="/jobs/{{ job.id }}/history">View history</a>.
+    </p>
+  </section>
+{% endif %}
+{% endblock %}

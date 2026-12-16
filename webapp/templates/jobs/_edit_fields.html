@@ -19,10 +19,9 @@
            {% if form_confirm %}checked{% endif %}>
     Confirm billing cycle {{ form_billing_cycle or "" }}
   </label>
-  <button type="submit">Save fields</button>
+  <button type="submit">Save inputs</button>
 </form>
 <p class="muted">
-  Saving marks these fields as operator-sourced. Changing the trunk, effective date or billing
-  cycle re-converts the deck and recomputes the diff; confirmation-only edits keep the existing
-  preview and diff. Saving does not approve the job.
+  Saving only stores inputs. Nothing is converted or re-diffed until you click Start processing
+  (or Reprocess deck). Saving does not approve the job.
 </p>

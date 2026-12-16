@@ -337,3 +337,11 @@ answers to `DASHBOARD_PLAN.md` §12.
 - **Layout:** job detail page shows status action card before tabs, facts collapsed at bottom,
   ready edit form collapsed; System page Timing summary last.
 - **Tests:** 1240 passing.
+
+## 3.3.0 — input-first processing and task pages (2026-12-16)
+- Upload creates `draft` jobs with trunk/date/cycle/files collected; worker ignores drafts.
+- Saving fields/mapping only stores inputs; explicit `/jobs/{id}/process` transitions to `received`.
+- `processed_inputs_hash` detects stale inputs; approval/reprocess gates; daemon skips stale diffs.
+- Dedicated Inputs, Review, Schedule and Rollback pages; blocked Review hides the approve form;
+  Job shell shows Next task links only; queue deep-links to task pages.
+- **Tests:** 1249 passing.

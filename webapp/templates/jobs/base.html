@@ -17,18 +17,22 @@
 
 {% include "jobs/_status.html" %}
 
-<div id="job-actions">
-  {% include "jobs/_actions.html" %}
-</div>
+{% include "jobs/_next_task.html" %}
 
 {% if job.status in ('failed', 'rolled_back') and learning_review %}
   {% include "jobs/_learning_review.html" %}
 {% endif %}
 
 <nav class="tabs" aria-label="Job sections">
-  <a href="/jobs/{{ job.id }}/understood" {% if active_tab == 'understood' %}aria-current="page"{% endif %}>Understood</a>
+  <a href="/jobs/{{ job.id }}/understood" {% if active_tab == 'understood' %}aria-current="page"{% endif %}>Inputs</a>
   {% if show_mapping %}
     <a href="/jobs/{{ job.id }}/mapping" {% if active_tab == 'mapping' %}aria-current="page"{% endif %}>Mapping</a>
+  {% endif %}
+  {% if job.status == 'ready_for_review' %}
+    <a href="/jobs/{{ job.id }}/review" {% if active_tab == 'review' %}aria-current="page"{% endif %}>Review</a>
+  {% endif %}
+  {% if job.status in ('uploaded', 'scheduled') %}
+    <a href="/jobs/{{ job.id }}/schedule" {% if active_tab == 'schedule' %}aria-current="page"{% endif %}>Schedule</a>
   {% endif %}
   <a href="/jobs/{{ job.id }}/preview" {% if active_tab == 'preview' %}aria-current="page"{% endif %}>Preview</a>
   <a href="/jobs/{{ job.id }}/diff" {% if active_tab == 'diff' %}aria-current="page"{% endif %}>Diff</a>

@@ -186,10 +186,11 @@ def test_upload_creates_job_and_archives_the_file(client):
     assert response.status_code == 303
     location = response.headers["location"]
     assert location.startswith("/jobs/")
-    job_id = int(location.rsplit("/", 1)[1])
+    assert location.endswith("?notice=inputs_collected")
+    job_id = int(location.split("?", 1)[0].rsplit("/", 1)[1])
 
     job = jobs.get_job(job_id)
-    assert job["status"] == "received"
+    assert job["status"] == "draft"
     assert job["source"] == "upload"
     assert job["trunk_id"] == 87
     files = jobs.list_files(job_id)
@@ -205,7 +206,8 @@ def test_upload_creates_job_and_archives_the_file(client):
     assert f"#{job_id}" in queue_page.text
     detail = client.get(f"/jobs/{job_id}")
     assert detail.status_code == 200
-    assert "received" in detail.text
+    assert "draft" in detail.text
+    assert "nothing has been processed" in detail.text.lower()
     files_page = client.get(f"/jobs/{job_id}/files")
     assert "deck.csv" in files_page.text
 
@@ -276,7 +278,7 @@ def test_duplicate_upload_prompts_then_confirm_creates_another(client):
     _login(client)
     token = _token(client.get("/upload").text)
     first = _upload(client, token, files=[("files", ("deck.csv", CSV, "text/csv"))])
-    first_id = int(first.headers["location"].rsplit("/", 1)[1])
+    first_id = int(first.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
 
     prompt = _upload(client, token, files=[("files", ("deck.csv", CSV, "text/csv"))])
     assert prompt.status_code == 200

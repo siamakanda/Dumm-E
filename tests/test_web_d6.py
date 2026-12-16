@@ -150,7 +150,7 @@ def test_mapping_with_remember_teaches_the_next_identical_file(client, tmp_path)
 
     saved = _post_mapping(client, first, remember=True)
     assert saved.status_code == 303
-    assert jobs.get_job(first)["status"] == "received"
+    assert jobs.get_job(first)["status"] == "needs_input"
     assert jobs.events_for(first)[-1]["action"] == "mapping_saved"
     profiles = learning.list_profiles()
     assert len(profiles) == 1
@@ -159,6 +159,9 @@ def test_mapping_with_remember_teaches_the_next_identical_file(client, tmp_path)
     assert profile["column_map"]["prefix"] == "ColA"
     assert profile["transforms"] == {"strip_currency": True, "rate_scale": "0.01"}
 
+    token = _token(client.get(f"/jobs/{first}").text)
+    assert client.post(f"/jobs/{first}/process",
+                       data={"csrf_token": token}).status_code == 303
     assert job_runner.process_job(first) == "ready_for_review"
     converted = next(f for f in jobs.list_files(first) if f["role"] == "converted")
     assert "1201200,NANPA,0.0012,0.0015,0.0015" in pathlib.Path(
@@ -190,18 +193,25 @@ def test_mapping_without_remember_applies_to_this_job_only(client, tmp_path):
     _login(client)
 
     assert _post_mapping(client, first, remember=False).status_code == 303
+    assert jobs.get_job(first)["status"] == "needs_input"
 
     assert learning.list_profiles() == []
     assert jobs.get_job(first)["column_map_json"]
+    token = _token(client.get(f"/jobs/{first}").text)
+    assert client.post(f"/jobs/{first}/process",
+                       data={"csrf_token": token}).status_code == 303
     assert job_runner.process_job(first) == "ready_for_review"
     second = _job(tmp_path, "second.csv")
     assert job_runner.process_job(second) == "needs_input"
 
 
-def test_unchanged_mapping_on_ready_job_keeps_diff_and_changed_mapping_requeues(client, tmp_path):
+def test_unchanged_mapping_on_ready_job_marks_reprocess_needed(client, tmp_path):
     job_id = _job(tmp_path)
     _login(client)
     assert _post_mapping(client, job_id, remember=False).status_code == 303
+    token = _token(client.get(f"/jobs/{job_id}").text)
+    assert client.post(f"/jobs/{job_id}/process",
+                       data={"csrf_token": token}).status_code == 303
     assert job_runner.process_job(job_id) == "ready_for_review"
     jobs.save_diff(job_id, {
         "active_deck_id": 203,
@@ -216,13 +226,16 @@ def test_unchanged_mapping_on_ready_job_keeps_diff_and_changed_mapping_requeues(
     assert jobs.get_diff_summary(job_id) is not None
     event = jobs.events_for(job_id)[-1]
     assert event["action"] == "mapping_saved"
-    assert '"requeued": false' in event["details_json"]
+    assert '"reprocess_needed": false' in event["details_json"]
 
     changed = _post_mapping(client, job_id, remember=False,
                             extra={"map_inter_rate": "ColC", "map_intra_rate": "ColB"})
     assert changed.status_code == 303
-    assert jobs.get_job(job_id)["status"] == "received"
-    assert '"requeued": true' in jobs.events_for(job_id)[-1]["details_json"]
+    job = jobs.get_job(job_id)
+    assert job["status"] == "ready_for_review"
+    assert jobs.reprocess_needed(job, jobs.list_files(job_id))
+    assert jobs.get_diff_summary(job_id) is not None
+    assert '"reprocess_needed": true' in jobs.events_for(job_id)[-1]["details_json"]
 
 
 def test_mapping_validation_errors(client, tmp_path):

@@ -1,0 +1,41 @@
+{% extends "jobs/base.html" %}
+{% block tab_content %}
+{% if job.status != 'ready_for_review' %}
+  <section class="card" id="review-unavailable">
+    <h2>Review and approve</h2>
+    <p class="muted">
+      This job is <strong>{{ job.status }}</strong>. Review and approval are available only when
+      the job is ready for review.
+      <a href="/jobs/{{ job.id }}/understood">Open Inputs</a>.
+    </p>
+  </section>
+{% elif approve_blockers %}
+  <section class="card" id="review-blocked">
+    <h2>Review and approve</h2>
+    <div role="alert" class="error">
+      <p>Approval is not available yet:</p>
+      <ul>
+        {% for blocker in approve_blockers %}
+          <li>
+            {{ blocker }}
+            {% if blocker.startswith('Rate diff') %}
+              <a href="/jobs/{{ job.id }}/diff">Open Diff</a>
+            {% endif %}
+            {% if 'validation errors' in blocker %}
+              <a href="/jobs/{{ job.id }}/preview">Open Preview</a>
+            {% endif %}
+            {% if 'Inputs changed' in blocker or 'billing' in blocker or 'trunk' in blocker or 'effective date' in blocker %}
+              <a href="/jobs/{{ job.id }}/understood">Open Inputs</a>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+    <p class="muted">
+      Fix the items above; the approval form appears here once nothing is blocking approval.
+    </p>
+  </section>
+{% else %}
+  {% include "jobs/_approve.html" %}
+{% endif %}
+{% endblock %}

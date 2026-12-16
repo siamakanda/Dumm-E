@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-16 · branch `main` · version `3.2.0` · **1240 tests passing**
+**Last updated:** 2026-12-16 · branch `main` · version `3.3.0` · **1249 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 14,068 lines across 63 Python files (+ webapp/ templates & static) |
-| Tests | 16,448 lines, 1240 tests, ~93 s |
+| Application | 14,232 lines across 63 Python files (+ webapp/ templates & static) |
+| Tests | 16,745 lines, 1249 tests, ~98 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -232,8 +232,8 @@ the 3.0.2 polish increment adds 11 more (→ 1191), the 3.0.3 gap-closure patch 
 (→ 1196), the 3.0.4 retention/conversion patch adds 9 more (→ 1205), the 3.0.5 resilience
 patch adds 7 more (→ 1212), 3.1.0 deck-retention/profiling adds 10 more (→ 1222), 3.1.1
 export-first active-deck fetch adds 2 more (→ 1224), 3.1.2 UI smoothing adds 6 more (→ 1230),
-3.1.3 loading/activity indicators add 5 more (→ 1235), and 3.2.0 responsiveness/ui-order
-adds 5 more (→ 1240).
+3.1.3 loading/activity indicators add 5 more (→ 1235), 3.2.0 responsiveness/ui-order
+adds 5 more (→ 1240), and 3.3.0 input gate/task pages adds 9 more (→ 1249).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -690,6 +690,17 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   `<details>`; ready edit form collapsed; System page Timing summary last.
 - **Tests (+5: 1235 → 1240):** DB init-once tests, polling/OOB tests, page-order test, system order.
 - **Version:** 3.2.0 (`ui.py`, CHANGELOG, README).
+
+### 2.29 Input-first gate and dedicated task pages 3.3.0 (2026-12-16)
+
+- **Draft gate:** migration 004 adds `processed_inputs_hash`; new `draft` status; upload collects
+  trunk/date/cycle/files and creates draft; worker ignores drafts. Saves never requeue.
+- **Explicit process/reprocess:** `POST /jobs/{id}/process`; hash comparison marks stale inputs;
+  approval blocked in UI/backend until Reprocess; daemon skips stale auto-diff.
+- **Task pages:** dedicated Inputs, Review, Schedule and Rollback pages; job shell shows Next task
+  only; blocked Review hides Approve form/warnings/deck controls; queue deep-links to task pages.
+- **Tests (+9: 1240 → 1249):** `tests/test_input_gate.py` + updated approval/mapping/schedule tests.
+- **Version:** 3.3.0 (`ui.py`, CHANGELOG, README).
 
 ## 3. What is left
 

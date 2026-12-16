@@ -10,22 +10,29 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 import config
+import dates
 import db
 import directory
 import jobs
 import uploads
+from domain import parse_billing_cycle
 from webapp.deps import csrf_protect, render
 
 router = APIRouter()
 
 
 def _form_context(request: Request, *, errors=None, duplicate_files=None,
-                  trunk_id=None) -> dict:
+                  trunk_id=None, effective_date="", billing_cycle="",
+                  confirm_billing_cycle=False) -> dict:
     return {
         "trunks": directory.list_trunks(),
         "errors": errors or [],
         "duplicate_files": duplicate_files or [],
         "trunk_id": str(trunk_id or ""),
+        "effective_date": effective_date,
+        "billing_cycle": billing_cycle,
+        "confirm_billing_cycle": confirm_billing_cycle,
+        "default_billing_cycle": config.DEFAULT_BILLING_CYCLE,
         "max_upload_mb": config.MAX_UPLOAD_MB,
         "accepted": ",".join(uploads.ALLOWED_EXTENSIONS),
     }
@@ -41,6 +48,9 @@ def upload_form(request: Request) -> HTMLResponse:
 def upload_submit(
     request: Request,
     trunk_id: str = Form(""),
+    effective_date: str = Form(""),
+    billing_cycle: str = Form(""),
+    confirm_billing_cycle: str = Form(""),
     confirm_duplicate: str = Form(""),
     files: list[UploadFile] | None = File(default=None),
 ) -> HTMLResponse:
@@ -50,12 +60,31 @@ def upload_submit(
                     if str(trunk_id).isdigit() else None)
     if chosen_trunk is None:
         errors.append("Choose a trunk from the list.")
+    date_text = str(effective_date or "").strip()
+    date_value = None
+    if date_text:
+        try:
+            date_value = dates.to_iso(date_text)
+        except ValueError:
+            errors.append("effective date must be a valid date (e.g. 2026-11-14)")
+    cycle_text = str(billing_cycle or "").strip()
+    if cycle_text:
+        try:
+            parse_billing_cycle(cycle_text)
+        except ValueError:
+            errors.append("billing cycle must look like 12/6")
+    confirmed = str(confirm_billing_cycle or "").strip().lower() in (
+        "1", "on", "true", "yes")
     selected = [item for item in (files or []) if item and item.filename]
     if not selected:
         errors.append("Choose at least one CSV or XLSX file.")
+    form_values = {
+        "trunk_id": trunk_id, "effective_date": effective_date,
+        "billing_cycle": billing_cycle, "confirm_billing_cycle": confirmed,
+    }
     if errors:
         return render(request, "upload/form.html",
-                      _form_context(request, errors=errors, trunk_id=trunk_id),
+                      _form_context(request, errors=errors, **form_values),
                       status_code=400)
 
     max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
@@ -71,7 +100,7 @@ def upload_submit(
                 errors.append(str(exc))
         if errors:
             return render(request, "upload/form.html",
-                          _form_context(request, errors=errors, trunk_id=trunk_id),
+                          _form_context(request, errors=errors, **form_values),
                           status_code=400)
 
         duplicates = uploads.find_duplicates([s.sha256 for s in staged])
@@ -81,26 +110,44 @@ def upload_submit(
                 for s in staged if s.sha256 in duplicates]
             return render(request, "upload/form.html",
                           _form_context(request, duplicate_files=dup_files,
-                                        trunk_id=trunk_id))
+                                        **form_values))
 
         moment = dt.datetime.now(dt.timezone.utc)
         committed = [(s, uploads.commit(s, when=moment)) for s in staged]
-        job_id = _create_upload_job(int(trunk_id), committed, actor=user,
-                                    trunk_name=chosen_trunk["name"])
-        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+        job_id = _create_upload_job(
+            int(trunk_id), committed, actor=user, trunk_name=chosen_trunk["name"],
+            effective_date=date_value, billing_cycle=cycle_text or None,
+            billing_cycle_confirmed=confirmed)
+        return RedirectResponse(f"/jobs/{job_id}?notice=inputs_collected",
+                                status_code=303)
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
 
 
 def _create_upload_job(trunk_id: int, committed, *, actor: str,
-                       trunk_name: str) -> int:
+                       trunk_name: str, effective_date=None, billing_cycle=None,
+                       billing_cycle_confirmed=False) -> int:
+    extracted = [{"field": "trunk", "value": trunk_name,
+                  "source": "operator", "confidence": 1.0}]
+    if effective_date:
+        extracted.append({"field": "effective_date", "value": effective_date,
+                          "source": "operator", "confidence": 1.0})
+    if billing_cycle:
+        extracted.append({"field": "billing_cycle", "value": billing_cycle,
+                          "source": "operator", "confidence": 1.0})
+    extracted.append({
+        "field": "files",
+        "value": ", ".join(staged.original_name for staged, _path in committed),
+        "source": "upload", "confidence": 1.0,
+    })
     conn = db.connect()
     try:
         job_id = jobs.create_job(
-            trunk_id=trunk_id, source="upload", actor=actor,
-            extracted=[{"field": "trunk", "value": trunk_name,
-                        "source": "operator", "confidence": 1.0}],
-            conn=conn)
+            status="draft", trunk_id=trunk_id, source="upload", actor=actor,
+            effective_date=effective_date, extracted=extracted, conn=conn)
+        jobs.update_job_fields(
+            job_id, conn=conn, billing_cycle=billing_cycle,
+            billing_cycle_confirmed=1 if billing_cycle_confirmed else 0)
         for staged, path in committed:
             jobs.add_file(job_id, role="original", path=str(path),
                           sha256=staged.sha256, size_bytes=staged.size_bytes,

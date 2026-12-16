@@ -1,0 +1,15 @@
+{% extends "jobs/base.html" %}
+{% block tab_content %}
+{% if job.status in ('uploaded', 'scheduled') %}
+  {% include "jobs/_schedule.html" %}
+{% else %}
+  <section class="card" id="schedule-unavailable">
+    <h2>Schedule activation</h2>
+    <p class="muted">
+      This job is <strong>{{ job.status }}</strong>. Scheduling is available after the deck is
+      uploaded.
+      <a href="/jobs/{{ job.id }}/understood">Open Inputs</a>.
+    </p>
+  </section>
+{% endif %}
+{% endblock %}

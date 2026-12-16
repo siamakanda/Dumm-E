@@ -34,6 +34,21 @@
         </option>
       {% endfor %}
     </select>
+    <p class="muted">
+      These inputs are collected first; nothing is converted until you click Start processing on
+      the job page.
+    </p>
+    <label for="effective_date">Effective date (optional, YYYY-MM-DD)</label>
+    <input id="effective_date" name="effective_date" value="{{ effective_date }}"
+           placeholder="Use the carrier file date if left blank">
+    <label for="billing_cycle">Billing cycle (optional, e.g. 12/6)</label>
+    <input id="billing_cycle" name="billing_cycle" value="{{ billing_cycle }}"
+           placeholder="{{ default_billing_cycle }}">
+    <label class="check">
+      <input type="checkbox" name="confirm_billing_cycle" value="1"
+             {% if confirm_billing_cycle %}checked{% endif %}>
+      Confirm the billing cycle I supplied above
+    </label>
     <label for="files">Files ({{ accepted }}; each up to {{ max_upload_mb }} MB)</label>
     <div class="dropzone">
       <input id="files" name="files" type="file" multiple accept="{{ accepted }}" required>
@@ -41,7 +56,7 @@
     {% if duplicate_files %}
       <label class="check"><input type="checkbox" name="confirm_duplicate" value="1"> Upload anyway</label>
     {% endif %}
-    <button type="submit">Upload</button>
+    <button type="submit">Collect inputs</button>
   </form>
 </section>
 {% endblock %}

@@ -118,7 +118,7 @@ def test_understood_shows_extracted_fields_with_provenance(client, tmp_path):
     assert f"/jobs/{job_id}/preview" in page.text
 
 
-def test_saving_understood_requeues_and_audits(client, tmp_path):
+def test_saving_understood_does_not_requeue_and_audits(client, tmp_path):
     job_id = _make_job(tmp_path)
     _login(client)
     token = _token(client.get(f"/jobs/{job_id}/understood").text)
@@ -128,16 +128,19 @@ def test_saving_understood_requeues_and_audits(client, tmp_path):
         "billing_cycle": "6/6", "confirm_billing_cycle": "1"})
 
     assert response.status_code == 303
+    assert response.headers["location"].endswith("?notice=inputs_changed")
     job = jobs.get_job(job_id)
-    assert job["status"] == "received"
+    assert job["status"] == "ready_for_review"
     assert job["effective_date"] == "2027-02-02"
     assert job["billing_cycle"] == "6/6"
     assert job["billing_cycle_confirmed"] == 1
+    assert jobs.reprocess_needed(job, jobs.list_files(job_id))
     events = jobs.events_for(job_id)
-    assert events[-1]["action"] == "understood_saved"
+    assert events[-1]["action"] == "inputs_saved"
     assert events[-1]["actor"] == "admin"
     assert events[-1]["from_status"] == "ready_for_review"
-    assert events[-1]["to_status"] == "received"
+    assert events[-1]["to_status"] == "ready_for_review"
+    assert '"reprocess_needed": true' in events[-1]["details_json"]
 
 
 def test_confirmation_only_understood_save_keeps_ready_and_diff(client, tmp_path):
@@ -157,15 +160,17 @@ def test_confirmation_only_understood_save_keeps_ready_and_diff(client, tmp_path
         "billing_cycle": "12/6", "confirm_billing_cycle": "1"})
 
     assert response.status_code == 303
+    assert response.headers["location"].endswith("?notice=inputs_unchanged")
     job = jobs.get_job(job_id)
     assert job["status"] == "ready_for_review"
     assert job["billing_cycle_confirmed"] == 1
     assert jobs.get_diff_summary(job_id) is not None
+    assert not jobs.reprocess_needed(job, jobs.list_files(job_id))
     event = jobs.events_for(job_id)[-1]
-    assert event["action"] == "understood_saved"
+    assert event["action"] == "inputs_saved"
     assert event["from_status"] == "ready_for_review"
     assert event["to_status"] == "ready_for_review"
-    assert '"requeued": false' in event["details_json"]
+    assert '"reprocess_needed": false' in event["details_json"]
 
 
 def test_received_job_shows_conversion_progress(client, tmp_path):
@@ -224,8 +229,11 @@ def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
     _login(client)
 
     job_page = client.get(f"/jobs/{job_id}").text
-    assert "Rate diff computing" in job_page
-    assert "Rate diff is still computing" in job_page
+    assert "Approval is blocked" in job_page
+    assert f"/jobs/{job_id}/review" in job_page
+    review = client.get(f"/jobs/{job_id}/review").text
+    assert "Rate diff is still computing" in review
+    assert 'name="deck_type"' not in review
     diff_page = client.get(f"/jobs/{job_id}/diff").text
     assert "Rate diff computing" in diff_page and "1500" in diff_page
 
@@ -244,9 +252,8 @@ def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
     refreshed = client.get(f"/jobs/{job_id}/partial/status?diff_state=running")
     assert refreshed.status_code == 200
     assert "HX-Refresh" not in refreshed.headers
-    assert 'hx-swap-oob="outerHTML"' in refreshed.text
-    assert 'id="job-actions"' in refreshed.text
-    assert 'id="job-status-badge"' in refreshed.text
+    assert 'id="next-task" hx-swap-oob="outerHTML"' in refreshed.text
+    assert 'id="job-status-badge" hx-swap-oob="outerHTML"' in refreshed.text
     assert "hx-trigger" not in refreshed.text
 
     stopped = client.get(f"/jobs/{job_id}/partial/status?diff_state=computed")
@@ -291,9 +298,9 @@ def test_understood_save_shows_notice_and_preserves_invalid_values(client, tmp_p
         "csrf_token": token, "trunk_id": "87", "effective_date": "2027-01-01",
         "billing_cycle": "12/6", "confirm_billing_cycle": "1"})
     assert saved.status_code == 303
-    assert saved.headers["location"] == f"/jobs/{job_id}/understood?notice=understood_kept"
+    assert saved.headers["location"].endswith("?notice=inputs_unchanged")
     page = client.get(saved.headers["location"]).text
-    assert "Saved — fields unchanged; preview and diff kept." in page
+    assert "Saved — inputs are unchanged." in page
 
 
 def test_page_status_poll_swaps_actions_without_full_refresh(client):
@@ -310,11 +317,10 @@ def test_page_status_poll_swaps_actions_without_full_refresh(client):
     changed = client.get(f"/jobs/{job_id}/partial/status?page_status=scheduled")
     assert changed.status_code == 200
     assert "HX-Refresh" not in changed.headers
-    assert 'hx-swap-oob="outerHTML"' in changed.text
-    assert 'id="job-actions"' in changed.text
-    assert 'id="job-status-badge"' in changed.text
+    assert 'id="next-task" hx-swap-oob="outerHTML"' in changed.text
+    assert 'id="job-status-badge" hx-swap-oob="outerHTML"' in changed.text
     assert 'id="approve"' not in changed.text
-    assert 'id="rollback"' in changed.text
+    assert f"/jobs/{job_id}/rollback" in changed.text
     assert "hx-trigger" not in changed.text
 
     stable = client.get(f"/jobs/{job_id}/partial/status?page_status=active")
@@ -332,12 +338,13 @@ def test_ready_job_page_order_collapses_edit_form_and_puts_facts_last(client, tm
     html = client.get(f"/jobs/{job_id}/understood").text
 
     assert 'id="job-status"' in html
-    assert html.index('id="approve"') < html.index('<nav class="tabs"')
+    assert 'id="approve"' not in html
+    assert html.index('id="next-task"') < html.index('<nav class="tabs"')
     assert html.index('<nav class="tabs"') < html.index('id="job-facts"')
     assert '<details class="edit-details">' in html
     assert "Edit fields (optional" in html
-    assert "Save fields" in html
-    assert "saving fields does not approve" in html
+    assert "Save inputs" in html
+    assert "does not approve" in html
 
 
 def test_status_change_removes_stale_approve_panel_with_oob_swap(client, tmp_path):
@@ -350,7 +357,7 @@ def test_status_change_removes_stale_approve_panel_with_oob_swap(client, tmp_pat
 
     assert response.status_code == 200
     assert "HX-Refresh" not in response.headers
-    assert 'id="job-actions" hx-swap-oob="outerHTML"' in response.text
+    assert 'id="next-task" hx-swap-oob="outerHTML"' in response.text
     assert 'id="job-status-badge" hx-swap-oob="outerHTML"' in response.text
     assert 'id="approve"' not in response.text
     assert 'hx-trigger="every 5s [canPoll()]"' in response.text

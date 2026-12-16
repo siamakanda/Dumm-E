@@ -5,6 +5,7 @@ change appends a ``job_events`` row so the audit trail is never an afterthought.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -13,11 +14,12 @@ from pathlib import Path
 import db
 
 STATUSES = (
-    "received", "needs_input", "ready_for_review", "approved", "uploaded", "scheduled",
-    "active", "failed", "rolled_back",
+    "draft", "received", "needs_input", "ready_for_review", "approved", "uploaded",
+    "scheduled", "active", "failed", "rolled_back",
 )
 
 ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
+    "draft": frozenset({"received", "failed"}),
     "received": frozenset({"needs_input", "ready_for_review", "failed"}),
     "needs_input": frozenset({"received", "failed"}),
     "ready_for_review": frozenset({"needs_input", "approved", "failed", "received"}),
@@ -82,6 +84,31 @@ def get_job(job_id: int, *, conn: sqlite3.Connection | None = None) -> dict | No
     with _conn(conn) as active:
         row = active.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         return dict(row) if row else None
+
+
+def inputs_hash(job: dict, files: list[dict]) -> str:
+    """Stable digest of the operator/source inputs that affect conversion."""
+    payload = {
+        "trunk_id": job.get("trunk_id"),
+        "effective_date": job.get("effective_date") or "",
+        "billing_cycle": job.get("billing_cycle") or "",
+        "column_map_json": job.get("column_map_json") or "",
+        "transforms_json": job.get("transforms_json") or "",
+        "files": sorted(str(item.get("sha256") or "")
+                        for item in files if item.get("role") == "original"),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def reprocess_needed(job: dict, files: list[dict]) -> bool:
+    """True when a processed job's saved inputs differ from what was processed."""
+    if job.get("status") != "ready_for_review":
+        return False
+    stored = job.get("processed_inputs_hash")
+    if not stored:
+        return bool(job.get("converted_row_count"))
+    return stored != inputs_hash(job, files)
 
 
 def list_jobs(*, status: str | None = None,
@@ -180,6 +207,7 @@ _MUTABLE_FIELDS = {
     "extracted_json", "deck_type", "requested_deck_name", "switch_deck_id",
     "previous_deck_id", "converted_row_count", "approved_by", "approved_at",
     "ai_used", "failure_reason", "column_map_json", "transforms_json",
+    "processed_inputs_hash",
 }
 
 
@@ -509,7 +537,7 @@ def query_events(*, job_id: int | None = None, actor: str | None = None,
 
 _ATTENTION_ORDER = (
     "CASE j.status"
-    " WHEN 'needs_input' THEN 0 WHEN 'failed' THEN 0"
+    " WHEN 'draft' THEN 0 WHEN 'needs_input' THEN 0 WHEN 'failed' THEN 0"
     " WHEN 'ready_for_review' THEN 1"
     " WHEN 'scheduled' THEN 2 WHEN 'uploaded' THEN 2"
     " ELSE 3 END"

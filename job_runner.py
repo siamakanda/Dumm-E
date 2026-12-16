@@ -111,10 +111,13 @@ def _process(job: dict, conn, *, now: str | None = None, progress=None) -> str:
         extracted = _extracted(originals, carrier_name, trunk_name, chosen_date,
                                date_source, used_cycle, cycle_source)
         jobs.replace_findings(job_id, findings, conn=conn)
-        jobs.update_job_fields(
+        updated = jobs.update_job_fields(
             job_id, conn=conn, effective_date=chosen_date, billing_cycle=used_cycle,
             extracted_json=extracted, converted_row_count=converted_rows,
             failure_reason=None)
+        processed_hash = jobs.inputs_hash(updated, originals)
+        jobs.update_job_fields(job_id, conn=conn,
+                               processed_inputs_hash=processed_hash)
         jobs.transition(
             job_id, "ready_for_review", action="processed", actor="system",
             details={"files": len(originals), "rows": converted_rows,

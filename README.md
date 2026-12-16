@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.2.0 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.3.0 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -553,6 +553,15 @@ available in the Sort selector. Polling stops once a job is stable, pauses while
 the tab is hidden, and updates status/action panels without reloading the page. Job pages show the
 current primary action above the tabs, keep job details collapsed at the bottom, and collapse the
 optional edit form on ready-for-review jobs so Approve is the clear primary action.
+
+Uploads are input-first: the Upload form collects trunk, optional effective date, optional billing
+cycle and files, then creates a `draft` job. The worker ignores drafts. Saving fields or mapping
+only stores inputs; it never starts conversion. Click **Start processing** on the Inputs page to
+queue conversion once; the rate diff runs once afterward. Later input edits mark the preview/diff
+stale and require an explicit **Reprocess deck** click before approval unlocks. The workflow uses
+dedicated task pages: **Inputs**, **Review** (the approval form appears only when nothing blocks
+it), **Schedule** and **Rollback**. The Review page shows blockers with fix links instead of
+disabled approve controls when approval is not available.
 
 ![Queue with a ready-for-review job](docs/screenshots/queue.png)
 ![Job review with approve panel](docs/screenshots/job-review.png)

@@ -1,4 +1,4 @@
-{% from "_macros.html" import status_badge, next_action %}
+{% from "_macros.html" import status_badge, next_action, next_action_href %}
 <tbody id="queue-rows" hx-get="{{ rows_url }}" hx-trigger="every 10s [canPoll()]"
        hx-swap="outerHTML" aria-live="polite" data-bg-poll="true">
 {% for job in rows %}
@@ -10,7 +10,7 @@
     <td>{{ job.trunk_name or "—" }}</td>
     <td>{{ job.effective_date or "—" }}</td>
     <td>{{ status_badge(job.status) }}</td>
-    <td><a href="/jobs/{{ job.id }}">{{ next_action(job.status) }}</a></td>
+    <td><a href="{{ next_action_href(job.id, job.status) }}">{{ next_action(job.status) }}</a></td>
   </tr>
 {% else %}
   <tr>

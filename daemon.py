@@ -304,6 +304,9 @@ def tick(portal_factory=Portal, now: str | None = None, diff_manager=None,
     now_moment = _parse_stamp(stamp)
     diff_jobs = []
     for job in jobs.list_jobs(status="ready_for_review"):
+        files = jobs.list_files(job["id"])
+        if jobs.reprocess_needed(job, files):
+            continue
         summary = jobs.get_diff_summary(job["id"])
         if summary is None or _diff_retry_due(summary, now_moment):
             diff_jobs.append(job)

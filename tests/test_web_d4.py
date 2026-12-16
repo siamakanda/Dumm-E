@@ -109,7 +109,7 @@ def _make_job(tmp_path, csv_text=GOOD_CSV, *, confirmed=1, diff_error=False,
 
 
 def _approve(client, job_id, *, deck_type="full", extra=None):
-    page = client.get(f"/jobs/{job_id}")
+    page = client.get(f"/jobs/{job_id}/review")
     data = {"csrf_token": _token(page.text)}
     if deck_type is not None:
         data["deck_type"] = deck_type
@@ -124,19 +124,24 @@ def _warning_ids(job_id):
 
 # --- approve panel ----------------------------------------------------------
 
-def test_approve_panel_renders_on_ready_job(client, tmp_path):
+def test_approve_panel_renders_on_review_page(client, tmp_path):
     job_id = _make_job(tmp_path)
     _login(client)
 
-    page = client.get(f"/jobs/{job_id}")
+    html = client.get(f"/jobs/{job_id}/review").text
 
-    html = page.text
     assert "Review &amp; approve" in html
     assert 'value="full"' in html and 'value="delta"' in html
     assert "Full replacement" in html and "Delta (partial changes)" in html
     assert "Create deck" in html and "BTCL TNT 01/01/2027" in html
-    assert "BTCL TNT TRUNK" in html and "2 rows, LRN billing ON" in html
+    assert "BTCL TNT TRUNK" in html
+    assert "2 rows, LRN billing ON" in html
     assert "Reject" in html
+
+    shell = client.get(f"/jobs/{job_id}").text
+    assert 'name="deck_type"' not in shell
+    assert 'name="ack_delta_full"' not in shell
+    assert f"/jobs/{job_id}/review" in shell
 
 
 def test_approve_panel_hidden_when_not_ready(client):
@@ -144,20 +149,26 @@ def test_approve_panel_hidden_when_not_ready(client):
     job_id = jobs.create_job(status="approved", trunk_id=87)
     _login(client)
 
-    html = client.get(f"/jobs/{job_id}").text
-
-    assert "Review &amp; approve" not in html
+    html = client.get(f"/jobs/{job_id}/review").text
+    assert "review-unavailable" in html
     assert 'name="deck_type"' not in html
 
+    shell = client.get(f"/jobs/{job_id}").text
+    assert 'name="deck_type"' not in shell
 
-def test_approve_blockers_are_shown(client, tmp_path):
+
+def test_approve_blockers_are_shown_without_form(client, tmp_path):
     job_id = _make_job(tmp_path, ERR_CSV)
     _login(client)
 
-    html = client.get(f"/jobs/{job_id}").text
+    html = client.get(f"/jobs/{job_id}/review").text
 
-    assert "Approval is blocked" in html
+    assert "Approval is not available" in html
     assert "Fix the validation errors" in html
+    assert 'name="deck_type"' not in html
+    assert 'name="ack_' not in html
+    assert 'id="approve"' not in html
+    assert f"/jobs/{job_id}/preview" in html
 
 
 # --- approve happy path -----------------------------------------------------
@@ -229,19 +240,33 @@ def test_approve_requires_every_warning_acknowledged(client, tmp_path):
     assert finding["acknowledged_by"] == "admin" and finding["acknowledged_at"]
 
 
-def test_approve_error_preserves_selected_deck_type_and_warning_checks(client, tmp_path):
-    job_id = _make_job(tmp_path, WARN_CSV, confirmed=0)
+def test_approve_error_preserves_selected_deck_type(client, tmp_path):
+    job_id = _make_job(tmp_path, WARN_CSV, confirmed=1)
     warning_ids = _warning_ids(job_id)
     assert warning_ids
     _login(client)
 
-    response = _approve(client, job_id, deck_type="delta",
-                        extra={f"ack_{warning_ids[0]}": "1"})
+    response = _approve(client, job_id, deck_type="delta")
 
     assert response.status_code == 400
-    assert "Confirm the billing cycle" in response.text
+    assert "Acknowledge all" in response.text
     assert re.search(r'name="deck_type" value="delta"[^>]*checked', response.text)
-    assert re.search(f'name="ack_{warning_ids[0]}" value="1"[^>]*checked', response.text)
+
+    assert "Review &amp; approve" in client.get(
+        f"/jobs/{job_id}/review").text
+
+
+def test_blocked_review_hides_approve_controls(client, tmp_path):
+    job_id = _make_job(tmp_path, confirmed=0)
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/review").text
+
+    assert "Approval is not available" in html
+    assert "Confirm the billing cycle" in html
+    assert 'name="deck_type"' not in html
+    assert 'name="ack_' not in html
+    assert 'id="approve"' not in html
 
 
 def test_approve_requires_billing_cycle_confirmation(client, tmp_path):
@@ -261,8 +286,9 @@ def test_approve_blocked_when_diff_is_unavailable(client, tmp_path):
     job_id = _make_job(tmp_path, diff_error=True)
     _login(client)
 
-    assert "Rate diff against the active deck is unavailable" in client.get(
-        f"/jobs/{job_id}").text
+    review = client.get(f"/jobs/{job_id}/review").text
+    assert "Rate diff against the active deck is unavailable" in review
+    assert 'name="deck_type"' not in review
     response = _approve(client, job_id)
     assert response.status_code == 400
     assert "unavailable" in response.text
@@ -290,7 +316,7 @@ def test_approve_requires_delta_warning_acknowledgement(client, tmp_path):
         {"prefix": "1201200", "change": "new", "new_inter": "0.001"}])
     _login(client)
 
-    page = client.get(f"/jobs/{job_id}")
+    page = client.get(f"/jobs/{job_id}/review")
     assert 'name="ack_delta_full"' in page.text
     blocked = _approve(client, job_id)
     assert blocked.status_code == 400

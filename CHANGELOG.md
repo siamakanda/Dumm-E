@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.3.0 — 2026-12-16
+
+### Input-first processing gate and dedicated task pages
+
+- **Collect inputs first:** Upload now captures trunk, effective date, billing cycle and files up
+  front and creates a `draft` job. The worker never processes drafts. Understood/Mapping saves store
+  inputs only; they no longer re-queue conversion or clear diffs.
+- **Explicit processing:** new `POST /jobs/{id}/process` and **Start processing** / **Reprocess
+  deck** actions. Migration 004 adds `processed_inputs_hash`; after conversion the worker stores
+  the input hash. Editing ready-job inputs sets `reprocess_needed`, blocks approval in the UI and
+  backend, and requires explicit Reprocess. `daemon.py` skips auto-diff for stale inputs.
+- **Dedicated task pages:** removed approve/schedule/rollback forms from the shared job shell. New
+  **Inputs**, **Review & approve** (`/jobs/{id}/review`), **Schedule** (`/jobs/{id}/schedule`) and
+  **Rollback** (`/jobs/{id}/rollback`) pages. When approval is blocked, Review shows only
+  blockers and fix links and hides the approval form/warnings/deck controls entirely.
+- **Queue links** now go straight to the relevant task page.
+- **Worker single-run:** saving inputs never starts worker work; conversion and diff run once after
+  Start/Reprocess.
+
+### Tests
+
+1249 tests passing; `ruff check .` clean.
+
 ## 3.2.0 — 2026-12-16
 
 ### Dashboard responsiveness, typing protection and page order

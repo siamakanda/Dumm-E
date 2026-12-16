@@ -26,8 +26,10 @@
         </tbody>
       </table>
     </div>
+  {% elif job.status == 'draft' %}
+    <p class="muted">Inputs collected. Nothing has been processed yet.</p>
   {% else %}
-    <p class="muted">Not processed yet &mdash; the worker will extract fields shortly.</p>
+    <p class="muted">Not processed yet.</p>
   {% endif %}
 </section>
 
@@ -45,8 +47,33 @@
   {% else %}
     <p class="muted">
       Fields are locked while the job is <strong>{{ job.status }}</strong>. Editing is available
-      only for received, needs-input, ready-for-review and failed jobs.
+      for draft, needs-input, ready-for-review and failed jobs.
     </p>
   {% endif %}
 </section>
+
+{% if job.status in ('draft', 'needs_input') or reprocess_needed %}
+<section class="card" id="start-processing">
+  <h2>{{ "Reprocess deck" if job.status == 'ready_for_review' else "Start processing" }}</h2>
+  <p class="muted">
+    Save any field changes first. Start processing converts the deck once, then the worker
+    computes the rate diff once in the background.
+  </p>
+  <form method="post" action="/jobs/{{ job.id }}/process" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">{{ "Reprocess deck" if job.status == 'ready_for_review' else "Start processing" }}</button>
+  </form>
+</section>
+{% endif %}
+
+{% if job.status == 'failed' %}
+<section class="card" id="retry-action">
+  <h2>Retry</h2>
+  <p class="muted">Retry starts processing again with the saved inputs.</p>
+  <form method="post" action="/jobs/{{ job.id }}/retry" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">Retry</button>
+  </form>
+</section>
+{% endif %}
 {% endblock %}

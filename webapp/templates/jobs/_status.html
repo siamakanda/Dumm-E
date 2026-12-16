@@ -36,6 +36,7 @@
   {% endif %}
 </section>
 {% if oob_actions %}
-{% include "jobs/_actions_oob.html" %}
+{% set oob = true %}
+{% include "jobs/_next_task.html" %}
 <span id="job-status-badge" hx-swap-oob="outerHTML">{{ status_badge(job.status) }}</span>
 {% endif %}
