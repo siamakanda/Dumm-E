@@ -264,3 +264,20 @@ answers to `DASHBOARD_PLAN.md` §12.
   unreferenced archive files and prunes empty dirs; references from `job_files` are protected.
 - **Restore guard:** `backup.live_writers` checks recent heartbeat and local `WEB_HOST:WEB_PORT`
   listener; restore refuses (after `--yes`) unless `--force`; tests isolate `WEB_PORT=0`.
+
+## 3.0.5 resilience — general 429 retry, cache signature/pre-warm, startup cleanup (2026-12-15)
+- **Portal 429:** `_request` handles 429 for retry-safe methods (attempts = RETRY_ATTEMPTS) with
+  shared `_retry_delay` (numeric Retry-After clamped by PORTAL_THROTTLE_MAX_WAIT_SECONDS or
+  exponential backoff); skipped for `session/login` (login outer loop owns it) and unsafe POSTs.
+- **Diff cache:** cache files are now dicts `{version:2, signature, rows}` (legacy list files
+  supported); signature from `get_deck` (id/name/type/mode/currency/enabled/lrn_billing/
+  effective_date/billing_cycle/rate_count/prefix_count/updated_at/modified_at). Validation
+  compares signature + rate_count; fallback `get_deck_row_count` when no metadata method.
+  `cache_converted_deck()` pre-warms rows from converted CSVs; `job_publisher._warm_cache` calls
+  it on resumed and normal post-upload verification success.
+- **Startup cleanup:** `run_forever` calls `cleanup_stale_worker_state()` before the loop:
+  deletes queued/running progress settings keys, reclaims running commands with stale_after=0,
+  logs `worker_started` structured event. Daemon threads are still daemon + 1s join; if killed
+  mid-flight, next startup clears their progress and jobs remain eligible (`received` /
+  `ready_for_review` with no summary) for resubmission.
+- **CI:** `.github/workflows/test.yml` confirmed present; manual dispatch + timeout added.

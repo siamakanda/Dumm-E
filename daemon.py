@@ -239,6 +239,20 @@ class DiffDispatcher:
         self._thread.join(timeout=1.0)
 
 
+def cleanup_stale_worker_state(now: str | None = None) -> dict:
+    """Clear progress marks left by a killed worker and reclaim its running commands."""
+    stamp = now or db.now_utc()
+    cleared = jobs.clear_in_progress_marks()
+    conn = db.connect()
+    try:
+        reclaimed = commands.reclaim_stale(stamp, stale_after_minutes=0, conn=conn)
+    finally:
+        conn.close()
+    worker_log.emit("worker_started", cleared_progress=cleared,
+                    reclaimed_commands=reclaimed)
+    return {"cleared_progress": cleared, "reclaimed_commands": reclaimed}
+
+
 def tick(portal_factory=Portal, now: str | None = None, diff_manager=None,
          conversion_manager=None) -> dict:
     """Run one worker iteration and return what happened (used by the loop and tests)."""
@@ -476,6 +490,7 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
     diff_session = PortalSession(portal_factory=portal_factory)
     dispatcher = DiffDispatcher(portal_factory=diff_session)
     conversion_manager = ConversionDispatcher()
+    cleanup_stale_worker_state()
     try:
         while not stop_event.is_set():
             stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")

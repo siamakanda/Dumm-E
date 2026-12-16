@@ -378,6 +378,26 @@ def get_job_progress(job_id: int, *,
     return item if isinstance(item, dict) else None
 
 
+def clear_in_progress_marks(*, conn: sqlite3.Connection | None = None) -> int:
+    """Remove queued/running job/diff progress records left by a stopped worker."""
+    with _conn(conn) as active, active:
+        rows = active.execute(
+            "SELECT key, value FROM settings"
+            " WHERE key LIKE 'job_progress:%' OR key LIKE 'diff_progress:%'").fetchall()
+        stale: list[str] = []
+        for row in rows:
+            key = row[0]
+            try:
+                data = json.loads(row[1])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("state") in ("queued", "running"):
+                stale.append(key)
+        for key in stale:
+            active.execute("DELETE FROM settings WHERE key=?", (key,))
+        return len(stale)
+
+
 def get_diff_progress(job_id: int, *,
                       conn: sqlite3.Connection | None = None) -> dict | None:
     with _conn(conn) as active:

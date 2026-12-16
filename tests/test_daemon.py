@@ -17,6 +17,7 @@ import directory
 import health
 import job_runner
 import jobs
+import worker_log
 
 
 class FakePortal:
@@ -383,6 +384,42 @@ def test_tick_uses_the_persistent_session_across_work_ticks():
     finally:
         session.close()
     assert factory.exits == 1
+
+
+def test_cleanup_stale_worker_state_clears_progress_and_reclaims_commands():
+    queued = jobs.create_job(status="received")
+    running = jobs.create_job(status="ready_for_review")
+    jobs.set_job_progress(queued, "queued", stage="queued")
+    jobs.set_job_progress(running, "running", stage="converting")
+    jobs.set_diff_progress(running, "running", rows=5)
+    jobs.set_diff_progress(queued, "computed", rows=1)
+    cmd_id = commands.enqueue("sync_trunks")
+    commands.claim_next(now="2026-12-15T10:00:00Z")
+
+    result = daemon.cleanup_stale_worker_state(now="2026-12-15T10:00:05Z")
+
+    assert result == {"cleared_progress": 3, "reclaimed_commands": 1}
+    assert jobs.get_job_progress(queued) is None
+    assert jobs.get_job_progress(running) is None
+    assert jobs.get_diff_progress(running) is None
+    assert jobs.get_diff_progress(queued)["state"] == "computed"
+    command = commands.get(cmd_id)
+    assert command["status"] == commands.PENDING
+    assert command["started_at"] is None
+    assert any(item["event"] == "worker_started" for item in worker_log.tail(5))
+
+
+def test_run_forever_cleans_stale_progress_on_startup():
+    class AlreadyStopped:
+        def is_set(self):
+            return True
+
+        def wait(self, _seconds):
+            return True
+
+    jobs.set_job_progress(1, "running", stage="converting")
+    daemon.run_forever(interval=0, stop=AlreadyStopped())
+    assert jobs.get_job_progress(1) is None
 
 
 def test_tick_publishes_an_approved_job(tmp_path):

@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `3.0.4` · **1205 tests passing**
+**Last updated:** 2026-12-15 · branch `main` · version `3.0.5` · **1212 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 12,959 lines across 61 Python files (+ webapp/ templates & static) |
-| Tests | 15,657 lines, 1205 tests, ~89 s |
+| Application | 13,094 lines across 61 Python files (+ webapp/ templates & static) |
+| Tests | 15,802 lines, 1212 tests, ~89 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -229,7 +229,8 @@ foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (
 13 more (→ 1060), D4 adds 31 more (→ 1091), D5 adds 22 more (→ 1113), D6 adds 25 more
 (→ 1138), D8 adds 35 more (→ 1173), the 3.0.1 diff rate-limit hotfix adds 7 more (→ 1180), and
 the 3.0.2 polish increment adds 11 more (→ 1191), the 3.0.3 gap-closure patch adds 5 more
-(→ 1196), and the 3.0.4 retention/conversion patch adds 9 more (→ 1205).
+(→ 1196), the 3.0.4 retention/conversion patch adds 9 more (→ 1205), and the 3.0.5 resilience
+patch adds 7 more (→ 1212).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -576,6 +577,27 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   progress/tick drain, conversion-progress UI, restore heartbeat/web-port/CLI `--force` guard,
   pre-restore rotation, worker.jsonl rotation, retention plan/dry-run/apply + CLI.
 - **Version:** 3.0.4 (`ui.py`, CHANGELOG, README).
+
+### 2.23 Resilience 3.0.5 — general 429 retry, cache signature/pre-warm, startup cleanup (2026-12-15)
+
+- **General 429 retries:** `Portal._request` retries `429` on safe methods using numeric
+  `Retry-After` (capped) or bounded exponential backoff (`PORTAL_THROTTLE_BACKOFF_SECONDS=2`,
+  `PORTAL_THROTTLE_MAX_WAIT_SECONDS=10`, `RETRY_ATTEMPTS=3`); unsafe POSTs untouched; login keeps
+  its own config/backoff.
+- **Cache hardening + pre-warm:** disk cache v2 stores deck signature (`get_deck` fields incl.
+  rate_count/prefix_count/updated_at/name etc) and invalidates on signature change or count
+  mismatch; legacy list caches still load. `diff_runner.cache_converted_deck` + `job_publisher`
+  pre-warm the new deck id cache from converted CSV rows after upload verification/resume, so
+  diffs after activation avoid the paced fetch.
+- **Startup cleanup:** `daemon.cleanup_stale_worker_state` clears queued/running progress marks
+  (`job_progress:*`, `diff_progress:*`), reclaims running commands immediately, and emits
+  `worker_started`; called once from `run_forever`.
+- **CI:** workflow already existed (Ubuntu/Windows × Python 3.11/3.13, Ruff + pytest); added
+  manual `workflow_dispatch` and 15-minute job timeout.
+- **Tests (+7: 1205 → 1212):** 429 retry/backoff + unsafe POST untouched, cache-converted
+  pre-warm, signature invalidation, publisher cache warm assertion, startup cleanup and
+  run_forever cleanup.
+- **Version:** 3.0.5 (`ui.py`, CHANGELOG, README).
 
 ## 3. What is left
 

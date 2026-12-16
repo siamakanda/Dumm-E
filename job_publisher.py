@@ -9,6 +9,7 @@ from pathlib import Path
 
 import approvals
 import db
+import diff_runner
 import directory
 import jobs
 import notify
@@ -97,6 +98,7 @@ def _publish(portal, job: dict, conn) -> str:
 
     stored = _deck_rows(portal, deck_id)
     if resumed and stored is not None and stored == expected:
+        _warm_cache(portal, deck_id, converted)
         jobs.transition(job_id, "uploaded", action="uploaded", actor="system",
                         details={"deck_id": deck_id, "rows": expected, "resumed": True},
                         conn=conn)
@@ -132,10 +134,19 @@ def _publish(portal, job: dict, conn) -> str:
             job_id,
             f"deck #{deck_id} holds {stored:,} rate(s) but {expected:,} were expected", conn)
 
+    _warm_cache(portal, deck_id, converted)
     jobs.transition(job_id, "uploaded", action="uploaded", actor="system",
                     details={"deck_id": deck_id, "rows": imported_total,
                              "files": len(converted)}, conn=conn)
     return "uploaded"
+
+
+def _warm_cache(portal, deck_id: int, converted: list[dict]) -> None:
+    try:
+        diff_runner.cache_converted_deck(
+            int(deck_id), [item["path"] for item in converted], portal=portal)
+    except Exception:  # noqa: BLE001 - cache warming is best-effort
+        pass
 
 
 def _expected_rows(job: dict, converted: list[dict]) -> int:

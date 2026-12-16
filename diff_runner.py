@@ -22,7 +22,10 @@ import jobs
 
 RATE_COLUMNS = ("inter_rate", "intra_rate", "indeterminate_rate")
 TERM_COLUMNS = ("connect_fee", "init_duration", "increment", "grace_time")
-_ROWS_CACHE: dict[tuple[str, int], tuple[float, list[dict]]] = {}
+_SIGNATURE_FIELDS = ("id", "name", "type", "mode", "currency", "enabled", "lrn_billing",
+                     "effective_date", "billing_cycle", "rate_count", "prefix_count",
+                     "updated_at", "modified_at")
+_ROWS_CACHE: dict[tuple[str, int], tuple[float, list[dict], dict | None]] = {}
 
 
 def clear_cache() -> None:
@@ -35,7 +38,8 @@ def _cache_path(base_url: str, deck_id: int) -> Path:
     return Path(config.DIFF_CACHE_DIR) / f"rows-{digest}.json.gz"
 
 
-def _read_disk_cache(path: Path, ttl: int, now: float) -> tuple[float, list[dict]] | None:
+def _read_disk_cache(path: Path, ttl: int,
+                     now: float) -> tuple[float, list[dict], dict | None] | None:
     try:
         stat = path.stat()
     except OSError:
@@ -49,18 +53,23 @@ def _read_disk_cache(path: Path, ttl: int, now: float) -> tuple[float, list[dict
     except (OSError, ValueError, EOFError):
         path.unlink(missing_ok=True)
         return None
-    if not isinstance(data, list):
+    if isinstance(data, list):
+        return stat.st_mtime, data, None
+    if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
         path.unlink(missing_ok=True)
         return None
-    return stat.st_mtime, data
+    signature = data.get("signature") if isinstance(data.get("signature"), dict) else None
+    return stat.st_mtime, data["rows"], signature
 
 
-def _write_disk_cache(path: Path, rows: list[dict]) -> None:
+def _write_disk_cache(path: Path, rows: list[dict],
+                      signature: dict | None = None) -> None:
     temporary = path.with_name(path.name + ".tmp")
+    payload = {"version": 2, "signature": signature, "rows": rows}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(temporary, "wt", encoding="utf-8") as handle:
-            json.dump(rows, handle, separators=(",", ":"))
+            json.dump(payload, handle, separators=(",", ":"))
         os.replace(temporary, path)
     except OSError:
         temporary.unlink(missing_ok=True)
@@ -81,8 +90,35 @@ def _prune_disk_cache(directory: Path, ttl: int, now: float) -> None:
             pass
 
 
-def _cache_matches_deck(portal, deck_id: int, rows: list[dict]) -> bool:
-    """Invalidate a snapshot when the switch reports a different rate count for the deck."""
+def _deck_signature(portal, deck_id: int) -> dict | None:
+    getter = getattr(portal, "get_deck", None)
+    if not callable(getter):
+        return None
+    try:
+        deck = getter(deck_id)
+    except Exception:  # noqa: BLE001 - a cheap metadata check must not break the diff
+        return None
+    if not isinstance(deck, dict):
+        return None
+    signature = {key: deck.get(key) for key in _SIGNATURE_FIELDS if key in deck}
+    return signature or None
+
+
+def _cache_matches_deck(portal, deck_id: int, rows: list[dict],
+                        signature: dict | None = None) -> bool:
+    """Invalidate a snapshot when deck metadata (count/updated/etc) changed or count differs."""
+    current = _deck_signature(portal, deck_id)
+    if signature is not None and current is not None:
+        if current != signature:
+            return False
+        rate_count = current.get("rate_count")
+        if rate_count is not None:
+            try:
+                if int(rate_count) != len(rows):
+                    return False
+            except (TypeError, ValueError):
+                pass
+        return True
     getter = getattr(portal, "get_deck_row_count", None)
     if not callable(getter):
         return True
@@ -113,9 +149,9 @@ def _active_rows(portal, deck_id: int, *, on_progress=None) -> list[dict]:
             return cached[1]
         disk = _read_disk_cache(path, ttl, now)
         if disk is not None:
-            mtime, rows = disk
-            if _cache_matches_deck(portal, deck_id, rows):
-                _ROWS_CACHE[key] = (mtime, rows)
+            mtime, rows, signature = disk
+            if _cache_matches_deck(portal, deck_id, rows, signature):
+                _ROWS_CACHE[key] = (mtime, rows, signature)
                 return rows
             path.unlink(missing_ok=True)
     if on_progress is not None and _supports_progress(portal):
@@ -124,10 +160,45 @@ def _active_rows(portal, deck_id: int, *, on_progress=None) -> list[dict]:
         rows = portal.get_deck_rows(deck_id)
     if ttl > 0 and rows is not None:
         rows_list = list(rows)
-        _ROWS_CACHE[key] = (now, rows_list)
-        _write_disk_cache(path, rows_list)
+        signature = _deck_signature(portal, deck_id)
+        _ROWS_CACHE[key] = (now, rows_list, signature)
+        _write_disk_cache(path, rows_list, signature)
         _prune_disk_cache(path.parent, ttl, now)
     return rows
+
+
+def cache_converted_deck(deck_id: int, converted_paths, *, portal=None) -> int:
+    """Pre-warm the active-deck cache for a newly uploaded deck from its converted CSV(s)."""
+    rows: list[dict] = []
+    for path in converted_paths or ():
+        try:
+            with open(path, encoding="utf-8", newline="") as handle:
+                for row in csv.DictReader(handle):
+                    prefix = str(row.get("prefix") or "").strip()
+                    if not prefix:
+                        continue
+                    rows.append({
+                        "prefix": prefix,
+                        **{column: ("" if row.get(column) is None
+                                    else str(row.get(column)).strip())
+                           for column in (*RATE_COLUMNS, *TERM_COLUMNS)},
+                    })
+        except OSError:
+            continue
+    if not rows:
+        return 0
+    ttl = int(config.DIFF_CACHE_SECONDS)
+    if ttl <= 0:
+        return len(rows)
+    base_url = str(getattr(config, "BASE_URL", ""))
+    now = time.time()
+    signature = _deck_signature(portal, deck_id) if portal is not None else None
+    key = (base_url, int(deck_id))
+    _ROWS_CACHE[key] = (now, rows, signature)
+    path = _cache_path(base_url, deck_id)
+    _write_disk_cache(path, rows, signature)
+    _prune_disk_cache(path.parent, ttl, now)
+    return len(rows)
 
 
 def _supports_progress(portal) -> bool:

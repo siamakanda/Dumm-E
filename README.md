@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.0.4 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.0.5 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -434,6 +434,12 @@ resets it without reconverting. Confirmation-only edits on Understood — or con
 mapping on a ready job — keep the preview and diff instead of re-queueing. The worker reuses one
 portal session across ticks (re-login on 401) and retries a throttled 429 sign-in with bounded
 backoff (`PORTAL_LOGIN_ATTEMPTS`, `PORTAL_LOGIN_BACKOFF_SECONDS`, `PORTAL_LOGIN_MAX_WAIT_SECONDS`).
+Other retry-safe portal calls (GET/PATCH/DELETE) retry `429` with `Retry-After`/bounded backoff
+(`PORTAL_THROTTLE_BACKOFF_SECONDS`, `PORTAL_THROTTLE_MAX_WAIT_SECONDS`). The active-deck cache
+validates deck metadata (signature) as well as row count, and a newly uploaded deck's rows are
+pre-warmed from its converted CSV(s) at publish time so the first diff after activation is fast.
+On worker startup any queued/running conversion/diff progress marks are cleared and previously
+running commands are reclaimed for the next tick.
 
 Nightly backups use SQLite's online backup API. Install the example user timer and test a restore:
 

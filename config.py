@@ -22,6 +22,9 @@ PASSWORD = os.getenv("PORTAL_PASSWORD", "")
 PORTAL_LOGIN_ATTEMPTS = int(os.getenv("PORTAL_LOGIN_ATTEMPTS", "3"))
 PORTAL_LOGIN_BACKOFF_SECONDS = float(os.getenv("PORTAL_LOGIN_BACKOFF_SECONDS", "2"))
 PORTAL_LOGIN_MAX_WAIT_SECONDS = float(os.getenv("PORTAL_LOGIN_MAX_WAIT_SECONDS", "10"))
+# 429 throttling on other retry-safe portal calls (GET/PATCH/DELETE etc; up to RETRY_ATTEMPTS).
+PORTAL_THROTTLE_BACKOFF_SECONDS = float(os.getenv("PORTAL_THROTTLE_BACKOFF_SECONDS", "2"))
+PORTAL_THROTTLE_MAX_WAIT_SECONDS = float(os.getenv("PORTAL_THROTTLE_MAX_WAIT_SECONDS", "10"))
 
 # ---- conversion defaults (AGENTS.md section 3) ---------------------------
 # ISO is what the switch's template CSV and upload form use.

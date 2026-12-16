@@ -77,6 +77,14 @@ class Portal:
                     self.login()
                     return self._request(method, path, retry=retry, _reauth=False,
                                          timeout=timeout, **kwargs)
+                if (response.status_code == 429 and attempt < attempts - 1
+                        and path.lstrip("/") != "session/login"):
+                    time.sleep(self._retry_delay(
+                        response, attempt,
+                        backoff=float(config.PORTAL_THROTTLE_BACKOFF_SECONDS),
+                        max_wait=float(config.PORTAL_THROTTLE_MAX_WAIT_SECONDS)))
+                    last_error = None
+                    continue
                 if response.status_code not in self.RETRY_STATUS:
                     return response
                 last_error = None
@@ -109,7 +117,14 @@ class Portal:
     @staticmethod
     def _login_retry_delay(response, attempt: int) -> float:
         """Honour a numeric Retry-After when small, otherwise bounded exponential backoff."""
-        limit = max(0.0, float(config.PORTAL_LOGIN_MAX_WAIT_SECONDS))
+        return Portal._retry_delay(
+            response, attempt,
+            backoff=float(config.PORTAL_LOGIN_BACKOFF_SECONDS),
+            max_wait=float(config.PORTAL_LOGIN_MAX_WAIT_SECONDS))
+
+    @staticmethod
+    def _retry_delay(response, attempt: int, *, backoff: float, max_wait: float) -> float:
+        limit = max(0.0, float(max_wait))
         headers = getattr(response, "headers", {}) or {}
         retry_after = None
         try:
@@ -121,7 +136,7 @@ class Portal:
         if retry_after is not None and retry_after >= 0:
             delay = retry_after
         else:
-            delay = float(config.PORTAL_LOGIN_BACKOFF_SECONDS) * (2 ** attempt)
+            delay = float(backoff) * (2 ** attempt)
         return min(max(0.0, delay), limit)
 
     # ---- read ------------------------------------------------------------

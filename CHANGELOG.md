@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.0.5 — 2026-12-15
+
+### Improved
+
+- **General 429 throttling for safe portal calls:** `Portal._request` now retries `429` on
+  retry-safe methods (GET/PATCH/DELETE/PUT) using a capped numeric `Retry-After` or bounded
+  exponential backoff (`PORTAL_THROTTLE_BACKOFF_SECONDS=2`, `PORTAL_THROTTLE_MAX_WAIT_SECONDS=10`,
+  up to `RETRY_ATTEMPTS=3`). Unsafe POSTs are not retried; login keeps its own 429 backoff.
+- **Cache signature + pre-warm:** diff cache metadata now stores a deck signature from
+  `get_deck` (`rate_count`, `prefix_count`, `updated_at`/`modified_at`, name/billing fields when
+  present) and invalidates on any signature change (legacy list-format cache files still load).
+  After upload verification (or resume) `job_publisher` pre-warms the cache for the new deck id
+  from its converted CSV rows, so the first diff after activation avoids the paced fetch.
+- **Worker startup cleanup:** `daemon.cleanup_stale_worker_state()` runs once at `run_forever`
+  start: removes queued/running `job_progress:*`/`diff_progress:*` marks left by a killed worker,
+  reclaims its `running` commands immediately, and logs a `worker_started` structured event.
+- **CI:** existing GitHub Actions workflow (`.github/workflows/test.yml`, Ubuntu + Windows,
+  Python 3.11/3.13, Ruff + pytest) gained manual `workflow_dispatch` and a 15-minute job timeout.
+
+### Tests
+
+1212 tests passing; `ruff check .` clean.
+
 ## 3.0.4 — 2026-12-15
 
 ### Improved

@@ -204,6 +204,63 @@ def test_corrupt_disk_cache_is_ignored_and_refetched(tmp_path):
     assert portal.calls == 2
 
 
+def test_cache_converted_deck_warms_active_deck_rows(tmp_path):
+    source = _processed_job(tmp_path)
+    converted = [f["path"] for f in jobs.list_files(source) if f["role"] == "converted"]
+    diff_runner.cache_converted_deck(999, converted)
+
+    assert list(pathlib.Path(config.DIFF_CACHE_DIR).glob("rows-*.json.gz"))
+    target = _processed_job(tmp_path)
+
+    class WarmPortal(_Portal):
+        def __init__(self):
+            super().__init__(deck_id=999, rows=[])
+            self.calls = 0
+
+        def get_deck_rows(self, deck_id):
+            self.calls += 1
+            raise AssertionError("warm cache should avoid the active-deck fetch")
+
+    diff_runner.clear_cache()
+    portal = WarmPortal()
+    summary = diff_runner.compute_diff(portal, target)
+
+    assert portal.calls == 0
+    assert summary["counts"]["unchanged"] == 4
+
+
+def test_deck_signature_change_invalidates_cached_rows(tmp_path):
+    job_one = _processed_job(tmp_path)
+    job_two = _processed_job(tmp_path)
+
+    class DeckPortal(_Portal):
+        def __init__(self):
+            super().__init__(deck_id=7, rows=ACTIVE_ROWS)
+            self.calls = 0
+            self.updated = "v1"
+
+        def get_deck_rows(self, deck_id):
+            self.calls += 1
+            return super().get_deck_rows(deck_id)
+
+        def get_deck(self, deck_id):
+            return {"id": deck_id, "rate_count": len(self.rows),
+                    "updated_at": self.updated}
+
+    portal = DeckPortal()
+    diff_runner.compute_diff(portal, job_one)
+    assert portal.calls == 1
+    diff_runner.clear_cache()
+    portal.updated = "v2"
+
+    diff_runner.compute_diff(portal, job_two)
+    assert portal.calls == 2
+    diff_runner.clear_cache()
+
+    diff_runner.compute_diff(portal, job_two)
+    assert portal.calls == 2
+
+
 def test_compute_diff_reports_progress(tmp_path):
     job_id = _processed_job(tmp_path)
     portal = _Portal(deck_id=7, rows=ACTIVE_ROWS)

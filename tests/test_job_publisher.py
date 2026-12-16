@@ -115,6 +115,7 @@ def test_happy_path_creates_uploads_and_verifies(tmp_path):
     assert pathlib.Path(config.DECK_RESPONSES).read_text(encoding="utf-8").strip()
     ops = pathlib.Path(config.OPERATIONS_LOG).read_text(encoding="utf-8")
     assert "pending" in ops and "done" in ops
+    assert list(pathlib.Path(config.DIFF_CACHE_DIR).glob("rows-*.json.gz"))
 
 
 def test_existing_deck_name_is_a_collision(tmp_path):
