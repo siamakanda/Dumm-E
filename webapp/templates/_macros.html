@@ -3,11 +3,15 @@
 {%- endmacro %}
 
 {% macro next_action(status) -%}
-{%- if status == 'needs_input' -%}Fix what's missing
+{%- if status == 'received' -%}Processing&hellip;
+{%- elif status == 'needs_input' -%}Fix what's missing
 {%- elif status == 'ready_for_review' -%}Review &amp; approve
+{%- elif status == 'approved' -%}Publishing&hellip;
 {%- elif status == 'uploaded' -%}Schedule activation
 {%- elif status == 'scheduled' -%}View schedule
+{%- elif status == 'active' -%}View / rollback
 {%- elif status == 'failed' -%}Retry
+{%- elif status == 'rolled_back' -%}View
 {%- else -%}View{%- endif -%}
 {%- endmacro %}
 

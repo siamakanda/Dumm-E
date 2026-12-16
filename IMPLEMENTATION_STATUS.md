@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-16 · branch `main` · version `3.1.2` · **1230 tests passing**
+**Last updated:** 2026-12-16 · branch `main` · version `3.1.3` · **1235 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 13,935 lines across 63 Python files (+ webapp/ templates & static) |
-| Tests | 16,263 lines, 1230 tests, ~91 s |
+| Application | 13,999 lines across 63 Python files (+ webapp/ templates & static) |
+| Tests | 16,387 lines, 1235 tests, ~93 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -231,7 +231,8 @@ foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (
 the 3.0.2 polish increment adds 11 more (→ 1191), the 3.0.3 gap-closure patch adds 5 more
 (→ 1196), the 3.0.4 retention/conversion patch adds 9 more (→ 1205), the 3.0.5 resilience
 patch adds 7 more (→ 1212), 3.1.0 deck-retention/profiling adds 10 more (→ 1222), 3.1.1
-export-first active-deck fetch adds 2 more (→ 1224), and 3.1.2 UI smoothing adds 6 more (→ 1230).
+export-first active-deck fetch adds 2 more (→ 1224), 3.1.2 UI smoothing adds 6 more (→ 1230),
+and 3.1.3 loading/activity indicators add 5 more (→ 1235).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -653,6 +654,23 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   notice/preserved invalid values, page_status refresh, approve preserved choices, schedule
   preserved date/time; JS/CSS guard assertions.
 - **Version:** 3.1.2 (`ui.py`, CHANGELOG, README).
+
+### 2.27 Loading/background activity indicators 3.1.3 (2026-12-16)
+
+- **Global top progress bar:** `base.html` `#top-progress` + `#global-status`; `app.js`
+  `startProgress`/`stopProgress` on form submits and user-initiated HTMX requests, skipping
+  `[data-bg-poll]` background polls; CSS top-progress/sr-only/dot-spin/progress styles and
+  reduced-motion compatibility.
+- **Live worker activity pill:** `health.background_activity()` aggregates running/queued
+  conversion and diff progress, commands, received/approved job counts and heartbeat state;
+  `webapp/deps.py` adds activity to every render; `/partial/activity` returns `_activity.html`
+  (3s poll, spinner dot, busy/idle/Worker down); base header includes it.
+- **Job/queue progress visuals:** `_status.html` uses native `<progress>` for conversion
+  (value/max) and diff (indeterminate); `_macros.next_action` shows Processing…/Publishing…;
+  approve blockers link to Diff; `_status.html` and queue rows marked `data-bg-poll`.
+- **Tests (+5: 1230 → 1235):** `test_activity.py` (labels for conversion/diff/command/received/
+  approved/idle/down, auth-protected partial, page loading markup/progress); JS/CSS assertions.
+- **Version:** 3.1.3 (`ui.py`, CHANGELOG, README).
 
 ## 3. What is left
 

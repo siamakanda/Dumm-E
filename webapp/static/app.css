@@ -107,6 +107,56 @@ button:disabled, input[type="submit"]:disabled {
   cursor: not-allowed;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.top-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 0;
+  z-index: 300;
+  background: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  transition: width 0.25s ease, opacity 0.25s ease;
+}
+.top-progress.active { width: 80%; opacity: 1; }
+.top-progress.done { width: 100%; opacity: 0; }
+
+.pill.activity-busy { color: var(--info); border-color: var(--info); }
+.pill.activity-fail { color: var(--danger); border-color: var(--danger); }
+.dot-spin {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: dot-pulse 1s ease-in-out infinite;
+}
+@keyframes dot-pulse {
+  0%, 100% { opacity: 0.25; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+progress {
+  width: 100%;
+  max-width: 420px;
+  height: 10px;
+  accent-color: var(--accent);
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);

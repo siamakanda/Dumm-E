@@ -1,4 +1,5 @@
 <section id="job-status" class="card status-panel"
+         data-bg-poll="true"
          hx-get="/jobs/{{ job.id }}/partial/status?page_status={{ job.status }}{% if diff_progress %}&amp;diff_state={{ diff_progress.state }}{% endif %}"
          hx-trigger="every 5s" hx-swap="outerHTML" aria-live="polite">
   <h2>Progress</h2>
@@ -11,14 +12,22 @@
     <p role="status" class="muted">
       Converting deck{% if job_progress and job_progress.total %}: file
       {{ job_progress.position or 0 }} of {{ job_progress.total }}{% if job_progress.stage %} ({{ job_progress.stage }}){% endif %}{% endif %}
-      &mdash; workers stay responsive while this runs.
+      &mdash; this page updates automatically; no need to resubmit.
     </p>
+    {% if job_progress and job_progress.total %}
+      <progress max="{{ job_progress.total }}" value="{{ job_progress.position or 0 }}"
+                aria-label="Deck conversion progress"></progress>
+    {% else %}
+      <progress aria-label="Deck conversion in progress"></progress>
+    {% endif %}
   {% endif %}
   {% if diff_pending %}
     <p role="status" class="muted">
       Rate diff computing{% if diff_progress and diff_progress.rows %}: {{ diff_progress.rows }}
-      active-deck row(s) read{% endif %} &mdash; approval unlocks when it finishes.
+      active-deck row(s) read{% endif %} &mdash; approval unlocks when it finishes; this page
+      refreshes itself.
     </p>
+    <progress aria-label="Rate diff in progress"></progress>
   {% endif %}
   {% if job.failure_reason %}
     <p role="alert" class="error">{{ job.failure_reason }}</p>

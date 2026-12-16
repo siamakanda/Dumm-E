@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.1.2 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.1.3 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -543,8 +543,13 @@ It runs as its own process on `127.0.0.1` behind nginx/TLS.
 Uploads convert and diffs compute in background threads; job pages refresh when the worker moves
 a job to a new status, lock edit forms once a job is no longer editable, show success notices
 after saves/actions, preserve form choices after validation errors, and guard against duplicate
-submits by disabling buttons while a request is in flight. The queue defaults to newest-first
-chronological order, with Oldest first and Needs attention first available in the Sort selector.
+submits by disabling buttons while a request is in flight. A thin top progress bar appears for
+user-initiated requests (background polls are excluded) and the header shows a live **worker
+activity pill** updated every 3s (`Converting job #…`, `Computing diff for job #…`,
+`Command sync_trunks (running)`, `Publishing…`, idle or Worker down). Job status panels use native
+`<progress>` bars and the queue marks in-progress rows `Processing…`/`Publishing…`. The queue
+defaults to newest-first chronological order, with Oldest first and Needs attention first
+available in the Sort selector.
 
 ![Queue with a ready-for-review job](docs/screenshots/queue.png)
 ![Job review with approve panel](docs/screenshots/job-review.png)

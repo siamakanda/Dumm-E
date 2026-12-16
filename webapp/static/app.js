@@ -1,11 +1,53 @@
 // Minimal client helpers (DASHBOARD_PLAN §8):
 // 1. surface HTMX request failures in the global alert banner;
 // 2. highlight the upload dropzone and accept dropped files.
-document.addEventListener("htmx:beforeRequest", function () {
+var progressTimer = null;
+
+function isBackgroundPoll(elt) {
+  return !!(elt && elt.closest && elt.closest("[data-bg-poll]"));
+}
+
+function startProgress() {
+  var bar = document.getElementById("top-progress");
+  var status = document.getElementById("global-status");
+  if (bar) {
+    window.clearTimeout(progressTimer);
+    bar.classList.remove("done");
+    bar.classList.add("active");
+    bar.setAttribute("aria-hidden", "false");
+  }
+  if (status) {
+    status.textContent = "Request in progress";
+  }
+}
+
+function stopProgress() {
+  var bar = document.getElementById("top-progress");
+  var status = document.getElementById("global-status");
+  if (bar) {
+    bar.classList.remove("active");
+    bar.classList.add("done");
+    bar.setAttribute("aria-hidden", "true");
+    progressTimer = window.setTimeout(function () {
+      bar.classList.remove("done");
+    }, 400);
+  }
+  if (status) {
+    status.textContent = "";
+  }
+}
+
+document.addEventListener("htmx:beforeRequest", function (event) {
   document.documentElement.classList.add("htmx-loading");
+  if (!isBackgroundPoll(event.detail && event.detail.elt)) {
+    startProgress();
+  }
 });
-document.addEventListener("htmx:afterRequest", function () {
+document.addEventListener("htmx:afterRequest", function (event) {
   document.documentElement.classList.remove("htmx-loading");
+  if (!isBackgroundPoll(event.detail && event.detail.elt)) {
+    stopProgress();
+  }
 });
 function focusAlert(scope) {
   var root = scope && scope.querySelector ? scope : document;
@@ -49,6 +91,7 @@ document.addEventListener("submit", function (event) {
     return;
   }
   form.dataset.submitting = "1";
+  startProgress();
   var buttons = Array.prototype.slice.call(
     form.querySelectorAll('button[type="submit"], input[type="submit"]'));
   buttons.forEach(function (btn) {
@@ -86,6 +129,7 @@ document.addEventListener("htmx:afterSwap", function (event) {
 });
 document.addEventListener("htmx:responseError", function (event) {
   resetBusyForms();
+  stopProgress();
   var target = document.getElementById("global-error");
   if (!target) {
     return;

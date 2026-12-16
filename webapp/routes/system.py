@@ -23,6 +23,11 @@ def root() -> RedirectResponse:
     return RedirectResponse("/system", status_code=303)
 
 
+@router.get("/partial/activity", response_class=HTMLResponse)
+def activity_partial(request: Request) -> HTMLResponse:
+    return render(request, "_activity.html", {"activity": health.background_activity()})
+
+
 @router.get("/system", response_class=HTMLResponse)
 def system_page(request: Request) -> HTMLResponse:
     level, message, age = health.worker_state()

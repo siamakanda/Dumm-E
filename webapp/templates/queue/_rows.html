@@ -1,6 +1,6 @@
 {% from "_macros.html" import status_badge, next_action %}
 <tbody id="queue-rows" hx-get="{{ rows_url }}" hx-trigger="every 10s"
-       hx-swap="outerHTML" aria-live="polite">
+       hx-swap="outerHTML" aria-live="polite" data-bg-poll="true">
 {% for job in rows %}
   <tr>
     <td class="mono"><a href="/jobs/{{ job.id }}">#{{ job.id }}</a></td>

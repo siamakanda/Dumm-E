@@ -1,0 +1,7 @@
+<span id="worker-activity"
+      class="pill activity-{{ activity.level }}"
+      role="status" aria-live="polite"
+      data-bg-poll="true"
+      hx-get="/partial/activity" hx-trigger="every 3s" hx-swap="outerHTML">
+  {% if activity.busy %}<span class="dot-spin" aria-hidden="true"></span> {% endif %}{{ activity.label }}
+</span>

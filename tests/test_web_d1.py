@@ -101,6 +101,7 @@ def test_queue_sort_modes_show_chronological_and_attention_orders(client):
     attention = client.get("/queue?sort=attention").text
     assert attention.index(f"#{needs}") < attention.index(f"#{ready}") < attention.index(
         f"#{received}")
+    assert "Processing&hellip;" in newest
 
     partial = client.get("/queue/partial/rows?sort=oldest")
     assert "sort=oldest" in partial.text

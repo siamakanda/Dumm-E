@@ -212,7 +212,9 @@ def test_skip_link_nav_state_color_scheme_and_responsive_css(client):
     assert "htmx:afterSwap" in js and "htmx:afterRequest" in js
     assert 'form.dataset.submitting === "1"' in js
     assert "Working..." in js and "pageshow" in js and "focusAlert" in js
+    assert "startProgress" in js and "stopProgress" in js and "isBackgroundPoll" in js
     assert ".notice" in css and 'button:disabled' in css
+    assert ".top-progress" in css and ".dot-spin" in css and "progress" in css
 
 
 def test_learning_page_marks_aliases_informational(client):

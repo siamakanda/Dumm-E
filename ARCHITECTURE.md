@@ -43,7 +43,7 @@ sitting and has its own test file.
 | `db.py` | Dashboard SQLite store: connects to the shared `data/dumm_e.db` (WAL, FK on) and applies numbered `migrations/*.sql` tracked in `schema_migrations` (coexists with `assignments.py`'s PRAGMA user_version). |
 | `jobs.py` | Job state machine: `ALLOWED_TRANSITIONS` table, `create_job`, `transition` (transactional update + `job_events` audit row), files and event helpers. |
 | `commands.py` | Web→worker command queue (`pending`→`running`→`done`/`failed`): atomic `claim_next`, `finish`, `reclaim_stale`. |
-| `health.py` | Worker heartbeat in `settings` (`write_heartbeat`/`heartbeat`), `worker_state` thresholds (ok <120 s, warn <300 s, fail), `system_info` for the System page. |
+| `health.py` | Worker heartbeat in `settings` (`write_heartbeat`/`heartbeat`), `worker_state` thresholds (ok <120 s, warn <300 s, fail), `background_activity` for the header activity pill, `system_info` for the System page. |
 | `daemon.py` | Continuous worker loop (`tick`, `run_forever`): heartbeat, received jobs (`job_runner`, background `ConversionDispatcher` with `job_progress`), rate diffs (`diff_runner`, background `DiffDispatcher` thread with `diff_progress`), approved jobs (`job_publisher`), due assignments via `worker.run_due`, command execution (`sync_trunks`, `rollback`), persistent `PortalSession` reuse (main loop + diff thread). |
 | `retention.py` | Conservative archive cleanup: plans/deletes old unreferenced files and older per-trunk local deck jobs under `ARCHIVE_DIR` (protected statuses + newest N kept), prunes empty dirs. |
 | `deck_retention.py` | Dumm-E-owned switch deck retention: ledger + job ownership mapping, assigned/scheduled/protected rules, newest N per trunk, dry-run plan and guarded apply. |
@@ -189,6 +189,7 @@ Details and sample payloads: `docs/Learnings.md`.
 | `test_retention.py` | archive cleanup plan/dry-run/apply + CLI |
 | `test_deck_retention.py` | Dumm-E switch deck plan/apply/protection/refusal + local per-trunk archive pruning |
 | `test_timing.py` | timing record/summarize/disable/rotate/portal endpoint normalization/CLI report |
+| `test_activity.py` | background activity labels (conversion/diff/command/idle/down), `/partial/activity` auth+fragment, loading/progress markup |
 | `test_notify.py` | Slack/Discord/webhook/Telegram payloads, secret redaction, best-effort error paths, rollback/publish hooks |
 | `test_missed_schedule.py` | 24h missed-schedule boundary, retry-time semantics, dashboard job return-to-uploaded, notice |
 | `test_worker_log.py` | JSONL emit/tail, malformed-line skipping, tick job/error/failure structured events |

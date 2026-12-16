@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.1.3 — 2026-12-16
+
+### UI loading/background feedback
+
+- **Top request progress bar:** a fixed 3px top bar and screen-reader live region appear during
+  form submissions and user-initiated HTMX requests, then finish/fade; background polls
+  (`data-bg-poll`) are skipped so the bar does not flash continuously. Respects reduced motion.
+- **Live worker-activity pill:** `health.background_activity()` summarizes active conversion/diff
+  progress settings, queued/running commands, received jobs and approved jobs; the header pill
+  polls `GET /partial/activity` every 3s and shows labels like
+  `Converting job #12 (1/2) · Computing diff for job #13 (400 rows) · Command sync_trunks (running)`,
+  `Worker idle`, or `Worker down` (with a spinner dot while busy).
+- **Visual job progress:** job status panels now include native `<progress>` bars (determinate
+  for conversion file progress, indeterminate for diffs) with explicit “updates automatically;
+  no need to resubmit” copy; queue Next action shows `Processing…`/`Publishing…`; diff blockers
+  link to the Diff tab.
+
+### Tests
+
+1235 tests passing; `ruff check .` clean.
+
 ## 3.1.2 — 2026-12-16
 
 ### Improved UI

@@ -12,6 +12,8 @@
   <script src="/static/app.js" defer></script>
 </head>
 <body hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
+  <div id="top-progress" class="top-progress" role="progressbar" aria-label="Loading" aria-hidden="true"></div>
+  <div id="global-status" class="sr-only" role="status" aria-live="polite"></div>
   <a class="skip-link" href="#main-content">Skip to content</a>
   <header class="topbar">
     <a class="brand" href="/system">Dumm-E</a>
@@ -25,7 +27,9 @@
         <a href="/system" {% if request.url.path.startswith('/system') %}aria-current="page"{% endif %}>System</a>
       </nav>
       <div class="topbar-right">
-        {% if worker %}
+        {% if activity %}
+          {% include "_activity.html" %}
+        {% elif worker %}
           <span class="pill {{ worker.level }}" role="status">{{ worker.label }}</span>
         {% endif %}
         <form method="post" action="/logout" class="logout">

@@ -48,6 +48,11 @@ def render(request: Request, name: str, context: dict | None = None,
         except Exception:  # noqa: BLE001 - the shell must render even if the DB is broken
             ctx["worker"] = {"level": "fail", "message": "Cannot read worker heartbeat",
                              "age": None, "label": worker_badge("fail")}
+        try:
+            ctx["activity"] = health.background_activity()
+        except Exception:  # noqa: BLE001
+            ctx["activity"] = {"busy": False, "level": "fail", "label": "Worker unknown",
+                               "items": [], "worker_level": "fail", "message": ""}
     ctx.update(context or {})
     return templates.TemplateResponse(
         request=request, name=name, context=ctx, status_code=status_code)

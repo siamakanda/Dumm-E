@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import shutil
 import sqlite3
 from contextlib import contextmanager
@@ -57,6 +58,59 @@ def worker_state(now: str | None = None, *,
     if age < config.HEARTBEAT_WARN_SECONDS:
         return "warn", f"Heartbeat stale ({age}s ago)", age
     return "fail", f"Worker down (last heartbeat {age}s ago)", age
+
+
+def background_activity(now: str | None = None, *,
+                        conn: sqlite3.Connection | None = None) -> dict:
+    """Human-readable worker/background activity for the header activity pill."""
+    with _conn(conn) as active:
+        level, message, age = worker_state(now, conn=active)
+        items: list[str] = []
+        try:
+            rows = active.execute(
+                "SELECT key, value FROM settings"
+                " WHERE key LIKE 'job_progress:%' OR key LIKE 'diff_progress:%'").fetchall()
+            for row in rows:
+                try:
+                    data = json.loads(row[1])
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(data, dict) or data.get("state") not in ("queued", "running"):
+                    continue
+                job_id = str(row[0]).split(":", 1)[-1]
+                if str(row[0]).startswith("job_progress:"):
+                    position, total = data.get("position"), data.get("total")
+                    progress = f" ({position or 0}/{total})" if total else ""
+                    items.append(f"Converting job #{job_id}{progress}")
+                else:
+                    rows_read = data.get("rows")
+                    extra = f" ({rows_read} rows)" if rows_read else ""
+                    items.append(f"Computing diff for job #{job_id}{extra}")
+            cmd_rows = active.execute(
+                "SELECT kind, status, COUNT(*) AS n FROM commands"
+                " WHERE status IN ('pending', 'running') GROUP BY kind, status").fetchall()
+            for row in cmd_rows:
+                state = "running" if row["status"] == "running" else "queued"
+                count = int(row["n"] or 0)
+                label = row["kind"] + (f" x{count}" if count > 1 else "")
+                items.append(f"Command {label} ({state})")
+            received = int(active.execute(
+                "SELECT COUNT(*) FROM jobs WHERE status='received'").fetchone()[0] or 0)
+            if received and not any(item.startswith("Converting") for item in items):
+                items.append(f"Processing {received} received job(s)")
+            pending_uploads = int(active.execute(
+                "SELECT COUNT(*) FROM jobs WHERE status='approved'").fetchone()[0] or 0)
+            if pending_uploads and not any(item.startswith("Publishing") for item in items):
+                items.append(f"Publishing {pending_uploads} approved job(s)")
+        except sqlite3.Error:
+            pass
+    if level == "fail":
+        return {"busy": False, "level": "fail", "label": "Worker down",
+                "items": [], "worker_level": level, "message": message}
+    busy = bool(items)
+    label = " · ".join(items) if items else "Worker idle"
+    return {"busy": busy, "level": "busy" if busy else "ok", "label": label,
+            "items": items, "worker_level": level, "message": message}
 
 
 def system_info(*, conn: sqlite3.Connection | None = None) -> dict:

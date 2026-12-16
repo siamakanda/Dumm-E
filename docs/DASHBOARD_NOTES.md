@@ -312,3 +312,14 @@ answers to `DASHBOARD_PLAN.md` §12.
 - **Live refresh:** status poll includes `page_status`; a status change sends `HX-Refresh` to
   reload the full page once so panels disappear/update. Existing diff refresh preserved.
 - **CSS/JS:** `.notice` banner + disabled button styles; no inline scripts/styles.
+
+## 3.1.3 — loading/background activity indicators (2026-12-16)
+- **Top progress bar:** fixed 3px `#top-progress` + `.sr-only #global-status`; normal form
+  submissions and non-background HTMX requests show it; `[data-bg-poll]` (job status, queue rows,
+  activity pill) excluded; resets on error/pageshow.
+- **Activity pill:** `health.background_activity` reads settings progress (`job_progress`,
+  `diff_progress` queued/running), commands pending/running, received/approved job counts and
+  worker heartbeat; `_activity.html` polls `/partial/activity` every 3s and shows spinner +
+  labels or Worker idle/down.
+- **Native progress bars:** job status panel has `<progress>` for conversion (value/max) and
+  indeterminate for diff, with auto-update copy; queue next-action labels in-progress statuses.
