@@ -1,5 +1,8 @@
 {% extends "jobs/base.html" %}
 {% block tab_content %}
+<p class="muted">
+  <a href="/jobs/{{ job.id }}/schedule">Refresh status</a>
+</p>
 {% if job.status in ('uploaded', 'scheduled') %}
   {% include "jobs/_schedule.html" %}
 {% else %}

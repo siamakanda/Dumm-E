@@ -542,6 +542,55 @@ def job_process(request: Request, job_id: int) -> HTMLResponse:
     return _job_redirect(job_id, suffix="/understood", notice=notice)
 
 
+@router.post("/jobs/{job_id}/discard", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+def job_discard(request: Request, job_id: int,
+                confirm_discard: str = Form("")) -> HTMLResponse:
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if job["status"] != "draft":
+            raise HTTPException(
+                status_code=409,
+                detail=f"job is {job['status']} and cannot be discarded")
+        confirmed = str(confirm_discard or "").strip().lower() in (
+            "1", "on", "true", "yes")
+        if not confirmed:
+            return _render_understood(
+                request, job_id,
+                errors=["Tick the confirmation box to discard this draft."],
+                status_code=400)
+        archive_root = Path(config.ARCHIVE_DIR).resolve()
+        delete_paths: list[Path] = []
+        for item in jobs.list_files(job_id, conn=conn):
+            if item.get("role") != "original":
+                continue
+            raw = str(item["path"])
+            path = Path(raw)
+            try:
+                path.resolve().relative_to(archive_root)
+            except (OSError, ValueError):
+                continue
+            other = conn.execute(
+                "SELECT 1 FROM job_files WHERE path=? AND job_id<>? LIMIT 1",
+                (raw, job_id)).fetchone()
+            if other is None:
+                delete_paths.append(path)
+        with conn:
+            conn.execute("DELETE FROM job_events WHERE job_id=?", (job_id,))
+            conn.execute("DELETE FROM settings WHERE key IN (?, ?)",
+                         (f"job_progress:{job_id}", f"diff_progress:{job_id}"))
+            conn.execute("DELETE FROM jobs WHERE id=?", (job_id,))
+        for path in delete_paths:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    finally:
+        conn.close()
+    return RedirectResponse("/queue?notice=draft_discarded", status_code=303)
+
+
 @router.post("/jobs/{job_id}/approve", response_class=HTMLResponse,
              dependencies=[Depends(csrf_protect)])
 async def job_approve(request: Request, job_id: int,
@@ -899,7 +948,7 @@ def job_schedule(request: Request, job_id: int, activate_date: str = Form(""),
                            from_status="scheduled", to_status="scheduled", conn=conn)
     finally:
         conn.close()
-    return _job_redirect(job_id, notice="scheduled")
+    return _job_redirect(job_id, suffix="/schedule", notice="scheduled")
 
 
 @router.post("/jobs/{job_id}/schedule/cancel",
@@ -1191,7 +1240,11 @@ def job_status_partial(request: Request, job_id: int) -> HTMLResponse:
         full = _context(job_id, active_tab="understood")
         full["oob_actions"] = True
         ctx = full
-    return render(request, "jobs/_status.html", ctx)
+    response = render(request, "jobs/_status.html", ctx)
+    tab = request.query_params.get("tab", "")
+    if (status_changed or diff_finished) and tab and tab != "understood":
+        response.headers["HX-Trigger"] = '{"taskContentChanged": true}'
+    return response
 
 
 @router.post("/jobs/{job_id}/retry", dependencies=[Depends(csrf_protect)])

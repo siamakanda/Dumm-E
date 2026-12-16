@@ -13,7 +13,7 @@ from pathlib import Path
 import config
 import db
 
-ALLOWED_EXTENSIONS = (".csv", ".xlsx")
+ALLOWED_EXTENSIONS = (".csv", ".xlsx", ".zip")
 CHUNK = 1024 * 1024
 
 
@@ -36,7 +36,7 @@ def validate_filename(name: str) -> str:
     if not clean or clean in (".", ".."):
         raise UploadError("a file has no name")
     if Path(clean).suffix.lower() not in ALLOWED_EXTENSIONS:
-        raise UploadError(f"{clean}: unsupported file type (use CSV or XLSX)")
+        raise UploadError(f"{clean}: unsupported file type (use CSV, XLSX or ZIP)")
     return clean
 
 

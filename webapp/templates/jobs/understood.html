@@ -66,6 +66,18 @@
 </section>
 {% endif %}
 
+{% if job.status == 'draft' %}
+<section class="card" id="discard-draft">
+  <h2>Discard draft</h2>
+  <p class="muted">Deletes this draft job and its archived original file(s). This cannot be undone.</p>
+  <form method="post" action="/jobs/{{ job.id }}/discard" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="check"><input type="checkbox" name="confirm_discard" value="1"> Confirm discard</label>
+    <button type="submit" class="danger-button">Discard draft</button>
+  </form>
+</section>
+{% endif %}
+
 {% if job.status == 'failed' %}
 <section class="card" id="retry-action">
   <h2>Retry</h2>

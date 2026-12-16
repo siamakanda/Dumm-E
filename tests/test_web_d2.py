@@ -323,6 +323,14 @@ def test_page_status_poll_swaps_actions_without_full_refresh(client):
     assert f"/jobs/{job_id}/rollback" in changed.text
     assert "hx-trigger" not in changed.text
 
+    changed_task = client.get(
+        f"/jobs/{job_id}/partial/status?page_status=scheduled&tab=review")
+    assert changed_task.status_code == 200
+    assert "taskContentChanged" in changed_task.headers.get("HX-Trigger", "")
+    changed_understood = client.get(
+        f"/jobs/{job_id}/partial/status?page_status=scheduled&tab=understood")
+    assert "taskContentChanged" not in changed_understood.headers.get("HX-Trigger", "")
+
     stable = client.get(f"/jobs/{job_id}/partial/status?page_status=active")
     assert stable.status_code == 200
     assert "HX-Refresh" not in stable.headers

@@ -215,6 +215,7 @@ def test_skip_link_nav_state_color_scheme_and_responsive_css(client):
     assert "startProgress" in js and "stopProgress" in js and "isBackgroundPoll" in js
     assert "canPoll" in js and "data-dirty" in js and "document.hidden" in js
     assert "data-quiet-request" in js and "isEditableElement" in js
+    assert "taskContentChanged" in js and "window.location.reload" in js
     assert ".notice" in css and 'button:disabled' in css
     assert ".top-progress" in css and ".dot-spin" in css and "progress" in css
 

@@ -3,6 +3,7 @@
 {% block title %}Queue &mdash; Dumm-E{% endblock %}
 {% block content %}
 <h1>Queue</h1>
+{% if notice %}<div role="status" class="notice">{{ notice }}</div>{% endif %}
 
 <form method="get" action="/queue" class="filters card">
   <fieldset class="status-filter">

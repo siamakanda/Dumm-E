@@ -14,10 +14,11 @@ import jobs
 import uploads
 
 
-def test_validate_filename_allows_csv_and_xlsx_only():
+def test_validate_filename_allows_supported_extensions():
     assert uploads.validate_filename("deck.csv") == "deck.csv"
     assert uploads.validate_filename("DECK.XLSX") == "DECK.XLSX"
-    for bad in ("deck.exe", "deck.zip", "deck.old.xls", "", ".."):
+    assert uploads.validate_filename("deck.zip") == "deck.zip"
+    for bad in ("deck.exe", "deck.old.xls", "", ".."):
         with pytest.raises(uploads.UploadError):
             uploads.validate_filename(bad)
 

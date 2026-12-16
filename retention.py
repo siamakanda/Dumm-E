@@ -117,7 +117,8 @@ def plan_local_deck_cleanup(*, keep: int | None = None,
         if owned:
             active.close()
     protected_statuses = {
-        "received", "needs_input", "ready_for_review", "approved", "scheduled", "active",
+        "draft", "received", "needs_input", "ready_for_review", "approved", "scheduled",
+        "active",
     }
     files_by_job: dict[int, list[dict]] = {}
     for row in file_rows:

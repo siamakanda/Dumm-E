@@ -1,7 +1,7 @@
 {% from "_macros.html" import status_badge %}
 <section id="job-status" class="card status-panel"
          data-bg-poll="true"
-         {% if polling %}hx-get="/jobs/{{ job.id }}/partial/status?page_status={{ job.status }}{% if diff_progress %}&amp;diff_state={{ diff_progress.state }}{% endif %}"
+         {% if polling %}hx-get="/jobs/{{ job.id }}/partial/status?page_status={{ job.status }}&amp;tab={{ active_tab }}{% if diff_progress %}&amp;diff_state={{ diff_progress.state }}{% endif %}"
          hx-trigger="every 5s [canPoll()]" hx-swap="outerHTML"{% endif %}
          aria-live="polite">
   <h2>Progress</h2>

@@ -58,8 +58,8 @@ answers to `DASHBOARD_PLAN.md` §12.
   file stop in `needs_input` with the reason. Billing cycle still requires the operator's
   confirmation checkbox before approval (D4 enforces it).
 - **Understood editing:** one form per job (pre-filled with all editable fields) rather than an
-  HTMX swap per cell; saving sets source `operator`/confidence 1.0, logs `understood_saved`, and
-  re-queues to `received` (added `ready_for_review → received` to the state table).
+  HTMX swap per cell; saving sets source `operator`/confidence 1.0 and logs `understood_saved`.
+  (Re-queuing on save was superseded in 3.3.0: saves only store inputs; use explicit Start/Reprocess.)
 - **Preview:** converted CSV is streamed page-by-page; pages with a known total hint stop reading
   at the page boundary. 100k-row page read is well under 300 ms in tests.
 - **Files/downloads:** CSVs are re-encoded through a formula-cell guard (`'` prefix) on download;
@@ -235,7 +235,7 @@ answers to `DASHBOARD_PLAN.md` §12.
   diff_manager=...)` submits ready jobs (`queued` progress) and returns; completed results drain
   into the next tick's report/log events. Direct `tick()` (tests/legacy) remains synchronous.
   Progress and terminal state are shown on `_status.html` and `diff.html`; `/partial/status`
-  keeps polling while queued/running and returns `HX-Refresh: true` once on transition to done.
+  keeps polling while queued/running (since superseded by minimal polling and task-content reload).
   `diff_runner` guards against saving a stale result if the job/convert files changed mid-fetch.
 - **Re-queue:** understood save skips the `ready_for_review → received` transition when trunk,
   effective date and billing cycle are unchanged (confirmation-only edit); mapping save does the
@@ -309,8 +309,8 @@ answers to `DASHBOARD_PLAN.md` §12.
   use notices; validation responses preserve field/checkbox choices; blocker panels link to
   Understood/Diff. JS disables submit buttons and blocks repeat submits; error banners scroll into
   view/focus.
-- **Live refresh:** status poll includes `page_status`; a status change sends `HX-Refresh` to
-  reload the full page once so panels disappear/update. Existing diff refresh preserved.
+- **Live refresh (historical; superseded in 3.2/3.3):** this release used `HX-Refresh`; current
+  polling uses minimal status updates, OOB next-task swaps, and idle-only task reloads.
 - **CSS/JS:** `.notice` banner + disabled button styles; no inline scripts/styles.
 
 ## 3.1.3 — loading/background activity indicators (2026-12-16)
@@ -319,7 +319,7 @@ answers to `DASHBOARD_PLAN.md` §12.
   activity pill) excluded; resets on error/pageshow.
 - **Activity pill:** `health.background_activity` reads settings progress (`job_progress`,
   `diff_progress` queued/running), commands pending/running, received/approved job counts and
-  worker heartbeat; `_activity.html` polls `/partial/activity` every 3s and shows spinner +
+  worker heartbeat; `_activity.html` polls `/partial/activity` (5s `[canPoll()]` since 3.2.0) and shows spinner +
   labels or Worker idle/down.
 - **Native progress bars:** job status panel has `<progress>` for conversion (value/max) and
   indeterminate for diff, with auto-update copy; queue next-action labels in-progress statuses.
@@ -327,8 +327,8 @@ answers to `DASHBOARD_PLAN.md` §12.
 ## 3.2.0 — responsiveness, typing protection and page order (2026-12-16)
 - **Polling rules:** status polls only for received, approved, ready-with-diff-pending, and
   active-with-rollback-pending; stable job pages render no poll attributes. Removed `HX-Refresh`
-  and endless `page_status` polling. Status changes swap `#job-actions` and `#job-status-badge`
-  via OOB fragments.
+  and endless `page_status` polling. Status changes swap `#next-task` and `#job-status-badge` via
+  OOB fragments (task tabs reload via `HX-Trigger: taskContentChanged` since 3.3.1).
 - **Editing protection:** `canPoll()` pauses all background polls when the tab is hidden, an
   editable field is focused, or any form is dirty. Mapping/schedule previews are quiet requests and
   do not flash the top progress bar.
@@ -345,3 +345,11 @@ answers to `DASHBOARD_PLAN.md` §12.
 - Dedicated Inputs, Review, Schedule and Rollback pages; blocked Review hides the approve form;
   Job shell shows Next task links only; queue deep-links to task pages.
 - **Tests:** 1249 passing.
+
+## 3.3.1 — review follow-ups (2026-12-16)
+- Draft jobs protected by local archive/deck retention.
+- Dashboard uploads accept `.zip`; multi-candidate ZIPs stop as `needs_input`.
+- Task tabs reload via `HX-Trigger: taskContentChanged` only when idle; Schedule page has Refresh
+  status link and schedule POST redirects back there.
+- Draft discard endpoint with CSRF/confirmation and shared-file protection.
+- **Tests:** 1255 passing.

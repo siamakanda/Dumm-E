@@ -56,7 +56,10 @@ def _context(request: Request) -> dict:
                                   page=page, page_size=PAGE_SIZE, sort=sort)
     pages = max(1, math.ceil(total / PAGE_SIZE)) if total else 1
     base = _base_query(statuses, trunk_id, q, sort)
+    notice = request.query_params.get("notice", "").strip()
+    notices = {"draft_discarded": "Draft discarded."}
     return {
+        "notice": notices.get(notice),
         "rows": rows,
         "total": total,
         "page": page,

@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-16 · branch `main` · version `3.3.0` · **1249 tests passing**
+**Last updated:** 2026-12-16 · branch `main` · version `3.3.1` · **1255 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 14,232 lines across 63 Python files (+ webapp/ templates & static) |
-| Tests | 16,745 lines, 1249 tests, ~98 s |
+| Application | 14,289 lines across 63 Python files (+ webapp/ templates & static) |
+| Tests | 16,879 lines, 1255 tests, ~99 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -233,7 +233,8 @@ the 3.0.2 polish increment adds 11 more (→ 1191), the 3.0.3 gap-closure patch 
 patch adds 7 more (→ 1212), 3.1.0 deck-retention/profiling adds 10 more (→ 1222), 3.1.1
 export-first active-deck fetch adds 2 more (→ 1224), 3.1.2 UI smoothing adds 6 more (→ 1230),
 3.1.3 loading/activity indicators add 5 more (→ 1235), 3.2.0 responsiveness/ui-order
-adds 5 more (→ 1240), and 3.3.0 input gate/task pages adds 9 more (→ 1249).
+adds 5 more (→ 1240), 3.3.0 input gate/task pages adds 9 more (→ 1249), and 3.3.1 review
+follow-ups add 6 more (→ 1255).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -368,7 +369,7 @@ Notes: `docs/DASHBOARD_NOTES.md`.
 
 ### 2.14 Dashboard D4 — approve/reject and worker publish/verify (2026-12-15)
 
-- **Approve/Reject panel** (job page, only for `ready_for_review`): deck-type radios
+- **Approve/Reject panel** (dedicated Review page since 3.3.0; only for `ready_for_review`): deck-type radios
   (full replacement / delta, no default), warning acknowledgement checklist, Full-vs-Delta
   acknowledgement checkbox when below the coverage threshold, summary sentence
   ("Create deck … for trunk … with N rows, LRN billing ON."), Approve and Reject forms, blockers
@@ -400,7 +401,7 @@ Notes: `docs/DASHBOARD_NOTES.md`.
 - **Assignments queue:** `job_id` column (schema v3 migration), `schedule_job()` with atomic
   cancel+create replacement (pending on trunk blocks unless `replace_existing`; running blocks
   always), `pending_for_trunk()`.
-- **Schedule panel** (job page for `uploaded`/`scheduled`): UTC date+time inputs, live UTC echo via
+- **Schedule panel** (dedicated Schedule page since 3.3.0; for `uploaded`/`scheduled`): UTC date+time inputs, live UTC echo via
   `/jobs/{id}/partial/schedule-echo` (`Will activate at ...Z (in ...)`), current UTC, trunk, deck
   name/id, last-synced active deck, existing-pending warning naming the job+time, Replace existing
   schedule checkbox, Cancel schedule while pending. POST `/jobs/{id}/schedule` enforces 409 state
@@ -645,9 +646,9 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   (received/needs_input/ready_for_review/failed), with locked notices otherwise; all action
   redirects include a notice banner (`?notice=...`) and preserve submitted values/checks on 400.
   Approve blocker panel includes a next-step link to Understood/Diff.
-- **Live refresh:** `_status.html` sends `page_status`; `/partial/status` returns `HX-Refresh:
-  true` when status differs from the page's status (and on diff completion), keeps returning 200
-  for page-level polls, and retains 286 behavior for callers without `page_status`.
+- **Live refresh (historical; superseded in 3.2.0/3.3.0):** this release used
+  `HX-Refresh`; current behavior uses minimal polling, OOB next-task updates, and `taskContentChanged`
+  reloads only when idle.
 - **JS/CSS:** global submit guard disables submit controls (`Working...`, `aria-busy`) and blocks
   duplicate submits, resets on pageshow/htmx errors; alerts scroll into view/focus; `.notice` and
   disabled-button styles.
@@ -681,9 +682,8 @@ Notes: `docs/DASHBOARD_NOTES.md`.
 - **Health/render:** `webapp/deps.py` derives worker context from one `background_activity()` call;
   `/partial/activity` no longer computes activity twice.
 - **Polling:** `_status_context` minimal queries; stable statuses have no `hx-get`/`hx-trigger`;
-  status changes/diff finish return OOB swaps for `#job-actions` and `#job-status-badge` with no
-  `HX-Refresh`. New `jobs/_actions.html`, `_actions_oob.html`, `_edit_fields.html`; Retry moved out
-  of polled status card.
+  status changes/diff finish return OOB swaps (now `#next-task` and `#job-status-badge` in 3.3.0)
+  with no `HX-Refresh`. Old action partials were removed in 3.3.0 in favor of dedicated task pages.
 - **Typing protection:** `app.js` `canPoll` (hidden tab, editable focus, dirty forms) + dirty
   tracking; poll triggers use `[canPoll()]`; mapping/schedule previews marked `data-quiet-request`.
 - **Page order:** job page header/alerts → progress → action card → tabs/content → details
@@ -701,6 +701,18 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   only; blocked Review hides Approve form/warnings/deck controls; queue deep-links to task pages.
 - **Tests (+9: 1240 → 1249):** `tests/test_input_gate.py` + updated approval/mapping/schedule tests.
 - **Version:** 3.3.0 (`ui.py`, CHANGELOG, README).
+
+### 2.30 Review follow-ups 3.3.1 (2026-12-16)
+
+- **Retention:** `draft` added to protected statuses in `retention.py` and `deck_retention.py`.
+- **ZIP uploads:** upload whitelist now includes `.zip`; single-file ZIP converts, multi-file ZIP
+  stops as `needs_input` safely.
+- **Task refresh:** status poll includes `tab`; changes on task tabs send `HX-Trigger:
+  taskContentChanged` and JS reloads only when `canPoll()`; Schedule page has Refresh status link;
+  schedule POST redirects to `/schedule`.
+- **Draft discard:** CSRF-protected confirmation POST `/jobs/{id}/discard` removes draft DB rows
+  and unreferenced archive files only.
+- **Tests (+6: 1249 → 1255).** Docs synced; version 3.3.1.
 
 ## 3. What is left
 
@@ -814,8 +826,8 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 1173 passed
-python dumm_e.py --version           # Dumm-E CLI 3.0.0
+python -m pytest -q                  # 1255 passed
+python dumm_e.py --version           # Dumm-E CLI 3.3.1
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
 python dumm_e.py --backup-db         # verified SQLite snapshot in data/backups/

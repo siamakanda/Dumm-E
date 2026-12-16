@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.3.1 — 2026-12-16
+
+### Review follow-ups
+
+- **Draft retention fix:** local archive cleanup now protects `draft` jobs (and deck retention
+  treats draft as non-terminal), so unsent draft files cannot be pruned.
+- **ZIP dashboard uploads:** `.zip` is now accepted on the Upload page; single CSV/XLSX ZIPs convert,
+  multi-candidate ZIPs stop as `needs_input` without guessing.
+- **Task refresh:** status changes/diff completion on task tabs now send
+  `HX-Trigger: {"taskContentChanged": true}`; the client reloads only when idle (`canPoll`).
+  Schedule page has a Refresh status link and successful schedule POST redirects back to it.
+- **Draft discard:** `POST /jobs/{id}/discard` (CSRF + confirmation checkbox) deletes a draft job
+  and its unreferenced archived files safely, preserving files shared with another job.
+- **Docs sync:** updated stale implementation notes and README workflow details.
+
+### Tests
+
+1255 tests passing; `ruff check .` clean.
+
 ## 3.3.0 — 2026-12-16
 
 ### Input-first processing gate and dedicated task pages

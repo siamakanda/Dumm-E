@@ -152,6 +152,29 @@ def test_local_deck_cleanup_keeps_newest_four_and_active_jobs():
     assert jobs.events_for(candidate)[-1]["action"] == "files_pruned"
 
 
+def test_local_deck_cleanup_protects_draft_jobs():
+    _seed_trunks()
+    archive = pathlib.Path(config.ARCHIVE_DIR)
+    draft_id = jobs.create_job(status="draft", trunk_id=87)
+    draft_path = archive / "2026" / "12" / "draft.csv"
+    draft_path.parent.mkdir(parents=True, exist_ok=True)
+    draft_path.write_text("x", encoding="utf-8")
+    jobs.add_file(draft_id, role="original", path=str(draft_path), sha256="d" * 64,
+                  size_bytes=1, original_name="draft.csv")
+    for _ in range(4):
+        newer = jobs.create_job(status="uploaded", trunk_id=87)
+        path = archive / "2026" / "12" / f"{newer}.csv"
+        path.write_text("x", encoding="utf-8")
+        jobs.add_file(newer, role="original", path=str(path), sha256="x" * 64,
+                      size_bytes=1, original_name=path.name)
+
+    plan = retention.plan_local_deck_cleanup(keep=4)
+    assert plan["jobs"] == []
+    retention.cleanup_local_decks(keep=4, dry_run=False)
+    assert draft_path.exists()
+    assert "draft" in deck_retention._NON_TERMINAL_JOB_STATUSES
+
+
 def test_prune_decks_flag_is_not_a_conversion_run():
     import dumm_e
     assert dumm_e._is_interactive_conversion(

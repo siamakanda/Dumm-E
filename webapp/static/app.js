@@ -181,6 +181,11 @@ document.addEventListener("htmx:sendError", function () {
   resetBusyForms();
   stopProgress();
 });
+document.addEventListener("taskContentChanged", function () {
+  if (canPoll()) {
+    window.location.reload();
+  }
+});
 
 (function () {
   var input = document.querySelector(".dropzone input[type=file]");

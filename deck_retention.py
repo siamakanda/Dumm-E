@@ -18,7 +18,7 @@ import db
 import directory
 
 _NON_TERMINAL_JOB_STATUSES = (
-    "received", "needs_input", "ready_for_review", "approved", "scheduled", "active",
+    "draft", "received", "needs_input", "ready_for_review", "approved", "scheduled", "active",
 )
 
 

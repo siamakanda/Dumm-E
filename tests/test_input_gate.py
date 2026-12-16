@@ -196,6 +196,106 @@ def test_saving_mapping_does_not_requeue(client, tmp_path):
     assert jobs.reprocess_needed(actual, jobs.list_files(job_id))
 
 
+def _draft_with_file(tmp_path, name="draft.csv"):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(status="draft", trunk_id=87)
+    path = pathlib.Path(config.ARCHIVE_DIR) / "2026" / "12" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(CSV, encoding="utf-8")
+    jobs.add_file(job_id, role="original", path=str(path),
+                  sha256=hashlib.sha256(CSV.encode()).hexdigest(),
+                  size_bytes=len(CSV), original_name=name)
+    return job_id, path
+
+
+def test_discard_draft_deletes_job_and_files_and_requires_confirmation(client, tmp_path):
+    job_id, path = _draft_with_file(tmp_path)
+    _login(client)
+    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+
+    missing_confirm = client.post(f"/jobs/{job_id}/discard",
+                                  data={"csrf_token": token})
+    assert missing_confirm.status_code == 400
+    assert "Tick the confirmation box" in missing_confirm.text
+    assert jobs.get_job(job_id) is not None
+
+    discarded = client.post(f"/jobs/{job_id}/discard",
+                            data={"csrf_token": token, "confirm_discard": "1"})
+    assert discarded.status_code == 303
+    assert discarded.headers["location"] == "/queue?notice=draft_discarded"
+    assert jobs.get_job(job_id) is None
+    assert not path.exists()
+    page = client.get("/queue?notice=draft_discarded").text
+    assert "Draft discarded." in page
+
+
+def test_discard_draft_keeps_a_file_shared_with_another_job(client, tmp_path):
+    first, path = _draft_with_file(tmp_path)
+    second = jobs.create_job(status="draft", trunk_id=87)
+    jobs.add_file(second, role="original", path=str(path), sha256="x" * 64,
+                  size_bytes=len(CSV), original_name="draft.csv")
+    _login(client)
+    token = _token(client.get(f"/jobs/{first}/understood").text)
+    response = client.post(f"/jobs/{first}/discard",
+                           data={"csrf_token": token, "confirm_discard": "1"})
+    assert response.status_code == 303
+    assert path.exists()
+    assert jobs.list_files(second)
+
+
+def test_discard_rejects_non_draft_and_requires_csrf(client, tmp_path):
+    job_id = _ready_job(tmp_path)
+    _login(client)
+    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+    assert client.post(f"/jobs/{job_id}/discard",
+                       data={"confirm_discard": "1"}).status_code == 403
+    blocked = client.post(f"/jobs/{job_id}/discard",
+                          data={"csrf_token": token, "confirm_discard": "1"})
+    assert blocked.status_code == 409
+    assert "cannot be discarded" in blocked.text
+
+
+def test_dashboard_upload_accepts_zip_and_converts(client, tmp_path):
+    import io
+    import zipfile
+    _login(client)
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    token = _token(client.get("/upload").text)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("deck.csv", CSV)
+    response = client.post("/upload", data={
+        "csrf_token": token, "trunk_id": "87",
+    }, files={"files": ("deck.zip", buffer.getvalue(), "application/zip")})
+    assert response.status_code == 303
+    job_id = int(response.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
+    assert jobs.get_job(job_id)["status"] == "draft"
+    process_token = _token(client.get(f"/jobs/{job_id}").text)
+    assert client.post(f"/jobs/{job_id}/process",
+                       data={"csrf_token": process_token}).status_code == 303
+    assert job_runner.process_job(job_id) == "ready_for_review"
+
+
+def test_dashboard_zip_with_multiple_csvs_stops_as_needs_input(client):
+    import io
+    import zipfile
+    _login(client)
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    token = _token(client.get("/upload").text)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("a.csv", CSV)
+        archive.writestr("b.csv", CSV)
+    response = client.post("/upload", data={
+        "csrf_token": token, "trunk_id": "87",
+    }, files={"files": ("multi.zip", buffer.getvalue(), "application/zip")})
+    assert response.status_code == 303
+    job_id = int(response.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
+    jobs.transition(job_id, "received", action="start_processing", actor="admin")
+    assert job_runner.process_job(job_id) == "needs_input"
+    assert "more than one file in the zip" in jobs.get_job(job_id)["failure_reason"]
+
+
 def test_legacy_ready_job_without_hash_needs_reprocess():
     assert jobs.reprocess_needed(
         {"status": "ready_for_review", "converted_row_count": 2,
