@@ -139,6 +139,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.timing_report:
         return _timing_report()
 
+    if args.check_portal:
+        return _check_portal(trunk=args.trunk, include_export=args.check_portal_export)
+
     if args.tray:
         from tray import run as run_tray
 
@@ -296,6 +299,25 @@ def _prune_decks(*, apply: bool) -> int:
     return 1 if (switch_result.get("errors") or local_result.get("errors")) else 0
 
 
+def _check_portal(*, trunk: str | None = None, include_export: bool = False) -> int:
+    """Read-only portal API contract probe (optionally verify deck row export)."""
+    import portal_contract
+
+    try:
+        with Portal() as portal:
+            report = portal_contract.probe(
+                portal, trunk_name=trunk, include_export=include_export)
+    except Exception as exc:  # noqa: BLE001 - probe reports failures without a traceback
+        console.error(str(exc))
+        return 2
+    for check in report["checks"]:
+        status = "OK" if check["ok"] else "FAIL"
+        print(f"[{status}] {check['name']}: {check['detail']}")
+    print(f"portal contract: {'ok' if report['ok'] else 'failed'} "
+          f"(trunk={report.get('trunk_id')}, deck={report.get('deck_id')})")
+    return 0 if report["ok"] else 2
+
+
 def _timing_report() -> int:
     import timing
 
@@ -334,7 +356,8 @@ def _is_interactive_conversion(args: argparse.Namespace) -> bool:
                     args.cancel_assignment is not None, args.run_scheduled, args.test_worker,
                     args.version, args.status, args.tray, args.dry_run, args.worker,
                     args.backup_db, args.verify_backup, args.restore_db, args.cleanup_archive,
-                    args.prune_decks, args.timing_report, args.yes, args.force))
+                    args.prune_decks, args.timing_report, args.check_portal,
+                    args.check_portal_export, args.yes, args.force))
 
 
 def _paint_setup() -> None:
@@ -1356,6 +1379,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                              "on switch + local archive); --yes deletes")
     parser.add_argument("--timing-report", action="store_true",
                         help="summarize logs/timings.jsonl (count/avg/p95/max/total per operation)")
+    parser.add_argument("--check-portal", action="store_true",
+                        help="read-only portal API contract probe (metadata/deck; no writes)")
+    parser.add_argument("--check-portal-export", action="store_true",
+                        help="with --check-portal, also fetch active-deck rows via the export path")
     parser.add_argument("--menu", action="store_true",
                         help="show the interactive control panel")
     parser.add_argument("--install-scheduler", action="store_true",

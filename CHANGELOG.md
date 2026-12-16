@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.4.0 — 2026-12-16
+
+### Portal contract probe and route split
+
+- **Read-only portal probe:** new `--check-portal` (optionally `--trunk NAME` and
+  `--check-portal-export`) checks login/list/deck metadata/row count and optionally deck rows via
+  the normal read path, reporting failures without writes. Implemented in `portal_contract.py` with
+  unit tests.
+- **Route split:** `webapp/routes/jobs.py` is now a router facade including `job_context.py`
+  (shared helpers/context/constants), `job_pages.py` (GET pages/partials/downloads), and
+  `job_actions.py` (state-changing POST routes).
+
+### Tests
+
+1262 tests passing; `ruff check .` clean.
+
 ## 3.3.1 — 2026-12-16
 
 ### Review follow-ups

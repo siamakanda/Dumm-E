@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-16 · branch `main` · version `3.3.1` · **1255 tests passing**
+**Last updated:** 2026-12-16 · branch `main` · version `3.4.0` · **1262 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 14,289 lines across 63 Python files (+ webapp/ templates & static) |
-| Tests | 16,879 lines, 1255 tests, ~99 s |
+| Application | 14,516 lines across 67 Python files (+ webapp/ templates & static) |
+| Tests | 16,990 lines, 1262 tests, ~98 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -234,7 +234,7 @@ patch adds 7 more (→ 1212), 3.1.0 deck-retention/profiling adds 10 more (→ 1
 export-first active-deck fetch adds 2 more (→ 1224), 3.1.2 UI smoothing adds 6 more (→ 1230),
 3.1.3 loading/activity indicators add 5 more (→ 1235), 3.2.0 responsiveness/ui-order
 adds 5 more (→ 1240), 3.3.0 input gate/task pages adds 9 more (→ 1249), and 3.3.1 review
-follow-ups add 6 more (→ 1255).
+follow-ups add 6 more (→ 1255), and 3.4.0 portal probe/route split adds 7 more (→ 1262).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -714,6 +714,14 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   and unreferenced archive files only.
 - **Tests (+6: 1249 → 1255).** Docs synced; version 3.3.1.
 
+### 2.31 Portal contract probe and route split 3.4.0 (2026-12-16)
+
+- `portal_contract.py` + `--check-portal` / `--check-portal-export` read-only probe; tests in
+  `test_portal_contract.py`; route tests updated to patch `job_pages.DIFF_PAGE_SIZE`.
+- `webapp/routes/jobs.py` split into `job_context.py` (shared helpers), `job_pages.py` (GETs and
+  partials), `job_actions.py` (POST actions), with `jobs.py` as router facade.
+- **Tests (+7: 1255 → 1262).** Docs synced; version 3.4.0.
+
 ## 3. What is left
 
 ### 3.1 Known gaps, in priority order
@@ -826,8 +834,8 @@ The Linux backend is the one part never exercised against a real scheduler.
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 1255 passed
-python dumm_e.py --version           # Dumm-E CLI 3.3.1
+python -m pytest -q                  # 1262 passed
+python dumm_e.py --version           # Dumm-E CLI 3.4.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
 python dumm_e.py --backup-db         # verified SQLite snapshot in data/backups/

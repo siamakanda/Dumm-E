@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.3.1 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.4.0 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -192,6 +192,8 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--cleanup-archive [--yes]` | dry-run old unreferenced archive files; `--yes` deletes |
 | `--prune-decks [--yes]` | dry-run deck retention (assigned + newest 4 Dumm-E decks/trunk, switch + local); `--yes` deletes |
 | `--timing-report` | summarize `logs/timings.jsonl` (count/avg/p95/max/total per operation) |
+| `--check-portal` | read-only portal API contract probe (metadata/deck reads; optional `--trunk` filter) |
+| `--check-portal-export` | with `--check-portal`, also verify active-deck rows via the export path |
 | `--test-worker` | self-check the worker (scheduler, schedule, queue, login) and exit |
 | `--list-assignments` | show scheduled assignments and exit |
 | `--cancel-assignment ID` | cancel a pending assignment by id and exit |

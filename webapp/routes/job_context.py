@@ -1,0 +1,465 @@
+"""Job detail route helpers, task pages and actions."""
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import io
+import json
+import math
+import re
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import (FileResponse, HTMLResponse, RedirectResponse,
+                               Response)
+
+import approvals
+import assignments
+import commands
+import config
+import csvsafe
+import dates
+import db
+import directory
+import jobs
+import learning
+import notify
+import preview
+from cleaner import read_clean
+from domain import parse_billing_cycle
+from mapper import resolve_columns, to_template
+from webapp.deps import csrf_protect, render
+
+STOP_POLLING = {"ready_for_review", "needs_input", "uploaded", "scheduled", "active",
+                "failed", "rolled_back"}
+DIFF_PAGE_SIZE = 100
+DIFF_CHANGES = (("all", "All"), ("new", "New"), ("removed", "Removed"),
+                ("increase", "Increase"), ("decrease", "Decrease"))
+EDITABLE_STATUSES = {"draft", "needs_input", "ready_for_review", "failed"}
+STEP_LABELS = ("Received", "Understood", "Converted", "Validated", "Reviewed", "Approved",
+               "Deck created", "Uploaded & verified", "Scheduled", "Activated & verified")
+NOTICES = {
+    "inputs_collected": "Inputs collected — nothing has been processed yet. Review the inputs and click Start processing.",
+    "processing_started": "Processing started — conversion and rate diff will run once.",
+    "reprocess_started": "Reprocessing started — conversion and rate diff will run once.",
+    "inputs_saved": "Saved inputs — not processed yet. Click Start processing when inputs are complete.",
+    "inputs_changed": "Saved inputs — preview and diff are now stale. Click Reprocess deck when ready.",
+    "inputs_unchanged": "Saved — inputs are unchanged.",
+    "inputs_nothing_to_process": "Nothing to process — inputs have not changed.",
+    "understood_requeued": "Saved — changes re-queued for conversion.",
+    "understood_kept": "Saved — fields unchanged; preview and diff kept.",
+    "understood_saved": "Saved.",
+    "mapping_requeued": "Mapping saved — job re-queued.",
+    "mapping_kept": "Mapping unchanged — preview and diff kept.",
+    "mapping_saved": "Mapping saved.",
+    "approved": "Approved — the worker will create and upload the deck.",
+    "rejected": "Job rejected.",
+    "scheduled": "Activation scheduled.",
+    "schedule_cancelled": "Schedule cancelled.",
+    "rollback_requested": "Rollback requested — waiting for the worker.",
+    "diff_retry": "Diff retry requested — the worker will recompute it.",
+    "retry_queued": "Retry queued.",
+}
+
+
+def _notice_text(code) -> str | None:
+    return NOTICES.get(str(code or "").strip())
+
+
+def _job_redirect(job_id: int, *, suffix: str = "", notice: str | None = None
+                  ) -> RedirectResponse:
+    target = f"/jobs/{job_id}{suffix}"
+    if notice:
+        target += f"?notice={notice}"
+    return RedirectResponse(target, status_code=303)
+
+
+def _job_or_404(job_id: int, conn) -> dict:
+    job = jobs.get_job(job_id, conn=conn)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+def _parse_schedule(date_text, time_text) -> dt.datetime:
+    day = dates.to_date(date_text)
+    if day is None:
+        raise ValueError("activation date must be a valid date (YYYY-MM-DD)")
+    raw_time = str(time_text or "").strip() or "00:00"
+    match = re.fullmatch(r"(\d{1,2}):(\d{2})", raw_time)
+    if not match:
+        raise ValueError("activation time must look like HH:MM (UTC)")
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if not (0 <= hour < 24 and 0 <= minute < 60):
+        raise ValueError("activation time must look like HH:MM (UTC)")
+    return dt.datetime(day.year, day.month, day.day, hour, minute,
+                       tzinfo=dt.timezone.utc)
+
+
+def _human_delta(delta: dt.timedelta) -> str:
+    minutes = int(delta.total_seconds()) // 60
+    hours, minutes = divmod(minutes, 60)
+    days, hours = divmod(hours, 24)
+    if days:
+        return f"in {days} d {hours} h"
+    if hours:
+        return f"in {hours} h {minutes} m"
+    return f"in {minutes} m"
+
+
+def _schedule_echo(date_text, time_text, now=None):
+    now_moment = now or dt.datetime.now(dt.timezone.utc)
+    try:
+        moment = _parse_schedule(date_text, time_text)
+    except ValueError as exc:
+        return str(exc), None
+    iso = moment.strftime(config.UTC_FORMAT)
+    delta = moment - now_moment
+    if delta.total_seconds() < 120:
+        return (f"Will activate at {iso} (must be at least 2 minutes in the future)",
+                moment)
+    return f"Will activate at {iso} ({_human_delta(delta)})", moment
+
+
+def _extracted(job: dict) -> list[dict]:
+    try:
+        data = json.loads(job.get("extracted_json") or "[]")
+    except ValueError:
+        return []
+    return data if isinstance(data, list) else []
+
+
+def _is_reprocess_needed(job: dict, files: list[dict]) -> bool:
+    return job.get("status") == "ready_for_review" and jobs.reprocess_needed(job, files)
+
+
+def _rollback_command(job_id: int, *, conn) -> dict | None:
+    try:
+        rows = commands.active_for_job(job_id, kind="rollback", conn=conn)
+    except Exception:  # noqa: BLE001
+        return None
+    return rows[-1] if rows else None
+
+
+def _should_poll(job: dict, *, diff_pending: bool = False,
+                 rollback_pending: dict | None = None) -> bool:
+    status = job["status"]
+    if status in ("received", "approved"):
+        return True
+    if status == "ready_for_review":
+        return bool(diff_pending)
+    if status == "active":
+        return rollback_pending is not None
+    return False
+
+
+def _status_context(job_id: int) -> dict:
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        files = jobs.list_files(job_id, conn=conn)
+        job_progress = jobs.get_job_progress(job_id, conn=conn)
+        diff_progress = jobs.get_diff_progress(job_id, conn=conn)
+        diff_summary = jobs.get_diff_summary(job_id, conn=conn)
+        rollback_pending = _rollback_command(job_id, conn=conn)
+    finally:
+        conn.close()
+    diff_state = (diff_progress or {}).get("state")
+    diff_pending = bool(
+        diff_state in ("queued", "running")
+        or (job["status"] == "ready_for_review"
+            and bool(job.get("converted_row_count")) and diff_summary is None))
+    conversion_pending = bool(
+        job["status"] == "received"
+        and (job_progress or {}).get("state") in ("queued", "running"))
+    return {
+        "job": job, "files": files, "steps": _steps(job, files),
+        "job_progress": job_progress, "diff_progress": diff_progress,
+        "diff_summary": diff_summary, "conversion_pending": conversion_pending,
+        "diff_pending": diff_pending, "rollback_pending": rollback_pending,
+        "polling": _should_poll(job, diff_pending=diff_pending,
+                                rollback_pending=rollback_pending),
+        "oob_actions": False, "errors": [],
+    }
+
+
+def _steps(job: dict, files: list[dict]) -> list[dict]:
+    status = job["status"]
+    has_converted = any(f["role"] == "converted" for f in files)
+    processed = has_converted or job.get("converted_row_count") is not None or status in (
+        "ready_for_review", "approved", "uploaded", "scheduled", "active", "rolled_back")
+    reviewed = job.get("approved_at") is not None or status in (
+        "approved", "uploaded", "scheduled", "active", "rolled_back")
+    approved = reviewed and status in ("approved", "uploaded", "scheduled", "active",
+                                       "rolled_back")
+    deck_created = job.get("switch_deck_id") is not None or status in (
+        "uploaded", "scheduled", "active", "rolled_back")
+    uploaded = status in ("uploaded", "scheduled", "active", "rolled_back")
+    scheduled = status in ("scheduled", "active", "rolled_back")
+    activated = status in ("active", "rolled_back")
+    done = [True, processed, processed, processed, reviewed, approved, deck_created,
+            uploaded, scheduled, activated]
+    steps = []
+    current_assigned = False
+    for label, is_done in zip(STEP_LABELS, done):
+        if is_done:
+            state = "done"
+        elif not current_assigned:
+            current_assigned = True
+            if status == "failed":
+                state = "failed"
+            elif status == "needs_input":
+                state = "needs_input"
+            else:
+                state = "current"
+        else:
+            state = "pending"
+        steps.append({"label": label, "state": state})
+    return steps
+
+
+def _context(job_id: int, *, errors=None, active_tab: str = "understood",
+             values: dict | None = None, notice: str | None = None) -> dict:
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        files = jobs.list_files(job_id, conn=conn)
+        findings = jobs.list_findings(job_id, conn=conn)
+        events = jobs.events_for(job_id, conn=conn)
+        trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
+                 if job.get("trunk_id") is not None else None)
+        trunks = directory.list_trunks(conn=conn)
+        diff_summary = jobs.get_diff_summary(job_id, conn=conn)
+        diff_progress = jobs.get_diff_progress(job_id, conn=conn)
+        job_progress = jobs.get_job_progress(job_id, conn=conn)
+        learning_review = (learning.rows_for_job(job_id, conn=conn)
+                           if job["status"] in ("failed", "rolled_back")
+                           else {"profiles": [], "aliases": []})
+        rollback_pending = _rollback_command(job_id, conn=conn)
+    finally:
+        conn.close()
+    warnings = [f for f in findings if f["severity"] == "warn"]
+    error_findings = [f for f in findings if f["severity"] == "error"]
+    trunk_id = job.get("trunk_id")
+    try:
+        pending_on_trunk = (assignments.pending_for_trunk(int(trunk_id))
+                            if trunk_id is not None else [])
+    except Exception:  # noqa: BLE001 - panel must render even if the queue is locked
+        pending_on_trunk = []
+    try:
+        own_assignments = [row for row in assignments.list_all()
+                           if row.get("job_id") == job_id]
+    except Exception:  # noqa: BLE001
+        own_assignments = []
+    active_own = [row for row in own_assignments
+                  if row["status"] in (assignments.PENDING, assignments.RUNNING)]
+    job_assignment = (max(active_own or own_assignments, key=lambda row: row["id"])
+                      if (active_own or own_assignments) else None)
+    now_moment = dt.datetime.now(dt.timezone.utc)
+    default_date = job.get("effective_date") or now_moment.strftime("%Y-%m-%d")
+    default_time = "00:00"
+    echo_text, _ = _schedule_echo(default_date, default_time, now_moment)
+    diff_state = (diff_progress or {}).get("state")
+    diff_pending = bool(
+        diff_state in ("queued", "running")
+        or (job["status"] == "ready_for_review"
+            and bool(job.get("converted_row_count")) and diff_summary is None))
+    conversion_pending = bool(
+        job["status"] == "received"
+        and (job_progress or {}).get("state") in ("queued", "running"))
+    values = values or {}
+    editable = job["status"] in EDITABLE_STATUSES
+    reprocess_needed = _is_reprocess_needed(job, files)
+    startable = job["status"] in ("draft", "needs_input") or reprocess_needed
+    form_trunk_id = values.get("trunk_id", job.get("trunk_id"))
+    form_effective_date = values.get("effective_date", job.get("effective_date") or "")
+    form_billing_cycle = values.get("billing_cycle", job.get("billing_cycle") or "")
+    form_confirm = bool(values.get("confirm_billing_cycle",
+                                   job.get("billing_cycle_confirmed")))
+    form_schedule_date = values.get("activate_date", default_date)
+    form_schedule_time = values.get("activate_time", default_time)
+    form_replace = bool(values.get("replace_existing", False))
+    if values and ("activate_date" in values or "activate_time" in values):
+        echo_text, _ = _schedule_echo(form_schedule_date, form_schedule_time, now_moment)
+    return {
+        "job": job, "files": files, "findings": findings, "events": events,
+        "trunk": trunk, "trunks": trunks, "extracted": _extracted(job),
+        "steps": _steps(job, files), "active_tab": active_tab,
+        "editable": editable, "notice": _notice_text(notice),
+        "form_trunk_id": form_trunk_id,
+        "form_effective_date": form_effective_date,
+        "form_billing_cycle": form_billing_cycle,
+        "form_confirm": form_confirm,
+        "form_schedule_date": form_schedule_date,
+        "form_schedule_time": form_schedule_time,
+        "form_replace": form_replace,
+        "selected_deck_type": values.get("deck_type"),
+        "acknowledged_warning_ids": set(values.get("acknowledged") or []),
+        "delta_ack": bool(values.get("delta_ack", False)),
+        "reject_reason": values.get("reject_reason", ""),
+        "rollback_reason": values.get("rollback_reason", ""),
+        "rollback_confirm": values.get("rollback_confirm", ""),
+        "retryable": job["status"] == "failed", "errors": errors or [],
+        "diff_summary": diff_summary, "warnings": warnings,
+        "diff_progress": diff_progress, "diff_pending": diff_pending,
+        "job_progress": job_progress, "conversion_pending": conversion_pending,
+        "error_findings": error_findings,
+        "deck_name": approvals.deck_name_for(job, trunk),
+        "approve_blockers": approvals.checklist(job, findings, diff_summary,
+                                                trunk=trunk,
+                                                diff_progress=diff_progress,
+                                                reprocess_needed=reprocess_needed),
+        "reprocess_needed": reprocess_needed,
+        "startable": startable,
+        "delta_ack_required": approvals.delta_full_warning(diff_summary),
+        "pending_for_trunk": pending_on_trunk,
+        "job_assignment": job_assignment,
+        "rollback_pending": rollback_pending,
+        "polling": _should_poll(job, diff_pending=diff_pending,
+                                rollback_pending=rollback_pending),
+        "oob_actions": False,
+        "now_utc": now_moment.strftime(config.UTC_FORMAT),
+        "default_date": default_date,
+        "default_time": default_time,
+        "schedule_echo": echo_text,
+        "learning_review": learning_review,
+        "show_mapping": (job["status"] in ("draft", "needs_input")
+                         or bool(job.get("column_map_json")))
+                        and any(f["role"] == "original" for f in files),
+    }
+
+
+def _render_understood(request: Request, job_id: int, *, errors=None,
+                       values: dict | None = None, status_code: int = 200,
+                       notice: str | None = None) -> HTMLResponse:
+    ctx = _context(job_id, errors=errors, active_tab="understood", values=values,
+                   notice=notice)
+    return render(request, "jobs/understood.html", ctx, status_code=status_code)
+
+
+def _render_review(request: Request, job_id: int, *, errors=None,
+                   values: dict | None = None, status_code: int = 200,
+                   notice: str | None = None) -> HTMLResponse:
+    ctx = _context(job_id, errors=errors, active_tab="review", values=values,
+                   notice=notice)
+    return render(request, "jobs/review.html", ctx, status_code=status_code)
+
+
+def _render_schedule_page(request: Request, job_id: int, *, errors=None,
+                          values: dict | None = None, status_code: int = 200,
+                          notice: str | None = None) -> HTMLResponse:
+    ctx = _context(job_id, errors=errors, active_tab="schedule", values=values,
+                   notice=notice)
+    return render(request, "jobs/schedule_page.html", ctx, status_code=status_code)
+
+
+def _render_rollback_page(request: Request, job_id: int, *, errors=None,
+                          values: dict | None = None, status_code: int = 200,
+                          notice: str | None = None) -> HTMLResponse:
+    ctx = _context(job_id, errors=errors, active_tab="rollback", values=values,
+                   notice=notice)
+    return render(request, "jobs/rollback_page.html", ctx, status_code=status_code)
+
+
+def _parse_mapping(source) -> tuple[dict, dict, list[str]]:
+    errors: list[str] = []
+    column_map: dict[str, str | None] = {}
+    for target in learning.MAPPING_TARGETS:
+        value = str(source.get(f"map_{target}") or "").strip()
+        column_map[target] = value or None
+    missing = [target for target in learning.REQUIRED_TARGETS if not column_map.get(target)]
+    if missing:
+        errors.append(f"Map the required target(s): {', '.join(missing)}.")
+    transforms: dict = {}
+    if str(source.get("strip_currency") or "").strip().lower() in ("1", "on", "true", "yes"):
+        transforms["strip_currency"] = True
+    rate_scale = str(source.get("rate_scale") or "").strip()
+    if rate_scale:
+        try:
+            factor = Decimal(rate_scale)
+            if not factor.is_finite() or factor <= 0:
+                raise InvalidOperation
+            transforms["rate_scale"] = rate_scale
+        except (InvalidOperation, ValueError):
+            errors.append("rate scale must be a positive number.")
+    return column_map, transforms, errors
+
+
+def _source_preview(job_id: int) -> tuple[list[str], list[list[str]], str | None]:
+    conn = db.connect()
+    try:
+        files = jobs.list_files(job_id, conn=conn)
+    finally:
+        conn.close()
+    original = next((f for f in files if f["role"] == "original"), None)
+    if original is None:
+        return [], [], "this job has no original file to read"
+    try:
+        frame = read_clean(Path(original["path"]))
+    except Exception as exc:  # noqa: BLE001 - show the message instead of crashing
+        return [], [], f"could not read the source file: {exc}"
+    headers = [str(header) for header in frame.columns]
+    sample = frame.head(10).astype("string").fillna("")
+    rows = [[str(cell) for cell in row] for row in sample.itertuples(index=False, name=None)]
+    return headers, rows, None
+
+
+def _mapping_context(job_id: int, *, errors=None, values=None) -> dict:
+    context = _context(job_id, errors=errors, active_tab="mapping")
+    context["show_mapping"] = True
+    job = context["job"]
+    headers, sample_rows, read_error = _source_preview(job_id)
+    all_errors = list(errors or [])
+    if read_error:
+        all_errors.append(read_error)
+    transform_values = job.get("transforms_json")
+    transforms = {}
+    if transform_values:
+        try:
+            transforms = json.loads(transform_values) or {}
+        except ValueError:
+            transforms = {}
+    column_map: dict = {}
+    if job.get("column_map_json"):
+        try:
+            column_map = json.loads(job["column_map_json"]) or {}
+        except ValueError:
+            column_map = {}
+    if not column_map and headers:
+        trunk = context.get("trunk")
+        profile = learning.get_active_profile(
+            trunk.get("carrier_id") if trunk else None, headers)
+        if profile:
+            column_map = profile.get("column_map") or {}
+            transforms = profile.get("transforms") or transforms
+    if not column_map and headers:
+        resolved = resolve_columns(headers)
+        column_map = {target: (headers[resolved[target]]
+                               if target in resolved and resolved[target] < len(headers)
+                               else None)
+                      for target in learning.MAPPING_TARGETS}
+    if values:
+        column_map = values.get("column_map") or column_map
+        transforms = values.get("transforms") or transforms
+    context.update({
+        "headers": headers,
+        "sample_rows": sample_rows,
+        "map_values": {target: column_map.get(target) or ""
+                       for target in learning.MAPPING_TARGETS},
+        "targets": learning.MAPPING_TARGETS,
+        "required_targets": learning.REQUIRED_TARGETS,
+        "strip_currency": bool(transforms.get("strip_currency")),
+        "rate_scale": str(transforms.get("rate_scale") or ""),
+        "carrier_id": context["trunk"].get("carrier_id") if context.get("trunk") else None,
+        "errors": all_errors,
+    })
+    return context
+
+
+def _attachment_disposition(filename: str) -> str:
+    clean = str(filename).replace('"', "").replace("\r", "").replace("\n", "") or "file"
+    ascii_name = clean.encode("ascii", "ignore").decode("ascii") or "file"
+    return f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(clean)}'
+

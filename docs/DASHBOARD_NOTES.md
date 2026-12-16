@@ -353,3 +353,9 @@ answers to `DASHBOARD_PLAN.md` §12.
   status link and schedule POST redirects back there.
 - Draft discard endpoint with CSRF/confirmation and shared-file protection.
 - **Tests:** 1255 passing.
+
+## 3.4.0 — portal contract probe and route split (2026-12-16)
+- `--check-portal` read-only probe (`portal_contract.py`, optional `--check-portal-export`).
+- `webapp/routes/jobs.py` split into `job_context.py`, `job_pages.py`, `job_actions.py`; `jobs.py`
+  now composes the page and action routers.
+- **Tests:** 1262 passing.

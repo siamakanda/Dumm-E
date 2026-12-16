@@ -159,7 +159,7 @@ def test_diff_filters_search_sort_and_pagination(client, tmp_path, monkeypatch):
     by_code = client.get(f"/jobs/{job_id}/diff?sort=prefix&order=desc")
     assert by_code.text.index("1201299") < by_code.text.index("1201200")
 
-    from webapp.routes import jobs as jobs_route
+    from webapp.routes import job_pages as jobs_route
     monkeypatch.setattr(jobs_route, "DIFF_PAGE_SIZE", 2)
     first = client.get(f"/jobs/{job_id}/diff")
     second = client.get(f"/jobs/{job_id}/diff?page=2")
