@@ -301,3 +301,14 @@ answers to `DASHBOARD_PLAN.md` §12.
   header aliases (spaces/underscores) into the same 8 fields, preserving rate text. Automatic
   fallback to paced pagination on any export failure. Export timeout/poll configurable.
   Timing records `portal export_deck_rows` with rows + export job id.
+
+## 3.1.2 — UI smoothing (2026-12-16)
+- **Chronological default:** queue sorts `newest` (created_at DESC, id DESC) by default; selector
+  offers Oldest first / Needs attention first; filters+sort survive HTMX partial polling/pages.
+- **No stale duplicate actions:** forms are hidden when status is not editable; action redirects
+  use notices; validation responses preserve field/checkbox choices; blocker panels link to
+  Understood/Diff. JS disables submit buttons and blocks repeat submits; error banners scroll into
+  view/focus.
+- **Live refresh:** status poll includes `page_status`; a status change sends `HX-Refresh` to
+  reload the full page once so panels disappear/update. Existing diff refresh preserved.
+- **CSS/JS:** `.notice` banner + disabled button styles; no inline scripts/styles.

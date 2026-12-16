@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.1.1 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.1.2 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -539,6 +539,12 @@ It runs as its own process on `127.0.0.1` behind nginx/TLS.
 5. **Rollback** — on an `active` job enter a reason and type `ROLLBACK`. The worker restores the
    previous deck with read-back verification and moves the job to `rolled_back`. Rejected/rolled
    back jobs prompt Keep or Disable on any learned mapping they created.
+
+Uploads convert and diffs compute in background threads; job pages refresh when the worker moves
+a job to a new status, lock edit forms once a job is no longer editable, show success notices
+after saves/actions, preserve form choices after validation errors, and guard against duplicate
+submits by disabling buttons while a request is in flight. The queue defaults to newest-first
+chronological order, with Oldest first and Needs attention first available in the Sort selector.
 
 ![Queue with a ready-for-review job](docs/screenshots/queue.png)
 ![Job review with approve panel](docs/screenshots/job-review.png)

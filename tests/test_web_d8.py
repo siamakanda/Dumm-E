@@ -210,6 +210,9 @@ def test_skip_link_nav_state_color_scheme_and_responsive_css(client):
     assert "prefers-reduced-motion" in css
     js = (root / "webapp/static/app.js").read_text(encoding="utf-8")
     assert "htmx:afterSwap" in js and "htmx:afterRequest" in js
+    assert 'form.dataset.submitting === "1"' in js
+    assert "Working..." in js and "pageshow" in js and "focusAlert" in js
+    assert ".notice" in css and 'button:disabled' in css
 
 
 def test_learning_page_marks_aliases_informational(client):

@@ -77,12 +77,33 @@ def test_queue_lists_jobs_in_attention_order(client):
     ready = jobs.create_job(status="ready_for_review")
     needs = jobs.create_job(status="needs_input")
 
-    page = client.get("/queue")
+    page = client.get("/queue?sort=attention")
 
     assert page.status_code == 200
     html = page.text
     assert f"#{needs}" in html and f"#{ready}" in html and f"#{received}" in html
     assert html.index(f"#{needs}") < html.index(f"#{ready}") < html.index(f"#{received}")
+
+
+def test_queue_sort_modes_show_chronological_and_attention_orders(client):
+    _login(client)
+    ready = jobs.create_job(status="ready_for_review")   # id1
+    received = jobs.create_job(status="received")        # id2
+    needs = jobs.create_job(status="needs_input")        # id3
+
+    newest = client.get("/queue").text
+    assert newest.index(f"#{needs}") < newest.index(f"#{received}") < newest.index(f"#{ready}")
+    assert 'name="sort"' in newest and "Newest first" in newest
+
+    oldest = client.get("/queue?sort=oldest").text
+    assert oldest.index(f"#{ready}") < oldest.index(f"#{received}") < oldest.index(f"#{needs}")
+
+    attention = client.get("/queue?sort=attention").text
+    assert attention.index(f"#{needs}") < attention.index(f"#{ready}") < attention.index(
+        f"#{received}")
+
+    partial = client.get("/queue/partial/rows?sort=oldest")
+    assert "sort=oldest" in partial.text
 
 
 def test_queue_filters_and_partial_poll(client):

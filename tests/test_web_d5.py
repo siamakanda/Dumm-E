@@ -142,6 +142,20 @@ def test_schedule_echo_endpoint(client):
     assert "HH:MM" in bad_time.text
 
 
+def test_schedule_errors_preserve_submitted_date_and_time(client):
+    job_id = _make_job("uploaded")
+    _login(client)
+    token = _token(client.get(f"/jobs/{job_id}").text)
+
+    response = client.post(f"/jobs/{job_id}/schedule", data={
+        "csrf_token": token, "activate_date": "2020-01-01", "activate_time": "09:45"})
+
+    assert response.status_code == 400
+    assert 'value="2020-01-01"' in response.text
+    assert 'value="09:45"' in response.text
+    assert "at least 2 minutes" in response.text
+
+
 def test_schedule_creates_pending_assignment_and_moves_job(client):
     job_id = _make_job("uploaded")
     _login(client)
@@ -151,6 +165,7 @@ def test_schedule_creates_pending_assignment_and_moves_job(client):
         "csrf_token": token, "activate_date": "2099-06-01", "activate_time": "12:30"})
 
     assert response.status_code == 303
+    assert response.headers["location"] == f"/jobs/{job_id}?notice=scheduled"
     rows = _pending()
     assert len(rows) == 1
     row = rows[0]
@@ -312,6 +327,8 @@ def test_rollback_requires_reason_and_typed_confirmation(client):
     wrong_word = client.post(f"/jobs/{job_id}/rollback", data={
         "csrf_token": token, "reason": "bad rates", "confirm": "rollback"})
     assert wrong_word.status_code == 400 and "Type ROLLBACK" in wrong_word.text
+    assert 'value="bad rates"' in wrong_word.text
+    assert 'value="rollback"' in wrong_word.text
 
     assert commands.list_all() == []
     assert jobs.get_job(job_id)["status"] == "active"

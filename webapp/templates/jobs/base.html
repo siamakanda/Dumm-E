@@ -11,6 +11,10 @@
   </div>
 {% endif %}
 
+{% if notice %}
+  <div role="status" class="notice">{{ notice }}</div>
+{% endif %}
+
 <section class="card">
   <dl class="facts">
     <dt>Created</dt><dd>{{ job.created_at | utc }}</dd>

@@ -33,33 +33,40 @@
 
 <section class="card">
   <h2>Edit fields</h2>
-  <form method="post" action="/jobs/{{ job.id }}/understood" class="stack">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="trunk_id">Trunk</label>
-    <select id="trunk_id" name="trunk_id" required>
-      {% for t in trunks %}
-        <option value="{{ t.id }}" {% if job.trunk_id == t.id %}selected{% endif %}>
-          {{ t.carrier_name or "?" }} &mdash; {{ t.name }}
-        </option>
-      {% endfor %}
-    </select>
-    <label for="effective_date">Effective date (YYYY-MM-DD)</label>
-    <input id="effective_date" name="effective_date" value="{{ job.effective_date or '' }}"
-           placeholder="YYYY-MM-DD">
-    <label for="billing_cycle">Billing cycle</label>
-    <input id="billing_cycle" name="billing_cycle" value="{{ job.billing_cycle or '' }}"
-           placeholder="12/6">
-    <label class="check">
-      <input type="checkbox" name="confirm_billing_cycle" value="1"
-             {% if job.billing_cycle_confirmed %}checked{% endif %}>
-      Confirm billing cycle {{ job.billing_cycle or "" }}
-    </label>
-    <button type="submit">Save changes</button>
-  </form>
-  <p class="muted">
-    Saving marks these fields as operator-sourced. Changing the trunk, effective date or billing
-    cycle re-converts the deck and recomputes the diff; confirmation-only edits keep the existing
-    preview and diff.
-  </p>
+  {% if editable %}
+    <form method="post" action="/jobs/{{ job.id }}/understood" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="trunk_id">Trunk</label>
+      <select id="trunk_id" name="trunk_id" required>
+        {% for t in trunks %}
+          <option value="{{ t.id }}" {% if form_trunk_id|string == t.id|string %}selected{% endif %}>
+            {{ t.carrier_name or "?" }} &mdash; {{ t.name }}
+          </option>
+        {% endfor %}
+      </select>
+      <label for="effective_date">Effective date (YYYY-MM-DD)</label>
+      <input id="effective_date" name="effective_date" value="{{ form_effective_date }}"
+             placeholder="YYYY-MM-DD">
+      <label for="billing_cycle">Billing cycle</label>
+      <input id="billing_cycle" name="billing_cycle" value="{{ form_billing_cycle }}"
+             placeholder="12/6">
+      <label class="check">
+        <input type="checkbox" name="confirm_billing_cycle" value="1"
+               {% if form_confirm %}checked{% endif %}>
+        Confirm billing cycle {{ form_billing_cycle or "" }}
+      </label>
+      <button type="submit">Save changes</button>
+    </form>
+    <p class="muted">
+      Saving marks these fields as operator-sourced. Changing the trunk, effective date or billing
+      cycle re-converts the deck and recomputes the diff; confirmation-only edits keep the existing
+      preview and diff.
+    </p>
+  {% else %}
+    <p class="muted">
+      Fields are locked while the job is <strong>{{ job.status }}</strong>. Editing is available
+      only for received, needs-input, ready-for-review and failed jobs.
+    </p>
+  {% endif %}
 </section>
 {% endblock %}

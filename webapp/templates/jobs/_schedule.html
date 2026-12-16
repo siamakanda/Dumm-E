@@ -41,16 +41,17 @@
          hx-trigger="change, keyup changed delay:400ms"
          hx-target="#schedule-echo" hx-include="#activate_date, #activate_time">
       <label for="activate_date">Date (UTC)</label>
-      <input id="activate_date" name="activate_date" value="{{ default_date }}"
+      <input id="activate_date" name="activate_date" value="{{ form_schedule_date }}"
              placeholder="YYYY-MM-DD" required>
       <label for="activate_time">Time (UTC)</label>
-      <input id="activate_time" name="activate_time" value="{{ default_time }}"
+      <input id="activate_time" name="activate_time" value="{{ form_schedule_time }}"
              placeholder="HH:MM" required>
     </div>
     <div id="schedule-echo" aria-live="polite">{{ schedule_echo }}</div>
     {% if pending_for_trunk %}
       <label class="check">
-        <input type="checkbox" name="replace_existing" value="1"> Replace existing schedule
+        <input type="checkbox" name="replace_existing" value="1"
+               {% if form_replace %}checked{% endif %}> Replace existing schedule
       </label>
     {% endif %}
     <button type="submit">Schedule activation</button>

@@ -229,6 +229,21 @@ def test_approve_requires_every_warning_acknowledged(client, tmp_path):
     assert finding["acknowledged_by"] == "admin" and finding["acknowledged_at"]
 
 
+def test_approve_error_preserves_selected_deck_type_and_warning_checks(client, tmp_path):
+    job_id = _make_job(tmp_path, WARN_CSV, confirmed=0)
+    warning_ids = _warning_ids(job_id)
+    assert warning_ids
+    _login(client)
+
+    response = _approve(client, job_id, deck_type="delta",
+                        extra={f"ack_{warning_ids[0]}": "1"})
+
+    assert response.status_code == 400
+    assert "Confirm the billing cycle" in response.text
+    assert re.search(r'name="deck_type" value="delta"[^>]*checked', response.text)
+    assert re.search(f'name="ack_{warning_ids[0]}" value="1"[^>]*checked', response.text)
+
+
 def test_approve_requires_billing_cycle_confirmation(client, tmp_path):
     job_id = _make_job(tmp_path, confirmed=0)
     _login(client)

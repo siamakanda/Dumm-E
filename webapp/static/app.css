@@ -92,6 +92,21 @@ a { color: var(--accent); }
 }
 .banner.danger { background: var(--danger); color: #fff; }
 
+.notice {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--ok);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--ok) 12%, var(--surface));
+  color: var(--text);
+  font-weight: 600;
+}
+
+button:disabled, input[type="submit"]:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);

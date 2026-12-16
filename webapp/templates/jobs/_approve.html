@@ -6,6 +6,10 @@
       <ul>
         {% for blocker in approve_blockers %}<li>{{ blocker }}</li>{% endfor %}
       </ul>
+      <p class="muted">
+        Next step: open <a href="/jobs/{{ job.id }}/understood">Understood</a> to fix fields or
+        confirm the billing cycle, or use <a href="/jobs/{{ job.id }}/diff">Diff</a> to retry/review.
+      </p>
     </div>
   {% endif %}
   <form method="post" action="/jobs/{{ job.id }}/approve" class="stack">
@@ -13,10 +17,12 @@
     <fieldset class="choice">
       <legend>Deck type</legend>
       <label class="check">
-        <input type="radio" name="deck_type" value="full"> Full replacement
+        <input type="radio" name="deck_type" value="full"
+               {% if selected_deck_type == 'full' %}checked{% endif %}> Full replacement
       </label>
       <label class="check">
-        <input type="radio" name="deck_type" value="delta"> Delta (partial changes)
+        <input type="radio" name="deck_type" value="delta"
+               {% if selected_deck_type == 'delta' %}checked{% endif %}> Delta (partial changes)
       </label>
     </fieldset>
     {% if warnings %}
@@ -24,7 +30,8 @@
         <legend>Warnings to acknowledge</legend>
         {% for w in warnings %}
           <label class="check">
-            <input type="checkbox" name="ack_{{ w.id }}" value="1">
+            <input type="checkbox" name="ack_{{ w.id }}" value="1"
+                   {% if w.id in acknowledged_warning_ids %}checked{% endif %}>
             <span class="badge severity-warn">warn</span>
             <strong>{{ w.code }}</strong>: {{ w.message }}
           </label>
@@ -35,7 +42,8 @@
       <fieldset class="choice">
         <legend>Full-vs-Delta</legend>
         <label class="check">
-          <input type="checkbox" name="ack_delta_full" value="1">
+          <input type="checkbox" name="ack_delta_full" value="1"
+                 {% if delta_ack %}checked{% endif %}>
           This deck covers only {{ "%.0f" | format(delta_ack_required.ratio * 100) }}% of the
           active deck's {{ delta_ack_required.active_prefix_count }} prefixes &mdash; approve as a
           full replacement anyway.
@@ -53,7 +61,7 @@
   <form method="post" action="/jobs/{{ job.id }}/reject" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="reject-reason">Reason for rejecting</label>
-    <input id="reject-reason" name="reason" required>
+    <input id="reject-reason" name="reason" value="{{ reject_reason }}" required>
     <button type="submit" class="danger-button">Reject</button>
   </form>
 </section>

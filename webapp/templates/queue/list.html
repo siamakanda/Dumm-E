@@ -24,6 +24,12 @@
     </select>
     <label for="q">Search</label>
     <input id="q" name="q" value="{{ q }}" placeholder="id, carrier, file name">
+    <label for="sort">Sort</label>
+    <select id="sort" name="sort">
+      {% for value, label in sort_options %}
+        <option value="{{ value }}" {% if sort == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
     <button type="submit">Filter</button>
     <span class="muted">{{ total }} job(s)</span>
   </div>

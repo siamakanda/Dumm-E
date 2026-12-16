@@ -28,22 +28,34 @@ def _parse_page(request: Request) -> int:
     return int(raw) if raw.isdigit() and int(raw) > 0 else 1
 
 
-def _base_query(statuses, trunk_id, q) -> str:
+def _parse_sort(request: Request) -> str:
+    raw = request.query_params.get("sort", "newest").strip().lower()
+    return raw if raw in jobs.QUEUE_SORTS else "newest"
+
+
+def _base_query(statuses, trunk_id, q, sort: str = "newest") -> str:
     pairs: list[tuple[str, str]] = [("status", s) for s in statuses]
     if trunk_id is not None:
         pairs.append(("trunk", str(trunk_id)))
     if q:
         pairs.append(("q", q))
+    if sort != "newest":
+        pairs.append(("sort", sort))
     return urlencode(pairs)
+
+
+SORT_OPTIONS = (("newest", "Newest first"), ("oldest", "Oldest first"),
+                ("attention", "Needs attention first"))
 
 
 def _context(request: Request) -> dict:
     statuses, trunk_id, q = _filters(request)
     page = _parse_page(request)
+    sort = _parse_sort(request)
     rows, total = jobs.queue_jobs(statuses=statuses, trunk_id=trunk_id, q=q,
-                                  page=page, page_size=PAGE_SIZE)
+                                  page=page, page_size=PAGE_SIZE, sort=sort)
     pages = max(1, math.ceil(total / PAGE_SIZE)) if total else 1
-    base = _base_query(statuses, trunk_id, q)
+    base = _base_query(statuses, trunk_id, q, sort)
     return {
         "rows": rows,
         "total": total,
@@ -53,6 +65,8 @@ def _context(request: Request) -> dict:
         "statuses": statuses,
         "trunk_id": trunk_id,
         "q": q,
+        "sort": sort,
+        "sort_options": SORT_OPTIONS,
         "trunks": directory.list_trunks(),
         "status_options": jobs.STATUSES,
         "rows_url": "/queue/partial/rows" + (f"?{base}" if base else ""),

@@ -516,11 +516,15 @@ _ATTENTION_ORDER = (
 )
 
 
+QUEUE_SORTS = ("newest", "oldest", "attention")
+
+
 def queue_jobs(*, statuses=None, trunk_id=None, q=None, page: int = 1,
-               page_size: int = 100,
+               page_size: int = 100, sort: str = "newest",
                conn: sqlite3.Connection | None = None) -> tuple[list[dict], int]:
-    """Filtered, attention-ordered, paginated queue rows; returns ``(rows, total)``."""
+    """Filtered, sortable, paginated queue rows; returns ``(rows, total)``."""
     statuses = [s for s in (statuses or []) if s in STATUSES]
+    sort = sort if sort in QUEUE_SORTS else "newest"
     page = max(1, int(page or 1))
     page_size = min(500, max(1, int(page_size or 100)))
     clauses: list[str] = []
@@ -547,10 +551,16 @@ def queue_jobs(*, statuses=None, trunk_id=None, q=None, page: int = 1,
     with _conn(conn) as active:
         total = int(active.execute(
             "SELECT COUNT(*)" + base_from + where, params).fetchone()[0])
+        if sort == "oldest":
+            order_by = "j.created_at ASC, j.id ASC"
+        elif sort == "attention":
+            order_by = f"{_ATTENTION_ORDER}, j.id DESC"
+        else:
+            order_by = "j.created_at DESC, j.id DESC"
         rows = active.execute(
             "SELECT j.*, t.name AS trunk_name, c.name AS carrier_name,"
             " (SELECT COUNT(*) FROM job_files jf WHERE jf.job_id = j.id) AS file_count"
             + base_from + where
-            + f" ORDER BY {_ATTENTION_ORDER}, j.id DESC LIMIT ? OFFSET ?",
+            + f" ORDER BY {order_by} LIMIT ? OFFSET ?",
             [*params, page_size, (page - 1) * page_size]).fetchall()
         return [dict(row) for row in rows], total

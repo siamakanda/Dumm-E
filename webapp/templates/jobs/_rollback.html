@@ -15,9 +15,9 @@
   <form method="post" action="/jobs/{{ job.id }}/rollback" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="rollback-reason">Reason</label>
-    <input id="rollback-reason" name="reason" required>
+    <input id="rollback-reason" name="reason" value="{{ rollback_reason }}" required>
     <label for="rollback-confirm">Type ROLLBACK to confirm</label>
-    <input id="rollback-confirm" name="confirm" required placeholder="ROLLBACK">
+    <input id="rollback-confirm" name="confirm" value="{{ rollback_confirm }}" required placeholder="ROLLBACK">
     <button type="submit" class="danger-button">Rollback</button>
   </form>
 </section>

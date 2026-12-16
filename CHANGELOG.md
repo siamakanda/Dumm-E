@@ -1,5 +1,30 @@
 # Changelog
 
+## 3.1.2 — 2026-12-16
+
+### Improved UI
+
+- **Chronological queue:** `/queue` now defaults to newest-first (`created_at DESC, id DESC`),
+  with a Sort selector for Newest first / Oldest first / Needs attention first; sort/filter state
+  is preserved in the HTMX rows poll and pagination links.
+- **Action locking & feedback:** edit/mapping forms are hidden (with a locked notice) once a job
+  leaves the editable statuses, eliminating stale Save/Mapping buttons that returned 409.
+  Successful actions redirect with a visible notice (`?notice=...`: saved/kept/re-queued,
+  approved, rejected, scheduled, cancelled, rollback requested, diff retry); validation errors
+  preserve submitted form values and checked warnings/deck type/date/time/reason.
+- **Live panel refresh:** status polling carries the page's initial status; when the job status
+  changes (worker or another tab), the server sends `HX-Refresh: true` so the whole job page
+  reloads and action panels update/disappear. Page-level polls keep running while the page is
+  open; non-page polls keep the existing 286 stop behavior.
+- **Double-submit protection:** global submit handler marks forms submitting, prevents repeat
+  submits, disables submit controls with “Working...”/`aria-busy`, and resets on `pageshow`/HTMX
+  errors. Error alerts are scrolled into view and focused on load/swap. Notice/disabled-button
+  styles added.
+
+### Tests
+
+1230 tests passing; `ruff check .` clean.
+
 ## 3.1.1 — 2026-12-16
 
 ### Improved

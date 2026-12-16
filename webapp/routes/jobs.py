@@ -42,6 +42,33 @@ DIFF_CHANGES = (("all", "All"), ("new", "New"), ("removed", "Removed"),
 EDITABLE_STATUSES = {"received", "needs_input", "ready_for_review", "failed"}
 STEP_LABELS = ("Received", "Understood", "Converted", "Validated", "Reviewed", "Approved",
                "Deck created", "Uploaded & verified", "Scheduled", "Activated & verified")
+NOTICES = {
+    "understood_requeued": "Saved — changes re-queued for conversion.",
+    "understood_kept": "Saved — fields unchanged; preview and diff kept.",
+    "understood_saved": "Saved.",
+    "mapping_requeued": "Mapping saved — job re-queued.",
+    "mapping_kept": "Mapping unchanged — preview and diff kept.",
+    "mapping_saved": "Mapping saved.",
+    "approved": "Approved — the worker will create and upload the deck.",
+    "rejected": "Job rejected.",
+    "scheduled": "Activation scheduled.",
+    "schedule_cancelled": "Schedule cancelled.",
+    "rollback_requested": "Rollback requested — waiting for the worker.",
+    "diff_retry": "Diff retry requested — the worker will recompute it.",
+    "retry_queued": "Retry queued.",
+}
+
+
+def _notice_text(code) -> str | None:
+    return NOTICES.get(str(code or "").strip())
+
+
+def _job_redirect(job_id: int, *, suffix: str = "", notice: str | None = None
+                  ) -> RedirectResponse:
+    target = f"/jobs/{job_id}{suffix}"
+    if notice:
+        target += f"?notice={notice}"
+    return RedirectResponse(target, status_code=303)
 
 
 def _job_or_404(job_id: int, conn) -> dict:
@@ -134,7 +161,8 @@ def _steps(job: dict, files: list[dict]) -> list[dict]:
     return steps
 
 
-def _context(job_id: int, *, errors=None, active_tab: str = "understood") -> dict:
+def _context(job_id: int, *, errors=None, active_tab: str = "understood",
+             values: dict | None = None, notice: str | None = None) -> dict:
     conn = db.connect()
     try:
         job = _job_or_404(job_id, conn)
@@ -189,10 +217,36 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood") -> dic
     conversion_pending = bool(
         job["status"] == "received"
         and (job_progress or {}).get("state") in ("queued", "running"))
+    values = values or {}
+    editable = job["status"] in EDITABLE_STATUSES
+    form_trunk_id = values.get("trunk_id", job.get("trunk_id"))
+    form_effective_date = values.get("effective_date", job.get("effective_date") or "")
+    form_billing_cycle = values.get("billing_cycle", job.get("billing_cycle") or "")
+    form_confirm = bool(values.get("confirm_billing_cycle",
+                                   job.get("billing_cycle_confirmed")))
+    form_schedule_date = values.get("activate_date", default_date)
+    form_schedule_time = values.get("activate_time", default_time)
+    form_replace = bool(values.get("replace_existing", False))
+    if values and ("activate_date" in values or "activate_time" in values):
+        echo_text, _ = _schedule_echo(form_schedule_date, form_schedule_time, now_moment)
     return {
         "job": job, "files": files, "findings": findings, "events": events,
         "trunk": trunk, "trunks": trunks, "extracted": _extracted(job),
         "steps": _steps(job, files), "active_tab": active_tab,
+        "editable": editable, "notice": _notice_text(notice),
+        "form_trunk_id": form_trunk_id,
+        "form_effective_date": form_effective_date,
+        "form_billing_cycle": form_billing_cycle,
+        "form_confirm": form_confirm,
+        "form_schedule_date": form_schedule_date,
+        "form_schedule_time": form_schedule_time,
+        "form_replace": form_replace,
+        "selected_deck_type": values.get("deck_type"),
+        "acknowledged_warning_ids": set(values.get("acknowledged") or []),
+        "delta_ack": bool(values.get("delta_ack", False)),
+        "reject_reason": values.get("reject_reason", ""),
+        "rollback_reason": values.get("rollback_reason", ""),
+        "rollback_confirm": values.get("rollback_confirm", ""),
         "retryable": job["status"] == "failed", "errors": errors or [],
         "diff_summary": diff_summary, "warnings": warnings,
         "diff_progress": diff_progress, "diff_pending": diff_pending,
@@ -218,19 +272,21 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood") -> dic
 
 
 def _render_understood(request: Request, job_id: int, *, errors=None,
-                       status_code: int = 200) -> HTMLResponse:
-    ctx = _context(job_id, errors=errors, active_tab="understood")
+                       values: dict | None = None, status_code: int = 200,
+                       notice: str | None = None) -> HTMLResponse:
+    ctx = _context(job_id, errors=errors, active_tab="understood", values=values,
+                   notice=notice)
     return render(request, "jobs/understood.html", ctx, status_code=status_code)
 
 
 @router.get("/jobs/{job_id}", response_class=HTMLResponse)
 def job_detail(request: Request, job_id: int) -> HTMLResponse:
-    return _render_understood(request, job_id)
+    return _render_understood(request, job_id, notice=request.query_params.get("notice"))
 
 
 @router.get("/jobs/{job_id}/understood", response_class=HTMLResponse)
 def job_understood(request: Request, job_id: int) -> HTMLResponse:
-    return _render_understood(request, job_id)
+    return _render_understood(request, job_id, notice=request.query_params.get("notice"))
 
 
 @router.post("/jobs/{job_id}/understood", response_class=HTMLResponse,
@@ -278,7 +334,11 @@ def job_understood_save(
         confirmed = 1 if str(confirm_billing_cycle).strip().lower() in (
             "1", "on", "true", "yes") else 0
         if errors:
-            return _render_understood(request, job_id, errors=errors, status_code=400)
+            return _render_understood(
+                request, job_id, errors=errors, status_code=400,
+                values={"trunk_id": trunk_id, "effective_date": effective_date,
+                        "billing_cycle": billing_cycle,
+                        "confirm_billing_cycle": confirmed})
 
         trunk_name = chosen_trunk["name"] if chosen_trunk else ""
         carrier_name = chosen_trunk.get("carrier_name") if chosen_trunk else None
@@ -327,20 +387,27 @@ def job_understood_save(
         details = {"trunk_id": new_trunk_id, "effective_date": date_value,
                    "billing_cycle": cycle_value, "confirmed": bool(confirmed)}
         current = job["status"]
+        requeued = False
         if current == "ready_for_review" and not conversion_changed:
             jobs.log_event(job_id, "understood_saved", actor=user,
                            details={**details, "requeued": False},
                            from_status=current, to_status=current, conn=conn)
+            notice = "understood_kept"
         elif "received" in jobs.ALLOWED_TRANSITIONS.get(current, frozenset()):
             jobs.transition(job_id, "received", action="understood_saved", actor=user,
                             details={**details, "requeued": True}, conn=conn)
+            requeued = True
+            notice = "understood_requeued"
         else:
             jobs.log_event(job_id, "understood_saved", actor=user,
                            details={**details, "requeued": False},
                            from_status=current, to_status=current, conn=conn)
+            notice = "understood_saved"
+        if current == "received" and not requeued:
+            notice = "understood_saved"
     finally:
         conn.close()
-    return RedirectResponse(f"/jobs/{job_id}/understood", status_code=303)
+    return _job_redirect(job_id, suffix="/understood", notice=notice)
 
 
 @router.post("/jobs/{job_id}/approve", response_class=HTMLResponse,
@@ -384,7 +451,10 @@ async def job_approve(request: Request, job_id: int,
         if delta_warning and not delta_ack:
             errors.append("Acknowledge the Full-vs-Delta warning before approving.")
         if errors:
-            return _render_understood(request, job_id, errors=errors, status_code=400)
+            return _render_understood(
+                request, job_id, errors=errors, status_code=400,
+                values={"deck_type": choice, "acknowledged": acknowledged,
+                        "delta_ack": delta_ack})
         now = db.now_utc()
         jobs.update_job_fields(
             job_id, conn=conn, deck_type=choice, requested_deck_name=deck_name,
@@ -398,7 +468,7 @@ async def job_approve(request: Request, job_id: int,
                         conn=conn)
     finally:
         conn.close()
-    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    return _job_redirect(job_id, notice="approved")
 
 
 @router.post("/jobs/{job_id}/reject", response_class=HTMLResponse,
@@ -417,7 +487,8 @@ def job_reject(request: Request, job_id: int,
         if not text:
             return _render_understood(
                 request, job_id,
-                errors=["A reason is required to reject a job."], status_code=400)
+                errors=["A reason is required to reject a job."], status_code=400,
+                values={"reject_reason": text})
         jobs.transition(job_id, "failed", action="rejected", actor=user,
                         failure_reason=f"Rejected: {text}",
                         details={"reason": text}, conn=conn)
@@ -425,7 +496,7 @@ def job_reject(request: Request, job_id: int,
         conn.close()
     notify.send("job_rejected", f"Job #{job_id} was rejected: {text}",
                 job_id=job_id, details={"reason": text})
-    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    return _job_redirect(job_id, notice="rejected")
 
 
 def _parse_mapping(source) -> tuple[dict, dict, list[str]]:
@@ -612,17 +683,20 @@ async def job_mapping_save(request: Request, job_id: int) -> HTMLResponse:
             jobs.log_event(job_id, "mapping_saved", actor=user,
                            details={**details, "requeued": False},
                            from_status=current, to_status=current, conn=conn)
+            notice = "mapping_kept"
         elif (current != "received"
                 and "received" in jobs.ALLOWED_TRANSITIONS.get(current, frozenset())):
             jobs.transition(job_id, "received", action="mapping_saved", actor=user,
                             details={**details, "requeued": True}, conn=conn)
+            notice = "mapping_requeued"
         else:
             jobs.log_event(job_id, "mapping_saved", actor=user,
                            details={**details, "requeued": False},
                            from_status=current, to_status=current, conn=conn)
+            notice = "mapping_saved"
     finally:
         conn.close()
-    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    return _job_redirect(job_id, notice=notice)
 
 
 @router.get("/jobs/{job_id}/partial/schedule-echo", response_class=HTMLResponse)
@@ -656,19 +730,21 @@ def job_schedule(request: Request, job_id: int, activate_date: str = Form(""),
         if job.get("switch_deck_id") is None or trunk is None:
             raise HTTPException(status_code=409,
                                 detail="job has no uploaded deck/trunk to schedule")
+        replace = str(replace_existing).strip().lower() in ("1", "on", "true", "yes")
+        schedule_values = {"activate_date": activate_date, "activate_time": activate_time,
+                           "replace_existing": replace}
         try:
             moment = _parse_schedule(activate_date, activate_time)
         except ValueError as exc:
             return _render_understood(request, job_id, errors=[str(exc)],
-                                      status_code=400)
+                                      status_code=400, values=schedule_values)
         now_moment = dt.datetime.now(dt.timezone.utc)
         if moment < now_moment + dt.timedelta(minutes=2):
             return _render_understood(
                 request, job_id,
                 errors=["activation time must be at least 2 minutes in the future (UTC)"],
-                status_code=400)
+                status_code=400, values=schedule_values)
         run_at = moment.strftime(config.UTC_FORMAT)
-        replace = str(replace_existing).strip().lower() in ("1", "on", "true", "yes")
         deck_name = (job.get("requested_deck_name")
                      or approvals.deck_name_for(job, trunk) or "")
         try:
@@ -679,7 +755,7 @@ def job_schedule(request: Request, job_id: int, activate_date: str = Form(""),
                 now=now_moment.strftime(config.UTC_FORMAT))
         except ValueError as exc:
             return _render_understood(request, job_id, errors=[str(exc)],
-                                      status_code=400)
+                                      status_code=400, values=schedule_values)
         for row in cancelled:
             old_job_id = row.get("job_id")
             if old_job_id and int(old_job_id) != job_id:
@@ -698,7 +774,7 @@ def job_schedule(request: Request, job_id: int, activate_date: str = Form(""),
                            from_status="scheduled", to_status="scheduled", conn=conn)
     finally:
         conn.close()
-    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    return _job_redirect(job_id, notice="scheduled")
 
 
 @router.post("/jobs/{job_id}/schedule/cancel",
@@ -726,7 +802,7 @@ def job_schedule_cancel(request: Request, job_id: int) -> RedirectResponse:
                         details={"assignment_id": int(target["id"])}, conn=conn)
     finally:
         conn.close()
-    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    return _job_redirect(job_id, notice="schedule_cancelled")
 
 
 @router.post("/jobs/{job_id}/rollback", response_class=HTMLResponse,
@@ -755,13 +831,15 @@ def job_rollback(request: Request, job_id: int, reason: str = Form(""),
         if str(confirm or "").strip() != "ROLLBACK":
             errors.append("Type ROLLBACK to confirm.")
         if errors:
-            return _render_understood(request, job_id, errors=errors, status_code=400)
+            return _render_understood(
+                request, job_id, errors=errors, status_code=400,
+                values={"rollback_reason": reason, "rollback_confirm": confirm})
         commands.enqueue("rollback", job_id=job_id,
                          payload={"job_id": job_id, "reason": text},
                          requested_by=user)
     finally:
         conn.close()
-    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    return _job_redirect(job_id, notice="rollback_requested")
 
 
 @router.get("/jobs/{job_id}/preview", response_class=HTMLResponse)
@@ -923,6 +1001,8 @@ def job_diff(request: Request, job_id: int) -> HTMLResponse:
         "job": job, "files": files, "trunk": trunk, "summary": summary,
         "diff_progress": diff_progress, "diff_pending": diff_pending,
         "job_progress": jobs.get_job_progress(job_id), "conversion_pending": False,
+        "editable": job["status"] in EDITABLE_STATUSES,
+        "notice": _notice_text(request.query_params.get("notice")),
         "unavailable": unavailable, "rows": rows, "total": total, "page": page,
         "pages": pages, "change": change, "q": q, "sort": sort, "order": order,
         "counts": summary["counts"] if summary else {},
@@ -963,7 +1043,7 @@ def job_diff_retry(request: Request, job_id: int) -> RedirectResponse:
                        from_status=job["status"], to_status=job["status"], conn=conn)
     finally:
         conn.close()
-    return RedirectResponse(f"/jobs/{job_id}/diff", status_code=303)
+    return _job_redirect(job_id, suffix="/diff", notice="diff_retry")
 
 
 @router.get("/jobs/{job_id}/diff.csv")
@@ -998,11 +1078,16 @@ def job_status_partial(request: Request, job_id: int) -> Response:
     ctx = _context(job_id, active_tab="understood")
     response = render(request, "jobs/_status.html", ctx)
     previous_state = request.query_params.get("diff_state", "")
+    page_status = request.query_params.get("page_status", "")
     job = ctx["job"]
-    refresh = (job["status"] == "ready_for_review" and not ctx["diff_pending"]
-               and previous_state in ("queued", "running"))
-    if refresh:
+    status_changed = bool(page_status and page_status != job["status"])
+    diff_finished = (job["status"] == "ready_for_review" and not ctx["diff_pending"]
+                     and previous_state in ("queued", "running"))
+    if status_changed or diff_finished:
         response.headers["HX-Refresh"] = "true"
+    elif page_status:
+        # Page-level poll: keep refreshing so worker status transitions reload the page.
+        response.status_code = 200
     elif job["status"] in STOP_POLLING and not ctx["diff_pending"]:
         response.status_code = 286
     return response
@@ -1020,7 +1105,7 @@ def job_retry(request: Request, job_id: int) -> RedirectResponse:
         jobs.transition(job_id, "received", action="retry", actor=user, conn=conn)
     finally:
         conn.close()
-    return RedirectResponse(f"/jobs/{job_id}/understood", status_code=303)
+    return _job_redirect(job_id, suffix="/understood", notice="retry_queued")
 
 
 def _attachment_disposition(filename: str) -> str:

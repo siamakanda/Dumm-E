@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-16 · branch `main` · version `3.1.1` · **1224 tests passing**
+**Last updated:** 2026-12-16 · branch `main` · version `3.1.2` · **1230 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 13,826 lines across 63 Python files (+ webapp/ templates & static) |
-| Tests | 16,144 lines, 1224 tests, ~89 s |
+| Application | 13,935 lines across 63 Python files (+ webapp/ templates & static) |
+| Tests | 16,263 lines, 1230 tests, ~91 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -230,8 +230,8 @@ foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (
 (→ 1138), D8 adds 35 more (→ 1173), the 3.0.1 diff rate-limit hotfix adds 7 more (→ 1180), and
 the 3.0.2 polish increment adds 11 more (→ 1191), the 3.0.3 gap-closure patch adds 5 more
 (→ 1196), the 3.0.4 retention/conversion patch adds 9 more (→ 1205), the 3.0.5 resilience
-patch adds 7 more (→ 1212), 3.1.0 deck-retention/profiling adds 10 more (→ 1222), and 3.1.1
-export-first active-deck fetch adds 2 more (→ 1224).
+patch adds 7 more (→ 1212), 3.1.0 deck-retention/profiling adds 10 more (→ 1222), 3.1.1
+export-first active-deck fetch adds 2 more (→ 1224), and 3.1.2 UI smoothing adds 6 more (→ 1230).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -633,6 +633,26 @@ Notes: `docs/DASHBOARD_NOTES.md`.
 - **Tests (+2: 1222 → 1224):** export POST/poll/file path + parsed rows/progress; export failure
   falls back to paginated rows.
 - **Version:** 3.1.1 (`ui.py`, CHANGELOG, README, docs/PERFORMANCE.md).
+
+### 2.26 UI smoothing 3.1.2 (2026-12-16)
+
+- **Queue:** `jobs.queue_jobs(sort=...)` supports `newest` (default, chronological
+  created_at/id desc), `oldest`, `attention`; `/queue` Sort selector persists sort in base query
+  and HTMX rows partial.
+- **Locked forms / notices:** Understood and Mapping edit forms render only for editable statuses
+  (received/needs_input/ready_for_review/failed), with locked notices otherwise; all action
+  redirects include a notice banner (`?notice=...`) and preserve submitted values/checks on 400.
+  Approve blocker panel includes a next-step link to Understood/Diff.
+- **Live refresh:** `_status.html` sends `page_status`; `/partial/status` returns `HX-Refresh:
+  true` when status differs from the page's status (and on diff completion), keeps returning 200
+  for page-level polls, and retains 286 behavior for callers without `page_status`.
+- **JS/CSS:** global submit guard disables submit controls (`Working...`, `aria-busy`) and blocks
+  duplicate submits, resets on pageshow/htmx errors; alerts scroll into view/focus; `.notice` and
+  disabled-button styles.
+- **Tests (+6: 1224 → 1230):** queue sort modes, non-editable form locking, understood
+  notice/preserved invalid values, page_status refresh, approve preserved choices, schedule
+  preserved date/time; JS/CSS guard assertions.
+- **Version:** 3.1.2 (`ui.py`, CHANGELOG, README).
 
 ## 3. What is left
 

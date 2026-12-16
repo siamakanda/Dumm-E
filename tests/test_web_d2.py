@@ -1,5 +1,6 @@
 """D2 job detail: status polling, Understood, Preview, Files/downloads, History."""
 import hashlib
+import json
 import pathlib
 import re
 import sys
@@ -202,7 +203,7 @@ def test_retry_diff_clears_unavailable_summary_and_audits(client, tmp_path):
     response = client.post(f"/jobs/{job_id}/diff/retry",
                            data={"csrf_token": token})
     assert response.status_code == 303
-    assert response.headers["location"] == f"/jobs/{job_id}/diff"
+    assert response.headers["location"] == f"/jobs/{job_id}/diff?notice=diff_retry"
     assert jobs.get_diff_summary(job_id) is None
     assert jobs.get_diff_progress(job_id) is None
     event = jobs.events_for(job_id)[-1]
@@ -245,6 +246,68 @@ def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
 
     stopped = client.get(f"/jobs/{job_id}/partial/status?diff_state=computed")
     assert stopped.status_code == 286
+
+
+def test_non_editable_job_hides_understood_and_mapping_forms(client):
+    _seed_trunk()
+    job_id = jobs.create_job(status="scheduled", trunk_id=87)
+    path = pathlib.Path(config.ARCHIVE_DIR) / "orig.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x", encoding="utf-8")
+    jobs.add_file(job_id, role="original", path=str(path), sha256="x" * 64,
+                  size_bytes=1, original_name="orig.csv")
+    jobs.update_job_fields(job_id, column_map_json=json.dumps(
+        {"prefix": "ColA", "inter_rate": "ColB", "intra_rate": "ColC"}))
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}").text
+    assert "Fields are locked" in page
+    assert f'action="/jobs/{job_id}/understood"' not in page
+
+    mapping = client.get(f"/jobs/{job_id}/mapping").text
+    assert "Mapping is locked" in mapping
+    assert f'action="/jobs/{job_id}/mapping"' not in mapping
+
+
+def test_understood_save_shows_notice_and_preserves_invalid_values(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+
+    invalid = client.post(f"/jobs/{job_id}/understood", data={
+        "csrf_token": token, "trunk_id": "87", "effective_date": "not-a-date",
+        "billing_cycle": "bad", "confirm_billing_cycle": "1"})
+    assert invalid.status_code == 400
+    assert 'value="bad"' in invalid.text
+    assert "billing cycle must look like 12/6" in invalid.text
+
+    saved = client.post(f"/jobs/{job_id}/understood", data={
+        "csrf_token": token, "trunk_id": "87", "effective_date": "2027-01-01",
+        "billing_cycle": "12/6", "confirm_billing_cycle": "1"})
+    assert saved.status_code == 303
+    assert saved.headers["location"] == f"/jobs/{job_id}/understood?notice=understood_kept"
+    page = client.get(saved.headers["location"]).text
+    assert "Saved — fields unchanged; preview and diff kept." in page
+
+
+def test_page_status_poll_refreshes_when_job_status_changes(client):
+    _seed_trunk()
+    job_id = jobs.create_job(status="scheduled", trunk_id=87)
+    _login(client)
+
+    same = client.get(f"/jobs/{job_id}/partial/status?page_status=scheduled")
+    assert same.status_code == 200
+    assert "HX-Refresh" not in same.headers
+
+    jobs.transition(job_id, "active", action="activated", actor="system")
+    changed = client.get(f"/jobs/{job_id}/partial/status?page_status=scheduled")
+    assert changed.status_code == 200
+    assert changed.headers.get("HX-Refresh") == "true"
+
+    stable = client.get(f"/jobs/{job_id}/partial/status?page_status=active")
+    assert stable.status_code == 200
+    assert "HX-Refresh" not in stable.headers
+    assert client.get(f"/jobs/{job_id}/partial/status").status_code == 286
 
 
 def test_understood_rejects_invalid_values(client, tmp_path):

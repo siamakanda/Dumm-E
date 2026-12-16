@@ -1,5 +1,5 @@
 <section id="job-status" class="card status-panel"
-         hx-get="/jobs/{{ job.id }}/partial/status{% if diff_progress %}?diff_state={{ diff_progress.state }}{% endif %}"
+         hx-get="/jobs/{{ job.id }}/partial/status?page_status={{ job.status }}{% if diff_progress %}&amp;diff_state={{ diff_progress.state }}{% endif %}"
          hx-trigger="every 5s" hx-swap="outerHTML" aria-live="polite">
   <h2>Progress</h2>
   <ol class="steps">
