@@ -323,3 +323,17 @@ answers to `DASHBOARD_PLAN.md` §12.
   labels or Worker idle/down.
 - **Native progress bars:** job status panel has `<progress>` for conversion (value/max) and
   indeterminate for diff, with auto-update copy; queue next-action labels in-progress statuses.
+
+## 3.2.0 — responsiveness, typing protection and page order (2026-12-16)
+- **Polling rules:** status polls only for received, approved, ready-with-diff-pending, and
+  active-with-rollback-pending; stable job pages render no poll attributes. Removed `HX-Refresh`
+  and endless `page_status` polling. Status changes swap `#job-actions` and `#job-status-badge`
+  via OOB fragments.
+- **Editing protection:** `canPoll()` pauses all background polls when the tab is hidden, an
+  editable field is focused, or any form is dirty. Mapping/schedule previews are quiet requests and
+  do not flash the top progress bar.
+- **DB and health:** schema/WAL setup runs once per database file per process; busy timeout is set
+  before WAL checks. Health is computed once per request/render.
+- **Layout:** job detail page shows status action card before tabs, facts collapsed at bottom,
+  ready edit form collapsed; System page Timing summary last.
+- **Tests:** 1240 passing.

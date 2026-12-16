@@ -157,6 +157,16 @@ progress {
   accent-color: var(--accent);
 }
 
+details.card > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+details.edit-details > summary {
+  cursor: pointer;
+  margin-bottom: 0.75rem;
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);

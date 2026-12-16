@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.1.3 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.2.0 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -549,7 +549,10 @@ activity pill** updated every 3s (`Converting job #…`, `Computing diff for job
 `Command sync_trunks (running)`, `Publishing…`, idle or Worker down). Job status panels use native
 `<progress>` bars and the queue marks in-progress rows `Processing…`/`Publishing…`. The queue
 defaults to newest-first chronological order, with Oldest first and Needs attention first
-available in the Sort selector.
+available in the Sort selector. Polling stops once a job is stable, pauses while you are editing or
+the tab is hidden, and updates status/action panels without reloading the page. Job pages show the
+current primary action above the tabs, keep job details collapsed at the bottom, and collapse the
+optional edit form on ready-for-review jobs so Approve is the clear primary action.
 
 ![Queue with a ready-for-review job](docs/screenshots/queue.png)
 ![Job review with approve panel](docs/screenshots/job-review.png)

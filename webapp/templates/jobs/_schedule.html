@@ -37,6 +37,7 @@
   <form method="post" action="/jobs/{{ job.id }}/schedule" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="filter-row" id="schedule-inputs"
+         data-quiet-request="true"
          hx-get="/jobs/{{ job.id }}/partial/schedule-echo"
          hx-trigger="change, keyup changed delay:400ms"
          hx-target="#schedule-echo" hx-include="#activate_date, #activate_time">

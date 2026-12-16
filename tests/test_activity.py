@@ -103,7 +103,7 @@ def test_activity_partial_requires_auth_and_renders_polling_fragment(app):
     assert "<html" not in response.text
     assert 'id="worker-activity"' in response.text
     assert 'data-bg-poll="true"' in response.text
-    assert 'hx-trigger="every 3s"' in response.text
+    assert 'hx-trigger="every 5s [canPoll()]"' in response.text
     assert f"Converting job #{job_id} (1/2)" in response.text
     assert "dot-spin" in response.text
 
@@ -113,6 +113,12 @@ def test_pages_include_loading_bar_and_job_progress(client):
     system = client.get("/system").text
     assert 'id="top-progress"' in system and 'id="global-status"' in system
     assert 'id="worker-activity"' in system
+    assert 'hx-trigger="every 5s [canPoll()]"' in system
+    root = pathlib.Path(__file__).parent.parent
+    mapping = (root / "webapp/templates/jobs/mapping.html").read_text(encoding="utf-8")
+    schedule = (root / "webapp/templates/jobs/_schedule.html").read_text(encoding="utf-8")
+    assert 'data-quiet-request="true"' in mapping
+    assert 'data-quiet-request="true"' in schedule
 
     job_id = jobs.create_job(status="received")
     jobs.set_job_progress(job_id, "running", stage="converting", position=1, total=2)

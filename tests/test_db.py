@@ -48,10 +48,53 @@ def test_pragmas_are_enabled(tmp_path):
     conn = db.connect(tmp_path / "dashboard.db")
     try:
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
         mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
         assert mode.lower() == "wal"
     finally:
         conn.close()
+
+
+def test_schema_setup_runs_once_per_database_path(tmp_path, monkeypatch):
+    calls = []
+    original = db.migrate
+
+    def counted(conn):
+        calls.append(1)
+        original(conn)
+
+    monkeypatch.setattr(db, "migrate", counted)
+    target = tmp_path / "once.db"
+    first = db.connect(target)
+    first.close()
+    second = db.connect(target)
+    second.close()
+
+    assert len(calls) == 1
+    third = db.connect(tmp_path / "other.db")
+    third.close()
+    assert len(calls) == 2
+
+
+def test_assignments_schema_setup_runs_once_per_database_path(tmp_path, monkeypatch):
+    calls = []
+    original = assignments._migrate
+
+    def counted(conn):
+        calls.append(1)
+        original(conn)
+
+    monkeypatch.setattr(assignments, "_migrate", counted)
+    target = tmp_path / "queue.db"
+    first = assignments.connect(target)
+    first.close()
+    second = assignments.connect(target)
+    second.close()
+
+    assert len(calls) == 1
+    third = assignments.connect(tmp_path / "queue2.db")
+    third.close()
+    assert len(calls) == 2
 
 
 def test_shares_a_file_with_the_assignments_queue(tmp_path):

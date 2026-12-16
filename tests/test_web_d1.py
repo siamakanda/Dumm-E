@@ -126,7 +126,7 @@ def test_queue_filters_and_partial_poll(client):
     assert partial.status_code == 200
     assert "<html" not in partial.text
     assert 'id="queue-rows"' in partial.text
-    assert 'hx-trigger="every 10s"' in partial.text
+    assert 'hx-trigger="every 10s [canPoll()]"' in partial.text
     assert "status=ready_for_review" in partial.text
 
 

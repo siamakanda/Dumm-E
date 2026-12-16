@@ -1,5 +1,32 @@
 # Changelog
 
+## 3.2.0 — 2026-12-16
+
+### Dashboard responsiveness, typing protection and page order
+
+- **Stop endless polling:** job status polling now runs only while work is active (received,
+  publishing, diff pending, rollback pending). Stable jobs render no poll attributes. Removed the
+  forever-polling `page_status` branch and all full-page `HX-Refresh` responses.
+- **No typing loss:** status changes/diff completion now return out-of-band swaps for
+  `#job-actions` and `#job-status-badge`, leaving focused fields, drafts and radio/checkbox choices
+  untouched. Background polls pause while typing, while a form has unsaved edits, or when the tab
+  is hidden (`canPoll()`); mapping/schedule typing previews are marked quiet so they don't flash
+  the top progress bar.
+- **DB write contention fixed:** `db.connect`/`assignments.connect` set `busy_timeout` before WAL,
+  skip redundant WAL changes, and run migration/schema setup once per DB file per process (cache +
+  lock). Web views do one health query per render instead of two, and status polling uses a minimal
+  query context.
+- **Buttons fixed:** moved Retry out of the polled status card into the status action card, update
+  action panels only via OOB swaps, and only one primary action card is rendered per status.
+- **Page order:** job page order is header/alerts → progress → status action card → tabs/content
+  → collapsible job details. Ready-for-review edit fields are collapsed under “Edit fields
+  (optional — saving does not approve)” with a **Save fields** button. System page puts Timing
+  summary last.
+
+### Tests
+
+1240 tests passing; `ruff check .` clean.
+
 ## 3.1.3 — 2026-12-16
 
 ### UI loading/background feedback

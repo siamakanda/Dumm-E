@@ -1,0 +1,27 @@
+{% if job.status == 'ready_for_review' %}
+  {% include "jobs/_approve.html" %}
+{% elif job.status in ('uploaded', 'scheduled') %}
+  {% include "jobs/_schedule.html" %}
+{% elif job.status == 'active' %}
+  {% include "jobs/_rollback.html" %}
+{% elif job.status == 'failed' %}
+  <section class="card" id="retry-action">
+    <h2>Retry</h2>
+    <form method="post" action="/jobs/{{ job.id }}/retry" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit">Retry</button>
+    </form>
+    <p class="muted">
+      Retry re-queues conversion. <a href="/jobs/{{ job.id }}/understood">Review fields</a>
+      first if needed.
+    </p>
+  </section>
+{% elif job.status == 'needs_input' %}
+  <section class="card" id="needs-input-action">
+    <h2>Needs input</h2>
+    <p class="muted">
+      Fix the missing or conflicting fields in the
+      <a href="/jobs/{{ job.id }}/understood">Understood</a> tab, then save to re-queue.
+    </p>
+  </section>
+{% endif %}

@@ -40,10 +40,10 @@ sitting and has its own test file.
 | `domain.py` | The vocabulary the rest shares: `Conversion`, `UnknownLayout`, `MissingInput`, `build_deck_name`, `parse_billing_cycle`, `needs_billing_cycle`. No I/O. |
 | `diff.py` | `compare_files` / `delta_warning` — the rate diff between the converted CSV(s) and the deck currently assigned to the trunk (PROJECT_PLAN I4). Counts new/removed/changed prefixes and up/down rate cells, keeps the largest moves as `Decimal`, and warns (`delta_as_full`) when the new deck covers less than `PREFIX_COUNT_FULL_WARN` of the active one. Pure and offline; the caller supplies the active rows. |
 | `operations.py` | Append-only intent log (`data/operations.jsonl`). A `pending` `create_deck` line written before the create call, and read back by `publish`, is what stops a crashed run from creating a second deck (PROJECT_PLAN I5). |
-| `db.py` | Dashboard SQLite store: connects to the shared `data/dumm_e.db` (WAL, FK on) and applies numbered `migrations/*.sql` tracked in `schema_migrations` (coexists with `assignments.py`'s PRAGMA user_version). |
+| `db.py` | Dashboard SQLite store: connects to the shared `data/dumm_e.db` (WAL, FK on, busy_timeout first), applies numbered `migrations/*.sql` tracked in `schema_migrations` once per DB file per process, coexists with `assignments.py`'s PRAGMA user_version. |
 | `jobs.py` | Job state machine: `ALLOWED_TRANSITIONS` table, `create_job`, `transition` (transactional update + `job_events` audit row), files and event helpers. |
 | `commands.py` | Web→worker command queue (`pending`→`running`→`done`/`failed`): atomic `claim_next`, `finish`, `reclaim_stale`. |
-| `health.py` | Worker heartbeat in `settings` (`write_heartbeat`/`heartbeat`), `worker_state` thresholds (ok <120 s, warn <300 s, fail), `background_activity` for the header activity pill, `system_info` for the System page. |
+| `health.py` | Worker heartbeat in `settings` (`write_heartbeat`/`heartbeat`), `worker_state` thresholds (ok <120 s, warn <300 s, fail), `background_activity` for the header activity pill (also supplies worker badge state in one query), `system_info` for the System page. |
 | `daemon.py` | Continuous worker loop (`tick`, `run_forever`): heartbeat, received jobs (`job_runner`, background `ConversionDispatcher` with `job_progress`), rate diffs (`diff_runner`, background `DiffDispatcher` thread with `diff_progress`), approved jobs (`job_publisher`), due assignments via `worker.run_due`, command execution (`sync_trunks`, `rollback`), persistent `PortalSession` reuse (main loop + diff thread). |
 | `retention.py` | Conservative archive cleanup: plans/deletes old unreferenced files and older per-trunk local deck jobs under `ARCHIVE_DIR` (protected statuses + newest N kept), prunes empty dirs. |
 | `deck_retention.py` | Dumm-E-owned switch deck retention: ledger + job ownership mapping, assigned/scheduled/protected rules, newest N per trunk, dry-run plan and guarded apply. |
@@ -162,7 +162,7 @@ Details and sample payloads: `docs/Learnings.md`.
 | `test_golden.py` | each real fixture converts byte-for-byte to `tests/golden/**/expected.csv` |
 | `test_operations.py` | the create-deck intent log and resuming an interrupted create (no duplicate) |
 | `test_export.py` | CSV run-log export: headers, rows, formula-safe cells, empty logs |
-| `test_db.py` | dashboard migrations, pragmas, coexistence with the assignments queue |
+| `test_db.py` | dashboard migrations, pragmas, once-per-path schema init, coexistence with the assignments queue |
 | `test_jobs.py` | state machine: every allowed edge, disallowed raises, audit rows, files |
 | `test_commands.py` | command queue enqueue/claim/finish/stale reclaim |
 | `test_health.py` | heartbeat thresholds and system facts |

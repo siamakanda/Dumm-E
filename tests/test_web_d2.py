@@ -232,6 +232,7 @@ def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
     working = client.get(f"/jobs/{job_id}/partial/status")
     assert working.status_code == 200
     assert "Rate diff computing" in working.text
+    assert 'hx-trigger="every 5s [canPoll()]"' in working.text
 
     jobs.save_diff(job_id, {
         "active_deck_id": 203,
@@ -242,10 +243,15 @@ def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
     jobs.set_diff_progress(job_id, "computed", rows=2)
     refreshed = client.get(f"/jobs/{job_id}/partial/status?diff_state=running")
     assert refreshed.status_code == 200
-    assert refreshed.headers.get("HX-Refresh") == "true"
+    assert "HX-Refresh" not in refreshed.headers
+    assert 'hx-swap-oob="outerHTML"' in refreshed.text
+    assert 'id="job-actions"' in refreshed.text
+    assert 'id="job-status-badge"' in refreshed.text
+    assert "hx-trigger" not in refreshed.text
 
     stopped = client.get(f"/jobs/{job_id}/partial/status?diff_state=computed")
-    assert stopped.status_code == 286
+    assert stopped.status_code == 200
+    assert "hx-trigger" not in stopped.text
 
 
 def test_non_editable_job_hides_understood_and_mapping_forms(client):
@@ -290,7 +296,7 @@ def test_understood_save_shows_notice_and_preserves_invalid_values(client, tmp_p
     assert "Saved — fields unchanged; preview and diff kept." in page
 
 
-def test_page_status_poll_refreshes_when_job_status_changes(client):
+def test_page_status_poll_swaps_actions_without_full_refresh(client):
     _seed_trunk()
     job_id = jobs.create_job(status="scheduled", trunk_id=87)
     _login(client)
@@ -298,16 +304,56 @@ def test_page_status_poll_refreshes_when_job_status_changes(client):
     same = client.get(f"/jobs/{job_id}/partial/status?page_status=scheduled")
     assert same.status_code == 200
     assert "HX-Refresh" not in same.headers
+    assert "hx-trigger" not in same.text
 
     jobs.transition(job_id, "active", action="activated", actor="system")
     changed = client.get(f"/jobs/{job_id}/partial/status?page_status=scheduled")
     assert changed.status_code == 200
-    assert changed.headers.get("HX-Refresh") == "true"
+    assert "HX-Refresh" not in changed.headers
+    assert 'hx-swap-oob="outerHTML"' in changed.text
+    assert 'id="job-actions"' in changed.text
+    assert 'id="job-status-badge"' in changed.text
+    assert 'id="approve"' not in changed.text
+    assert 'id="rollback"' in changed.text
+    assert "hx-trigger" not in changed.text
 
     stable = client.get(f"/jobs/{job_id}/partial/status?page_status=active")
     assert stable.status_code == 200
     assert "HX-Refresh" not in stable.headers
-    assert client.get(f"/jobs/{job_id}/partial/status").status_code == 286
+    final = client.get(f"/jobs/{job_id}/partial/status")
+    assert final.status_code == 200
+    assert "hx-trigger" not in final.text
+
+
+def test_ready_job_page_order_collapses_edit_form_and_puts_facts_last(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/understood").text
+
+    assert 'id="job-status"' in html
+    assert html.index('id="approve"') < html.index('<nav class="tabs"')
+    assert html.index('<nav class="tabs"') < html.index('id="job-facts"')
+    assert '<details class="edit-details">' in html
+    assert "Edit fields (optional" in html
+    assert "Save fields" in html
+    assert "saving fields does not approve" in html
+
+
+def test_status_change_removes_stale_approve_panel_with_oob_swap(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+    jobs.transition(job_id, "approved", action="approved", actor="admin")
+
+    response = client.get(
+        f"/jobs/{job_id}/partial/status?page_status=ready_for_review")
+
+    assert response.status_code == 200
+    assert "HX-Refresh" not in response.headers
+    assert 'id="job-actions" hx-swap-oob="outerHTML"' in response.text
+    assert 'id="job-status-badge" hx-swap-oob="outerHTML"' in response.text
+    assert 'id="approve"' not in response.text
+    assert 'hx-trigger="every 5s [canPoll()]"' in response.text
 
 
 def test_understood_rejects_invalid_values(client, tmp_path):
@@ -369,21 +415,25 @@ def test_status_partial_polls_while_working_and_stops_when_waiting(client):
     working = client.get(f"/jobs/{received}/partial/status")
     assert working.status_code == 200
     assert 'id="job-status"' in working.text
-    assert 'hx-trigger="every 5s"' in working.text
+    assert 'hx-trigger="every 5s [canPoll()]"' in working.text
     assert f"/jobs/{received}/partial/status" in working.text
 
     stopped = client.get(f"/jobs/{waiting}/partial/status")
-    assert stopped.status_code == 286
+    assert stopped.status_code == 200
     assert "</section>" in stopped.text
+    assert "hx-trigger" not in stopped.text
 
 
 @pytest.mark.parametrize("status", ["needs_input", "scheduled", "active", "rolled_back"])
-def test_terminal_or_waiting_statuses_return_286(client, status):
+def test_terminal_or_waiting_statuses_stop_polling(client, status):
     _seed_trunk()
     job_id = jobs.create_job(status=status, trunk_id=87)
     _login(client)
 
-    assert client.get(f"/jobs/{job_id}/partial/status").status_code == 286
+    partial = client.get(f"/jobs/{job_id}/partial/status")
+    assert partial.status_code == 200
+    assert "hx-trigger" not in partial.text
+    assert "hx-get" not in partial.text
 
 
 def test_failed_status_shows_reason_and_retry_moves_to_received(client):
@@ -393,11 +443,13 @@ def test_failed_status_shows_reason_and_retry_moves_to_received(client):
     _login(client)
 
     partial = client.get(f"/jobs/{job_id}/partial/status")
-    assert partial.status_code == 286
+    assert partial.status_code == 200
     assert "boom" in partial.text
-    assert f"/jobs/{job_id}/retry" in partial.text
+    assert f"/jobs/{job_id}/retry" not in partial.text
 
-    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+    page = client.get(f"/jobs/{job_id}/understood").text
+    assert f"/jobs/{job_id}/retry" in page
+    token = _token(page)
     retried = client.post(f"/jobs/{job_id}/retry", data={"csrf_token": token})
     assert retried.status_code == 303
     assert jobs.get_job(job_id)["status"] == "received"

@@ -34,6 +34,7 @@
     <form method="post" action="/jobs/{{ job.id }}/mapping" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div id="mapping-fields"
+           data-quiet-request="true"
            hx-get="/jobs/{{ job.id }}/partial/mapping-preview"
            hx-trigger="change, keyup changed delay:400ms"
            hx-target="#mapping-preview" hx-swap="innerHTML"

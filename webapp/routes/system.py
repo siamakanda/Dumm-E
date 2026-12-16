@@ -8,7 +8,7 @@ import commands as commands_queue
 import health
 import timing
 import worker_log
-from webapp.deps import render, worker_badge
+from webapp.deps import render
 
 router = APIRouter()
 
@@ -25,14 +25,11 @@ def root() -> RedirectResponse:
 
 @router.get("/partial/activity", response_class=HTMLResponse)
 def activity_partial(request: Request) -> HTMLResponse:
-    return render(request, "_activity.html", {"activity": health.background_activity()})
+    return render(request, "_activity.html")
 
 
 @router.get("/system", response_class=HTMLResponse)
 def system_page(request: Request) -> HTMLResponse:
-    level, message, age = health.worker_state()
-    worker = {"level": level, "message": message, "age": age,
-              "label": worker_badge(level)}
     try:
         recent_commands = list(reversed(commands_queue.list_all()[-20:]))
     except Exception:  # noqa: BLE001 - the System page must still render
@@ -46,7 +43,6 @@ def system_page(request: Request) -> HTMLResponse:
     except Exception:  # noqa: BLE001
         timing_summary = []
     return render(request, "system.html", {
-        "worker": worker,
         "info": health.system_info(),
         "recent_commands": recent_commands,
         "recent_events": recent_events,

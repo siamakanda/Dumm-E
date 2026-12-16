@@ -1,5 +1,5 @@
 {% from "_macros.html" import status_badge, next_action %}
-<tbody id="queue-rows" hx-get="{{ rows_url }}" hx-trigger="every 10s"
+<tbody id="queue-rows" hx-get="{{ rows_url }}" hx-trigger="every 10s [canPoll()]"
        hx-swap="outerHTML" aria-live="polite" data-bg-poll="true">
 {% for job in rows %}
   <tr>

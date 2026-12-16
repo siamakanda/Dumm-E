@@ -3,7 +3,7 @@
 {% block title %}Job #{{ job.id }} &mdash; Dumm-E{% endblock %}
 {% block content %}
 <p><a href="/queue">&larr; Queue</a></p>
-<h1>Job #{{ job.id }} {{ status_badge(job.status) }}</h1>
+<h1>Job #{{ job.id }} <span id="job-status-badge">{{ status_badge(job.status) }}</span></h1>
 
 {% if errors %}
   <div role="alert" class="error">
@@ -15,7 +15,31 @@
   <div role="status" class="notice">{{ notice }}</div>
 {% endif %}
 
-<section class="card">
+{% include "jobs/_status.html" %}
+
+<div id="job-actions">
+  {% include "jobs/_actions.html" %}
+</div>
+
+{% if job.status in ('failed', 'rolled_back') and learning_review %}
+  {% include "jobs/_learning_review.html" %}
+{% endif %}
+
+<nav class="tabs" aria-label="Job sections">
+  <a href="/jobs/{{ job.id }}/understood" {% if active_tab == 'understood' %}aria-current="page"{% endif %}>Understood</a>
+  {% if show_mapping %}
+    <a href="/jobs/{{ job.id }}/mapping" {% if active_tab == 'mapping' %}aria-current="page"{% endif %}>Mapping</a>
+  {% endif %}
+  <a href="/jobs/{{ job.id }}/preview" {% if active_tab == 'preview' %}aria-current="page"{% endif %}>Preview</a>
+  <a href="/jobs/{{ job.id }}/diff" {% if active_tab == 'diff' %}aria-current="page"{% endif %}>Diff</a>
+  <a href="/jobs/{{ job.id }}/files" {% if active_tab == 'files' %}aria-current="page"{% endif %}>Files</a>
+  <a href="/jobs/{{ job.id }}/history" {% if active_tab == 'history' %}aria-current="page"{% endif %}>History</a>
+</nav>
+
+{% block tab_content %}{% endblock %}
+
+<details class="card" id="job-facts">
+  <summary>Job details (trunk, dates, deck)</summary>
   <dl class="facts">
     <dt>Created</dt><dd>{{ job.created_at | utc }}</dd>
     <dt>Source</dt><dd>{{ job.source }}</dd>
@@ -37,36 +61,5 @@
     </dd>
     <dt>Deck name</dt><dd>{{ job.requested_deck_name or "—" }}</dd>
   </dl>
-</section>
-
-{% include "jobs/_status.html" %}
-
-{% if job.status in ('failed', 'rolled_back') and learning_review %}
-  {% include "jobs/_learning_review.html" %}
-{% endif %}
-
-{% if job.status == 'ready_for_review' %}
-  {% include "jobs/_approve.html" %}
-{% endif %}
-
-{% if job.status in ('uploaded', 'scheduled') %}
-  {% include "jobs/_schedule.html" %}
-{% endif %}
-
-{% if job.status == 'active' %}
-  {% include "jobs/_rollback.html" %}
-{% endif %}
-
-<nav class="tabs" aria-label="Job sections">
-  <a href="/jobs/{{ job.id }}/understood" {% if active_tab == 'understood' %}aria-current="page"{% endif %}>Understood</a>
-  {% if show_mapping %}
-    <a href="/jobs/{{ job.id }}/mapping" {% if active_tab == 'mapping' %}aria-current="page"{% endif %}>Mapping</a>
-  {% endif %}
-  <a href="/jobs/{{ job.id }}/preview" {% if active_tab == 'preview' %}aria-current="page"{% endif %}>Preview</a>
-  <a href="/jobs/{{ job.id }}/diff" {% if active_tab == 'diff' %}aria-current="page"{% endif %}>Diff</a>
-  <a href="/jobs/{{ job.id }}/files" {% if active_tab == 'files' %}aria-current="page"{% endif %}>Files</a>
-  <a href="/jobs/{{ job.id }}/history" {% if active_tab == 'history' %}aria-current="page"{% endif %}>History</a>
-</nav>
-
-{% block tab_content %}{% endblock %}
+</details>
 {% endblock %}

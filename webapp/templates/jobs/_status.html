@@ -1,7 +1,9 @@
+{% from "_macros.html" import status_badge %}
 <section id="job-status" class="card status-panel"
          data-bg-poll="true"
-         hx-get="/jobs/{{ job.id }}/partial/status?page_status={{ job.status }}{% if diff_progress %}&amp;diff_state={{ diff_progress.state }}{% endif %}"
-         hx-trigger="every 5s" hx-swap="outerHTML" aria-live="polite">
+         {% if polling %}hx-get="/jobs/{{ job.id }}/partial/status?page_status={{ job.status }}{% if diff_progress %}&amp;diff_state={{ diff_progress.state }}{% endif %}"
+         hx-trigger="every 5s [canPoll()]" hx-swap="outerHTML"{% endif %}
+         aria-live="polite">
   <h2>Progress</h2>
   <ol class="steps">
     {% for step in steps %}
@@ -25,17 +27,15 @@
     <p role="status" class="muted">
       Rate diff computing{% if diff_progress and diff_progress.rows %}: {{ diff_progress.rows }}
       active-deck row(s) read{% endif %} &mdash; approval unlocks when it finishes; this page
-      refreshes itself.
+      updates automatically.
     </p>
     <progress aria-label="Rate diff in progress"></progress>
   {% endif %}
   {% if job.failure_reason %}
     <p role="alert" class="error">{{ job.failure_reason }}</p>
   {% endif %}
-  {% if retryable %}
-    <form method="post" action="/jobs/{{ job.id }}/retry" class="inline">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit">Retry</button>
-    </form>
-  {% endif %}
 </section>
+{% if oob_actions %}
+{% include "jobs/_actions_oob.html" %}
+<span id="job-status-badge" hx-swap-oob="outerHTML">{{ status_badge(job.status) }}</span>
+{% endif %}

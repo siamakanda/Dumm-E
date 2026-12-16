@@ -8,11 +8,22 @@ from __future__ import annotations
 
 import datetime as dt
 import sqlite3
+import threading
 from pathlib import Path
 
 import config
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
+_INITIALIZED: set[tuple[str, int]] = set()
+_INIT_LOCK = threading.Lock()
+
+
+def _file_key(target: Path) -> tuple[str, int]:
+    try:
+        inode = target.stat().st_ino
+    except OSError:
+        inode = 0
+    return str(target.resolve()), inode
 
 
 def now_utc() -> str:
@@ -26,10 +37,17 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     target.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(target, timeout=30)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA foreign_keys=ON")
-    migrate(conn)
+    key = _file_key(target)
+    if key not in _INITIALIZED:
+        with _INIT_LOCK:
+            if key not in _INITIALIZED:
+                mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+                if str(mode).lower() != "wal":
+                    conn.execute("PRAGMA journal_mode=WAL")
+                migrate(conn)
+                _INITIALIZED.add(key)
     return conn
 
 

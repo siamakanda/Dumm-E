@@ -213,8 +213,24 @@ def test_skip_link_nav_state_color_scheme_and_responsive_css(client):
     assert 'form.dataset.submitting === "1"' in js
     assert "Working..." in js and "pageshow" in js and "focusAlert" in js
     assert "startProgress" in js and "stopProgress" in js and "isBackgroundPoll" in js
+    assert "canPoll" in js and "data-dirty" in js and "document.hidden" in js
+    assert "data-quiet-request" in js and "isEditableElement" in js
     assert ".notice" in css and 'button:disabled' in css
     assert ".top-progress" in css and ".dot-spin" in css and "progress" in css
+
+
+def test_system_page_puts_timing_summary_last(client, monkeypatch):
+    monkeypatch.setattr(config, "TIMING_ENABLED", True)
+    import timing
+    timing.record("operation", 12.5, scope="job")
+    worker_log.emit("job_processed", job_id=42, status="ready_for_review")
+    _login(client)
+
+    html = client.get("/system").text
+
+    assert html.index("<h2>Worker</h2>") < html.index("<h2>Runtime</h2>")
+    assert html.index("<h2>Recent worker events</h2>") < html.index(
+        "<h2>Timing summary</h2>")
 
 
 def test_learning_page_marks_aliases_informational(client):

@@ -42,15 +42,14 @@ def render(request: Request, name: str, context: dict | None = None,
     }
     if ctx["user"]:
         try:
-            level, message, age = health.worker_state()
-            ctx["worker"] = {"level": level, "message": message, "age": age,
-                             "label": worker_badge(level)}
+            activity = health.background_activity()
+            level = activity.get("worker_level", "fail")
+            ctx["activity"] = activity
+            ctx["worker"] = {"level": level, "message": activity.get("message", ""),
+                             "age": None, "label": worker_badge(level)}
         except Exception:  # noqa: BLE001 - the shell must render even if the DB is broken
             ctx["worker"] = {"level": "fail", "message": "Cannot read worker heartbeat",
                              "age": None, "label": worker_badge("fail")}
-        try:
-            ctx["activity"] = health.background_activity()
-        except Exception:  # noqa: BLE001
             ctx["activity"] = {"busy": False, "level": "fail", "label": "Worker unknown",
                                "items": [], "worker_level": "fail", "message": ""}
     ctx.update(context or {})

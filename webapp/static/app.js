@@ -7,6 +7,30 @@ function isBackgroundPoll(elt) {
   return !!(elt && elt.closest && elt.closest("[data-bg-poll]"));
 }
 
+function isQuietRequest(elt) {
+  return !!(elt && elt.closest &&
+    (elt.closest("[data-bg-poll]") || elt.closest("[data-quiet-request]")));
+}
+
+function isEditableElement(elt) {
+  if (!elt || elt === document.body) {
+    return false;
+  }
+  var tag = elt.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!elt.isContentEditable;
+}
+
+function canPoll() {
+  if (document.hidden) {
+    return false;
+  }
+  if (isEditableElement(document.activeElement)) {
+    return false;
+  }
+  return !document.querySelector('form[data-dirty="1"]');
+}
+window.canPoll = canPoll;
+
 function startProgress() {
   var bar = document.getElementById("top-progress");
   var status = document.getElementById("global-status");
@@ -39,16 +63,30 @@ function stopProgress() {
 
 document.addEventListener("htmx:beforeRequest", function (event) {
   document.documentElement.classList.add("htmx-loading");
-  if (!isBackgroundPoll(event.detail && event.detail.elt)) {
+  var elt = event.detail && event.detail.elt;
+  if (isBackgroundPoll(elt) && !canPoll()) {
+    event.preventDefault();
+    return;
+  }
+  if (!isQuietRequest(elt)) {
     startProgress();
   }
 });
 document.addEventListener("htmx:afterRequest", function (event) {
   document.documentElement.classList.remove("htmx-loading");
-  if (!isBackgroundPoll(event.detail && event.detail.elt)) {
+  if (!isQuietRequest(event.detail && event.detail.elt)) {
     stopProgress();
   }
 });
+function markFormDirty(event) {
+  var target = event.target;
+  var form = target && target.closest ? target.closest("form") : null;
+  if (form) {
+    form.dataset.dirty = "1";
+  }
+}
+document.addEventListener("input", markFormDirty);
+document.addEventListener("change", markFormDirty);
 function focusAlert(scope) {
   var root = scope && scope.querySelector ? scope : document;
   var alert = root.querySelector("[role=alert]:not([hidden])");
@@ -91,6 +129,7 @@ document.addEventListener("submit", function (event) {
     return;
   }
   form.dataset.submitting = "1";
+  delete form.dataset.dirty;
   startProgress();
   var buttons = Array.prototype.slice.call(
     form.querySelectorAll('button[type="submit"], input[type="submit"]'));
@@ -140,6 +179,7 @@ document.addEventListener("htmx:responseError", function (event) {
 });
 document.addEventListener("htmx:sendError", function () {
   resetBusyForms();
+  stopProgress();
 });
 
 (function () {

@@ -69,6 +69,21 @@ def list_all(*, status: str | None = None,
         return [dict(row) for row in rows]
 
 
+def active_for_job(job_id: int, *, kind: str | None = None,
+                   conn: sqlite3.Connection | None = None) -> list[dict]:
+    with _conn(conn) as active:
+        if kind is None:
+            rows = active.execute(
+                "SELECT * FROM commands WHERE job_id=? AND status IN (?, ?) ORDER BY id",
+                (job_id, PENDING, RUNNING)).fetchall()
+        else:
+            rows = active.execute(
+                "SELECT * FROM commands WHERE job_id=? AND kind=?"
+                " AND status IN (?, ?) ORDER BY id",
+                (job_id, kind, PENDING, RUNNING)).fetchall()
+        return [dict(row) for row in rows]
+
+
 def claim_next(now: str | None = None, *,
                conn: sqlite3.Connection | None = None) -> dict | None:
     """Atomically take the oldest pending command, or return ``None``."""

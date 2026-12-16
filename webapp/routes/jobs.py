@@ -126,6 +126,56 @@ def _extracted(job: dict) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
+def _rollback_command(job_id: int, *, conn) -> dict | None:
+    try:
+        rows = commands.active_for_job(job_id, kind="rollback", conn=conn)
+    except Exception:  # noqa: BLE001
+        return None
+    return rows[-1] if rows else None
+
+
+def _should_poll(job: dict, *, diff_pending: bool = False,
+                 rollback_pending: dict | None = None) -> bool:
+    status = job["status"]
+    if status in ("received", "approved"):
+        return True
+    if status == "ready_for_review":
+        return bool(diff_pending)
+    if status == "active":
+        return rollback_pending is not None
+    return False
+
+
+def _status_context(job_id: int) -> dict:
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        files = jobs.list_files(job_id, conn=conn)
+        job_progress = jobs.get_job_progress(job_id, conn=conn)
+        diff_progress = jobs.get_diff_progress(job_id, conn=conn)
+        diff_summary = jobs.get_diff_summary(job_id, conn=conn)
+        rollback_pending = _rollback_command(job_id, conn=conn)
+    finally:
+        conn.close()
+    diff_state = (diff_progress or {}).get("state")
+    diff_pending = bool(
+        diff_state in ("queued", "running")
+        or (job["status"] == "ready_for_review"
+            and bool(job.get("converted_row_count")) and diff_summary is None))
+    conversion_pending = bool(
+        job["status"] == "received"
+        and (job_progress or {}).get("state") in ("queued", "running"))
+    return {
+        "job": job, "files": files, "steps": _steps(job, files),
+        "job_progress": job_progress, "diff_progress": diff_progress,
+        "diff_summary": diff_summary, "conversion_pending": conversion_pending,
+        "diff_pending": diff_pending, "rollback_pending": rollback_pending,
+        "polling": _should_poll(job, diff_pending=diff_pending,
+                                rollback_pending=rollback_pending),
+        "oob_actions": False, "errors": [],
+    }
+
+
 def _steps(job: dict, files: list[dict]) -> list[dict]:
     status = job["status"]
     has_converted = any(f["role"] == "converted" for f in files)
@@ -178,6 +228,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         learning_review = (learning.rows_for_job(job_id, conn=conn)
                            if job["status"] in ("failed", "rolled_back")
                            else {"profiles": [], "aliases": []})
+        rollback_pending = _rollback_command(job_id, conn=conn)
     finally:
         conn.close()
     warnings = [f for f in findings if f["severity"] == "warn"]
@@ -197,14 +248,6 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
                   if row["status"] in (assignments.PENDING, assignments.RUNNING)]
     job_assignment = (max(active_own or own_assignments, key=lambda row: row["id"])
                       if (active_own or own_assignments) else None)
-    try:
-        rollback_cmds = [
-            row for row in commands.list_all()
-            if row["kind"] == "rollback" and row.get("job_id") == job_id
-            and row["status"] in (commands.PENDING, commands.RUNNING)]
-    except Exception:  # noqa: BLE001
-        rollback_cmds = []
-    rollback_pending = rollback_cmds[-1] if rollback_cmds else None
     now_moment = dt.datetime.now(dt.timezone.utc)
     default_date = job.get("effective_date") or now_moment.strftime("%Y-%m-%d")
     default_time = "00:00"
@@ -260,6 +303,9 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         "pending_for_trunk": pending_on_trunk,
         "job_assignment": job_assignment,
         "rollback_pending": rollback_pending,
+        "polling": _should_poll(job, diff_pending=diff_pending,
+                                rollback_pending=rollback_pending),
+        "oob_actions": False,
         "now_utc": now_moment.strftime(config.UTC_FORMAT),
         "default_date": default_date,
         "default_time": default_time,
@@ -844,15 +890,9 @@ def job_rollback(request: Request, job_id: int, reason: str = Form(""),
 
 @router.get("/jobs/{job_id}/preview", response_class=HTMLResponse)
 def job_preview(request: Request, job_id: int) -> HTMLResponse:
-    conn = db.connect()
-    try:
-        job = _job_or_404(job_id, conn)
-        files = jobs.list_files(job_id, conn=conn)
-        findings = jobs.list_findings(job_id, conn=conn)
-        trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
-                 if job.get("trunk_id") is not None else None)
-    finally:
-        conn.close()
+    context = _context(job_id, active_tab="preview")
+    job = context["job"]
+    files = context["files"]
     converted = [f for f in files if f["role"] == "converted"]
     file_param = request.query_params.get("file_id", "")
     selected = next((f for f in converted if str(f["id"]) == file_param), None)
@@ -874,16 +914,12 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
                                              page=preview_data["pages"],
                                              page_size=preview.DEFAULT_PAGE_SIZE,
                                              total_hint=hint)
-    return render(request, "jobs/preview.html", {
-        "job": job, "files": files, "findings": findings, "trunk": trunk,
+    context.update({
         "converted": converted, "selected": selected, "preview": preview_data,
         "file_names": {f["id"]: (f["original_name"] or Path(f["path"]).name)
                        for f in files},
-        "steps": _steps(job, files), "active_tab": "preview",
-        "diff_progress": jobs.get_diff_progress(job_id), "diff_pending": False,
-        "job_progress": jobs.get_job_progress(job_id), "conversion_pending": False,
-        "retryable": job["status"] == "failed", "errors": [],
     })
+    return render(request, "jobs/preview.html", context)
 
 
 @router.get("/jobs/{job_id}/files", response_class=HTMLResponse)
@@ -921,14 +957,12 @@ def job_file_download(request: Request, job_id: int, file_id: int) -> Response:
 
 @router.get("/jobs/{job_id}/diff", response_class=HTMLResponse)
 def job_diff(request: Request, job_id: int) -> HTMLResponse:
+    context = _context(job_id, active_tab="diff")
+    job = context["job"]
+    summary = context["diff_summary"]
+    diff_progress = context["diff_progress"]
     conn = db.connect()
     try:
-        job = _job_or_404(job_id, conn)
-        files = jobs.list_files(job_id, conn=conn)
-        trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
-                 if job.get("trunk_id") is not None else None)
-        summary = jobs.get_diff_summary(job_id, conn=conn)
-        diff_progress = jobs.get_diff_progress(job_id, conn=conn)
         change = request.query_params.get("change", "all").strip().lower()
         if change not in {key for key, _ in DIFF_CHANGES}:
             change = "all"
@@ -992,15 +1026,8 @@ def job_diff(request: Request, job_id: int) -> HTMLResponse:
     chip_links = [{"key": key, "label": label,
                    "href": _url(change=key, page=1),
                    "active": key == change} for key, label in DIFF_CHANGES]
-    diff_state = (diff_progress or {}).get("state")
-    diff_pending = bool(
-        diff_state in ("queued", "running")
-        or (job["status"] == "ready_for_review"
-            and bool(job.get("converted_row_count")) and summary is None))
-    return render(request, "jobs/diff.html", {
-        "job": job, "files": files, "trunk": trunk, "summary": summary,
-        "diff_progress": diff_progress, "diff_pending": diff_pending,
-        "job_progress": jobs.get_job_progress(job_id), "conversion_pending": False,
+    context.update({
+        "summary": summary,
         "editable": job["status"] in EDITABLE_STATUSES,
         "notice": _notice_text(request.query_params.get("notice")),
         "unavailable": unavailable, "rows": rows, "total": total, "page": page,
@@ -1013,9 +1040,8 @@ def job_diff(request: Request, job_id: int) -> HTMLResponse:
         "pct_href": _url(sort="pct", order=pct_order, page=1),
         "prev_href": _url(page=page - 1) if page > 1 else None,
         "next_href": _url(page=page + 1) if page < pages else None,
-        "steps": _steps(job, files), "active_tab": "diff",
-        "retryable": job["status"] == "failed", "errors": [],
     })
+    return render(request, "jobs/diff.html", context)
 
 
 @router.post("/jobs/{job_id}/diff/retry", dependencies=[Depends(csrf_protect)])
@@ -1073,24 +1099,20 @@ def job_history(request: Request, job_id: int) -> HTMLResponse:
     return render(request, "jobs/history.html", ctx)
 
 
-@router.get("/jobs/{job_id}/partial/status")
-def job_status_partial(request: Request, job_id: int) -> Response:
-    ctx = _context(job_id, active_tab="understood")
-    response = render(request, "jobs/_status.html", ctx)
+@router.get("/jobs/{job_id}/partial/status", response_class=HTMLResponse)
+def job_status_partial(request: Request, job_id: int) -> HTMLResponse:
+    ctx = _status_context(job_id)
+    job = ctx["job"]
     previous_state = request.query_params.get("diff_state", "")
     page_status = request.query_params.get("page_status", "")
-    job = ctx["job"]
     status_changed = bool(page_status and page_status != job["status"])
-    diff_finished = (job["status"] == "ready_for_review" and not ctx["diff_pending"]
-                     and previous_state in ("queued", "running"))
+    diff_finished = (job["status"] == "ready_for_review" and not
+                     ctx["diff_pending"] and previous_state in ("queued", "running"))
     if status_changed or diff_finished:
-        response.headers["HX-Refresh"] = "true"
-    elif page_status:
-        # Page-level poll: keep refreshing so worker status transitions reload the page.
-        response.status_code = 200
-    elif job["status"] in STOP_POLLING and not ctx["diff_pending"]:
-        response.status_code = 286
-    return response
+        full = _context(job_id, active_tab="understood")
+        full["oob_actions"] = True
+        ctx = full
+    return render(request, "jobs/_status.html", ctx)
 
 
 @router.post("/jobs/{job_id}/retry", dependencies=[Depends(csrf_protect)])

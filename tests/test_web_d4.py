@@ -394,5 +394,9 @@ def test_status_partial_polls_approved_and_stops_when_uploaded(client):
     uploaded = jobs.create_job(status="uploaded", trunk_id=87)
     _login(client)
 
-    assert client.get(f"/jobs/{approved}/partial/status").status_code == 200
-    assert client.get(f"/jobs/{uploaded}/partial/status").status_code == 286
+    approved_partial = client.get(f"/jobs/{approved}/partial/status")
+    assert approved_partial.status_code == 200
+    assert 'hx-trigger="every 5s [canPoll()]"' in approved_partial.text
+    uploaded_partial = client.get(f"/jobs/{uploaded}/partial/status")
+    assert uploaded_partial.status_code == 200
+    assert "hx-trigger" not in uploaded_partial.text
