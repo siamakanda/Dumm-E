@@ -3,6 +3,11 @@
 Companion to `DASHBOARD_PLAN.md` and `PROJECT_PLAN.md`. Records the adaptation decisions and the
 answers to `DASHBOARD_PLAN.md` §12.
 
+> **Historical record:** entries below describe the state at each release. Where an older entry
+> conflicts with a later one, the newest section wins; current workflow is summarized in README
+> and `IMPLEMENTATION_STATUS.md` §2.29–2.31. The screenshots in `docs/screenshots/` were refreshed
+> on 2026-12-16 for the dedicated Inputs/Review/Schedule/Rollback task pages.
+
 ## How this repo adapts the plan
 - The dashboard lives beside the existing flat modules (`cleaner.py`, `mapper.py`, `validator.py`,
   `diff.py`, `publish.py`, `worker.py`, ...) instead of a `dummy/` package rename.

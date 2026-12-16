@@ -3,6 +3,9 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
+> Release-by-release entries are kept for history; where older ones conflict with a later release,
+> the latest section (currently §2.31, 3.4.0) is authoritative.
+
 **Last updated:** 2026-12-16 · branch `main` · version `3.4.0` · **1262 tests passing**
 
 ---

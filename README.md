@@ -566,14 +566,14 @@ dedicated task pages: **Inputs**, **Review** (the approval form appears only whe
 it), **Schedule** and **Rollback**. The Review page shows blockers with fix links instead of
 disabled approve controls when approval is not available. Drafts can be discarded from the Inputs
 page with explicit confirmation. The Review page reloads when a pending diff finishes; the
-Schedule page has a Refresh status link, and schedule actions return to that page. (Some
-screenshots in `docs/screenshots/` predate the dedicated task-page layout.)
+Schedule page has a Refresh status link, and schedule actions return to that page.
 
-![Queue with a ready-for-review job](docs/screenshots/queue.png)
-![Job review with approve panel](docs/screenshots/job-review.png)
-![System page with worker events](docs/screenshots/system.png)
+![Queue](docs/screenshots/queue.png)
+![Job task overview](docs/screenshots/job.png)
+![Schedule activation page](docs/screenshots/schedule.png)
+![Upload page with input fields](docs/screenshots/upload.png)
 ![Learning page](docs/screenshots/learning.png)
-![Upload page](docs/screenshots/upload.png)
+![System page with worker events](docs/screenshots/system.png)
 ![Mobile queue (390px)](docs/screenshots/mobile-queue.png)
 ![Mobile job detail (390px)](docs/screenshots/mobile-job.png)
 ![Dark mode system page](docs/screenshots/system-dark.png)
@@ -734,7 +734,7 @@ state.py        last-used choices (data/state.json)
 portal.py     switch portal JSON API client (the only place with endpoints)
 webapp/       dashboard FastAPI app (auth, CSRF, headers, routes, Jinja templates, static assets)
 deploy/       service/nginx templates + nightly backup service/timer
-docs/screenshots/  operator-guide captures of the live dashboard
+docs/screenshots/  current operator-guide captures (queue, job task, schedule, upload, system, mobile, dark)
 dumm_e.py     the Dumm-E CLI
 run.bat       launcher: double-click (interactive) or --run-scheduled (worker)
 install.bat   install/remove the worker (Windows Task Scheduler)
