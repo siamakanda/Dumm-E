@@ -281,3 +281,16 @@ answers to `DASHBOARD_PLAN.md` §12.
   mid-flight, next startup clears their progress and jobs remain eligible (`received` /
   `ready_for_review` with no summary) for resubmission.
 - **CI:** `.github/workflows/test.yml` confirmed present; manual dispatch + timeout added.
+
+## 3.1.0 — deck retention + timing telemetry (2026-12-16)
+- **Switch deck pruning:** Dumm-E-owned ledger only (`deck_responses.jsonl` + jobs fallback);
+  protected = currently assigned (rate/inbound) + pending/running assignments + non-terminal jobs
+  (received/needs_input/ready_for_review/approved/scheduled/active); keep newest 4 Dumm-E decks
+  per trunk; unmapped/ambiguous skipped; apply rechecks live assignments; dry-run default.
+- **Local archive pruning:** per trunk keep newest 4 deck jobs + same protected statuses; deletes
+  files only inside `ARCHIVE_DIR`, removes their `job_files` rows/findings, logs `files_pruned`.
+- **Profiling:** `timing.py` writes `logs/timings.jsonl` (rotation `.1`), `--timing-report` and
+  `/system` timing summary; instrumentation added to portal `_request`, job_runner stages,
+  diff_runner stages, job_publisher upload/verify, dispatcher queue waits/total runs, worker tick.
+  `docs/PERFORMANCE.md` summarizes measurements and guidance (keep Python/HTMX; optimize diff
+  write/compare + conversion; React not recommended).

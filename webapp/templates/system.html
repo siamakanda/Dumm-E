@@ -28,6 +28,41 @@
   </dl>
 </section>
 
+{% if timing_summary %}
+<section class="card">
+  <h2>Timing summary</h2>
+  <div class="table-wrap">
+    <table class="data">
+      <caption>Recent timing telemetry, highest total time first</caption>
+      <thead>
+        <tr>
+          <th scope="col">Scope</th>
+          <th scope="col">Operation</th>
+          <th scope="col">Count</th>
+          <th scope="col">Avg ms</th>
+          <th scope="col">P95 ms</th>
+          <th scope="col">Max ms</th>
+          <th scope="col">Total ms</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in timing_summary %}
+          <tr>
+            <td>{{ t.scope }}</td>
+            <td class="mono">{{ t.name }}</td>
+            <td>{{ t.count }}</td>
+            <td>{{ t.avg_ms }}</td>
+            <td>{{ t.p95_ms }}</td>
+            <td>{{ t.max_ms }}</td>
+            <td>{{ t.total_ms }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
 {% if recent_events %}
 <section class="card">
   <h2>Recent worker events</h2>

@@ -15,6 +15,7 @@ import jobs
 import notify
 import operations
 import publish
+import timing
 from domain import build_deck_name
 
 
@@ -28,7 +29,8 @@ def publish_job(portal, job_id: int, *, conn=None, now: str | None = None) -> st
         if job["status"] != "approved":
             return job["status"]
         try:
-            return _publish(portal, job, active)
+            with timing.timed("publish_job", scope="publish", job_id=job_id):
+                return _publish(portal, job, active)
         except Exception as exc:  # noqa: BLE001 - report the failure, never crash the tick
             return _fail(job_id, str(exc), active)
     finally:
@@ -79,7 +81,7 @@ def _publish(portal, job: dict, conn) -> str:
         operations.record("create_deck", deck_name, status="done", response=response)
         deck_id = int(response["id"])
         returned_name = str(response.get("name") or deck_name)
-        publish.store_response(response)
+        publish.store_response(response, trunk_id=trunk.get("id"), trunk_name=trunk.get("name"))
         if returned_name.strip() != deck_name.strip():
             jobs.update_job_fields(job_id, conn=conn, switch_deck_id=deck_id)
             jobs.log_event(job_id, "name_mismatch", actor="system",
@@ -106,7 +108,9 @@ def _publish(portal, job: dict, conn) -> str:
 
     imported_total = 0
     for converted_file in converted:
-        result = portal.upload_rate_deck(deck_id, converted_file["path"])
+        with timing.timed("upload_rate_deck", scope="publish", job_id=job_id,
+                          file=converted_file["original_name"]):
+            result = portal.upload_rate_deck(deck_id, converted_file["path"])
         jobs.log_event(job_id, "upload_result", actor="system",
                        details={"file": converted_file["original_name"],
                                 "result": result}, conn=conn)
@@ -128,7 +132,8 @@ def _publish(portal, job: dict, conn) -> str:
             job_id,
             f"row-count mismatch: sent {expected:,} rate(s) but the switch imported "
             f"{imported_total:,}", conn)
-    stored = _deck_rows(portal, deck_id)
+    with timing.timed("verify_deck_rows", scope="publish", job_id=job_id):
+        stored = _deck_rows(portal, deck_id)
     if stored is not None and stored != expected:
         return _fail(
             job_id,

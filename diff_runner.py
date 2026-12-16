@@ -19,6 +19,7 @@ import config
 import db
 import health
 import jobs
+import timing
 
 RATE_COLUMNS = ("inter_rate", "intra_rate", "indeterminate_rate")
 TERM_COLUMNS = ("connect_fee", "init_duration", "increment", "grace_time")
@@ -218,7 +219,8 @@ def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None,
             raise LookupError(f"job {job_id} not found")
         converted = [f["path"] for f in jobs.list_files(job_id, conn=active)
                      if f["role"] == "converted"]
-        new_map = _converted_map(converted)
+        with timing.timed("converted_read", scope="diff", job_id=job_id):
+            new_map = _converted_map(converted)
         stamp = now or db.now_utc()
 
         active_id = None
@@ -243,9 +245,10 @@ def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None,
 
         try:
             health.write_heartbeat(conn=active)
-            active_id = _active_deck_id(portal, job.get("trunk_id"))
-            if active_id is not None:
-                active_rows = _active_rows(portal, active_id, on_progress=touch)
+            with timing.timed("fetch_active_deck", scope="diff", job_id=job_id):
+                active_id = _active_deck_id(portal, job.get("trunk_id"))
+                if active_id is not None:
+                    active_rows = _active_rows(portal, active_id, on_progress=touch)
             if progress is not None:
                 try:
                     progress(len(active_rows))
@@ -266,18 +269,23 @@ def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None,
             if not _still_current(active, job_id, converted):
                 return {**summary, "stale": True,
                         "counts": {**summary["counts"], "stale": True}}
-            jobs.save_diff(job_id, summary, [], conn=active)
+            with timing.timed("save_unavailable", scope="diff", job_id=job_id):
+                jobs.save_diff(job_id, summary, [], conn=active)
             return summary
 
         old_map = _active_map(active_rows)
-        rows, counts, avg, terms_changed = compare(old_map, new_map)
+        with timing.timed("compare", scope="diff", job_id=job_id,
+                          prefix_count=len(new_map)):
+            rows, counts, avg, terms_changed = compare(old_map, new_map)
         summary = {"active_deck_id": active_id, "counts": counts,
                    "avg_change_pct": avg, "billing_terms_changed": terms_changed,
                    "computed_at": stamp}
         if not _still_current(active, job_id, converted):
             return {**summary, "stale": True,
                     "counts": {**summary["counts"], "stale": True}}
-        jobs.save_diff(job_id, summary, rows, conn=active)
+        with timing.timed("save_diff_rows", scope="diff", job_id=job_id,
+                          rows=len(rows)):
+            jobs.save_diff(job_id, summary, rows, conn=active)
         return summary
     finally:
         if owned:

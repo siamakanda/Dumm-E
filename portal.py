@@ -4,12 +4,14 @@ All portal-specific URLs live here and nowhere else.
 """
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
 import requests
 
 import config
+import timing
 from ui import console
 
 
@@ -65,12 +67,20 @@ class Portal:
         url = self._url(path)
         attempts = self.RETRY_ATTEMPTS if self._retries_by_default(method, retry) else 1
         last_error: Exception | None = None
+        endpoint = re.sub(r"(?<=/)\d+(?=/|$)", "{id}", path.lstrip("/"))
+        label = f"{method.upper()} {endpoint}"
         for attempt in range(attempts):
+            started = time.perf_counter()
             try:
                 response = self.session.request(method, url, timeout=timeout, **kwargs)
             except requests.RequestException as exc:
+                timing.record(label, (time.perf_counter() - started) * 1000.0,
+                              scope="portal", error=type(exc).__name__, attempt=attempt + 1)
                 last_error = exc
             else:
+                timing.record(label, (time.perf_counter() - started) * 1000.0,
+                              scope="portal", status=response.status_code,
+                              attempt=attempt + 1)
                 if response.status_code == 401 and _reauth and path.lstrip("/") != "session/login":
                     # The session cookie expired. Re-authenticate once and replay this request;
                     # a 401 means it was not applied, so even a POST is safe to repeat here.

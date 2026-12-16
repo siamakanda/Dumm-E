@@ -6,6 +6,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 import commands as commands_queue
 import health
+import timing
 import worker_log
 from webapp.deps import render, worker_badge
 
@@ -35,9 +36,14 @@ def system_page(request: Request) -> HTMLResponse:
         recent_events = worker_log.tail(20)
     except Exception:  # noqa: BLE001
         recent_events = []
+    try:
+        timing_summary = timing.summarize(limit=2000)[:10]
+    except Exception:  # noqa: BLE001
+        timing_summary = []
     return render(request, "system.html", {
         "worker": worker,
         "info": health.system_info(),
         "recent_commands": recent_commands,
         "recent_events": recent_events,
+        "timing_summary": timing_summary,
     })

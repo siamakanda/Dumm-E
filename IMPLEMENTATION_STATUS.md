@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-15 · branch `main` · version `3.0.5` · **1212 tests passing**
+**Last updated:** 2026-12-16 · branch `main` · version `3.1.0` · **1222 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 13,094 lines across 61 Python files (+ webapp/ templates & static) |
-| Tests | 15,802 lines, 1212 tests, ~89 s |
+| Application | 13,717 lines across 63 Python files (+ webapp/ templates & static) |
+| Tests | 16,054 lines, 1222 tests, ~94 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -229,8 +229,8 @@ foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (
 13 more (→ 1060), D4 adds 31 more (→ 1091), D5 adds 22 more (→ 1113), D6 adds 25 more
 (→ 1138), D8 adds 35 more (→ 1173), the 3.0.1 diff rate-limit hotfix adds 7 more (→ 1180), and
 the 3.0.2 polish increment adds 11 more (→ 1191), the 3.0.3 gap-closure patch adds 5 more
-(→ 1196), the 3.0.4 retention/conversion patch adds 9 more (→ 1205), and the 3.0.5 resilience
-patch adds 7 more (→ 1212).
+(→ 1196), the 3.0.4 retention/conversion patch adds 9 more (→ 1205), the 3.0.5 resilience
+patch adds 7 more (→ 1212), and 3.1.0 deck-retention/profiling adds 10 more (→ 1222).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -598,6 +598,26 @@ Notes: `docs/DASHBOARD_NOTES.md`.
   pre-warm, signature invalidation, publisher cache warm assertion, startup cleanup and
   run_forever cleanup.
 - **Version:** 3.0.5 (`ui.py`, CHANGELOG, README).
+
+### 2.24 Deck retention + timing telemetry 3.1.0 (2026-12-16)
+
+- **Switch deck retention (`--prune-decks`, dry-run; `--yes` deletes):** only decks in the
+  Dumm-E-created ledger (`deck_responses.jsonl` + job fallback) are candidates; keeps currently
+  assigned decks (`rate_deck_id`/`inbound_rate_deck_id`), decks of pending/running assignments
+  and non-terminal jobs, plus newest `DECK_KEEP_PER_TRUNK=4` Dumm-E decks per trunk. Unmapped or
+  ambiguous decks are skipped; live assignments rechecked right before each delete; per-deck
+  errors reported. Deck response records now include `trunk_id`/`trunk_name`.
+- **Local archive deck retention:** same command also prunes local archive files for older
+  unprotected jobs per trunk (keep newest 4 + non-terminal), removes their `job_files` rows and
+  adds a `files_pruned` audit event; files outside `ARCHIVE_DIR` are never touched.
+- **Timing telemetry (`timing.py`):** JSONL timings for portal requests (normalized endpoints),
+  job conversion stages, diff stages, publish upload/verify, dispatcher queue waits and active
+  worker ticks; rotation at 5 MB; top-10 summary on `/system` and `--timing-report` CLI.
+  `docs/PERFORMANCE.md` records baseline measurements + optimization guidance. `TIMING_ENABLED`,
+  `TIMING_LOG`, `TIMING_LOG_MAX_BYTES`.
+- **Tests (+10: 1212 → 1222):** deck retention plan/apply/safety refusal + unmapped skip; local
+  archive pruning protection; timing record/summarize/disable/rotate/portal/CLI/System summary.
+- **Version:** 3.1.0 (`ui.py`, CHANGELOG, README, docs/PERFORMANCE.md).
 
 ## 3. What is left
 

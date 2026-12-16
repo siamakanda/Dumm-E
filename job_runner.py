@@ -15,6 +15,7 @@ import db
 import directory
 import jobs
 import learning
+import timing
 import uploads
 from cleaner import read_clean
 from domain import UnknownLayout, needs_billing_cycle, parse_billing_cycle
@@ -36,7 +37,8 @@ def process_job(job_id: int, *, now: str | None = None, progress=None) -> str:
             raise LookupError(f"job {job_id} not found")
         if job["status"] != "received":
             return job["status"]
-        return _process(job, conn, now=now, progress=progress)
+        with timing.timed("process_job", scope="job_runner", job_id=job_id):
+            return _process(job, conn, now=now, progress=progress)
     finally:
         conn.close()
 
@@ -87,20 +89,23 @@ def _process(job: dict, conn, *, now: str | None = None, progress=None) -> str:
             _emit_progress(progress, "validating", index - 1, len(prepared))
             frame = item["frame"]
             converted_rows += len(frame)
-            issues = validate(frame)
-            dest = _converted_path(job_id, index, item["original"], moment)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            frame.to_csv(dest, index=False, encoding="utf-8", columns=TEMPLATE_COLUMNS)
-            file_id = jobs.add_file(
-                job_id, role="converted",
-                original_name=f"{item['original']['original_name']}.converted.csv",
-                path=str(dest), sha256="converted", size_bytes=dest.stat().st_size,
-                conn=conn)
-            for issue in issues:
-                findings.append({
-                    "file_id": file_id, "severity": issue.level, "code": issue.code,
-                    "message": issue.message, "rows": list(issue.rows),
-                })
+            original_name = item["original"].get("original_name") or ""
+            with timing.timed("validate_write", scope="job_runner", job_id=job_id,
+                              file=original_name, rows=len(frame)):
+                issues = validate(frame)
+                dest = _converted_path(job_id, index, item["original"], moment)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                frame.to_csv(dest, index=False, encoding="utf-8", columns=TEMPLATE_COLUMNS)
+                file_id = jobs.add_file(
+                    job_id, role="converted",
+                    original_name=f"{item['original']['original_name']}.converted.csv",
+                    path=str(dest), sha256="converted", size_bytes=dest.stat().st_size,
+                    conn=conn)
+                for issue in issues:
+                    findings.append({
+                        "file_id": file_id, "severity": issue.level, "code": issue.code,
+                        "message": issue.message, "rows": list(issue.rows),
+                    })
             _emit_progress(progress, "validating", index, len(prepared))
 
         extracted = _extracted(originals, carrier_name, trunk_name, chosen_date,
@@ -132,7 +137,9 @@ def _convert_one(original: dict, job: dict, *, carrier_id=None, conn=None) -> di
     name = original.get("original_name") or path.name
     if not path.is_file():
         raise UnknownLayout(f"{name}: source file is missing")
-    frame = read_clean(path)
+    job_id = job.get("id")
+    with timing.timed("read_clean", scope="job_runner", job_id=job_id, file=name):
+        frame = read_clean(path)
     headers = list(frame.columns)
     mapping = _mapping_for(job, carrier_id, headers, conn=conn)
     if mapping is None:
@@ -143,15 +150,15 @@ def _convert_one(original: dict, job: dict, *, carrier_id=None, conn=None) -> di
                 "map them on the Mapping tab")
         cycle, cycle_source = _billing_cycle(frame, job)
         init, increment = parse_billing_cycle(cycle)
-        converted = to_template(frame, {"default_init_duration": init,
-                                        "default_increment": increment})
+        cfg = {"default_init_duration": init, "default_increment": increment}
     else:
         column_map, transforms = mapping
         cycle, cycle_source = _mapped_cycle(frame, column_map, job)
         init, increment = parse_billing_cycle(cycle)
-        converted = to_template(frame, {
-            "column_map": column_map, "transforms": transforms,
-            "default_init_duration": init, "default_increment": increment})
+        cfg = {"column_map": column_map, "transforms": transforms,
+               "default_init_duration": init, "default_increment": increment}
+    with timing.timed("map_to_template", scope="job_runner", job_id=job_id, file=name):
+        converted = to_template(frame, cfg)
     return {"original": original, "frame": converted, "cycle": cycle,
             "cycle_source": cycle_source}
 

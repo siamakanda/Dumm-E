@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.0.5 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.1.0 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -188,7 +188,10 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--hash-password` | print a `WEB_PASSWORD_HASH=scrypt$...` line for the dashboard login |
 | `--backup-db` | write a consistent SQLite snapshot into `data/backups/` and exit |
 | `--verify-backup PATH` | verify a backup file's SQLite integrity/schema and exit |
-| `--restore-db PATH --yes` | restore a backup into the live DB (stop web/worker first; keeps a safety copy) |
+| `--restore-db PATH --yes [--force]` | restore a backup into the live DB (stop writers first; refuses live worker/web unless `--force`) |
+| `--cleanup-archive [--yes]` | dry-run old unreferenced archive files; `--yes` deletes |
+| `--prune-decks [--yes]` | dry-run deck retention (assigned + newest 4 Dumm-E decks/trunk, switch + local); `--yes` deletes |
+| `--timing-report` | summarize `logs/timings.jsonl` (count/avg/p95/max/total per operation) |
 | `--test-worker` | self-check the worker (scheduler, schedule, queue, login) and exit |
 | `--list-assignments` | show scheduled assignments and exit |
 | `--cancel-assignment ID` | cancel a pending assignment by id and exit |
@@ -461,15 +464,33 @@ systemctl --user start dumm-e-worker.service dumm-e-web.service
 # Cleanup/retention:
 .venv/bin/python dumm_e.py --cleanup-archive          # dry-run: old unreferenced archive files
 .venv/bin/python dumm_e.py --cleanup-archive --yes    # delete those files (referenced kept)
+.venv/bin/python dumm_e.py --prune-decks              # dry-run: keep assigned + newest 4/trunk
+.venv/bin/python dumm_e.py --prune-decks --yes        # delete older Dumm-E decks + local files
+
+# Performance profiling:
+.venv/bin/python dumm_e.py --timing-report            # grouped timing summary (see docs/PERFORMANCE.md)
 ```
 
 Old unreferenced files under `data/archive/` older than `ARCHIVE_RETENTION_DAYS` (180) are
 listed by `--cleanup-archive` and deleted only with `--yes`; files referenced by any job are
-never touched. `pre-restore-*.db` safety copies are rotated to `PRE_RESTORE_KEEP` (5). The worker
-rotates `logs/worker.jsonl` to `.1` at `WORKER_LOG_MAX_BYTES` (5 MB); use
-`deploy/logrotate-dumm-e` for the systemd-appended `worker.log`/`web.log`/`backup.log`. Received
-uploads convert in a background worker thread (job page shows “Converting deck — file X of Y”),
-so scheduled activations and commands are not blocked by large conversions.
+never touched. **`--prune-decks`** applies deck retention across both switchportal and local
+archives: it only considers decks Dumm-E recorded creating, keeps every currently assigned deck,
+any deck referenced by a scheduled/pending or non-terminal job, plus the newest
+`DECK_KEEP_PER_TRUNK` (4) Dumm-E decks per trunk; dry-run lists candidates and `--yes` deletes.
+Unmapped/ambiguous decks are skipped, never guessed. Local archive pruning deletes only files
+under `data/archive/` for older unprotected jobs and logs `files_pruned`. `pre-restore-*.db`
+safety copies are rotated to `PRE_RESTORE_KEEP` (5). The worker rotates `logs/worker.jsonl` to
+`.1` at `WORKER_LOG_MAX_BYTES` (5 MB); use `deploy/logrotate-dumm-e` for the systemd-appended
+`worker.log`/`web.log`/`backup.log`. Received uploads convert in a background worker thread (job
+page shows “Converting deck — file X of Y”), so scheduled activations and commands are not
+blocked by large conversions.
+
+**Performance profiling:** timing telemetry records each portal request (normalized endpoint),
+conversion stages (`read_clean`, `map_to_template`, `validate_write`), diff stages
+(`converted_read`, `fetch_active_deck`, `compare`, `save_diff_rows`), publish upload/verify and
+dispatcher queue waits to `logs/timings.jsonl`. View the top operations on `/system` or run
+`python dumm_e.py --timing-report`. Set `TIMING_ENABLED=0` to disable; see
+[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) for the current baseline and optimization notes.
 
 If the host has no systemd at all, `install.sh` says so instead of failing obscurely, and you can
 run the one-shot worker from cron:
@@ -663,6 +684,9 @@ learning.py     learned header profiles + scoped trunk aliases, review-needed fl
 backup.py       SQLite online backup, validation, rotation and verified restore
 notify.py       failure/rollback notifications (Slack/Discord/webhook/Telegram, best-effort)
 worker_log.py   structured JSONL worker events (logs/worker.jsonl) + system-page tail
+timing.py       JSONL timing telemetry + summarize() for /system and --timing-report
+deck_retention.py  Dumm-E-owned switch deck retention (assigned + newest 4/trunk, dry-run safe)
+retention.py    archive cleanup (unreferenced old files + local per-trunk deck pruning)
 jobs.py         job state machine + audit events
 commands.py     web -> worker command queue (sync_trunks, rollback)
 health.py       worker heartbeat + system facts for the dashboard

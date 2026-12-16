@@ -161,6 +161,19 @@ def test_reject_route_notifies(client, monkeypatch):
     assert "bad rates" in calls[-1][1]
 
 
+def test_system_page_shows_timing_summary(client, monkeypatch):
+    monkeypatch.setattr(config, "TIMING_ENABLED", True)
+    import timing
+    timing.record("operation", 12.5, scope="job")
+    _login(client)
+
+    html = client.get("/system").text
+
+    assert "Timing summary" in html
+    assert "operation" in html
+    assert "12.5" in html
+
+
 def test_system_page_shows_recent_structured_worker_events(client):
     worker_log.emit("job_processed", job_id=42, status="ready_for_review")
     worker_log.emit("tick_failed", level="error", error="boom")

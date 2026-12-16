@@ -297,9 +297,14 @@ def _count_rows(path: Path) -> int | None:
     return max(0, records - 1)           # the header is not a rate
 
 
-def store_response(response: dict) -> None:
+def store_response(response: dict, *, trunk_id: int | None = None,
+                   trunk_name: str | None = None) -> None:
     """Append the switch's deck-creation response to the audit log, stamped with local time."""
     record = dict(response)
+    if trunk_id is not None:
+        record.setdefault("trunk_id", int(trunk_id))
+    if trunk_name:
+        record.setdefault("trunk_name", str(trunk_name))
     record.setdefault("created_at", dt.datetime.now(dt.timezone.utc).strftime(config.UTC_FORMAT))
     try:
         config.append_jsonl(config.DECK_RESPONSES, record)

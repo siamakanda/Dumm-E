@@ -133,6 +133,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.cleanup_archive:
         return _cleanup_archive(apply=args.yes)
 
+    if args.prune_decks:
+        return _prune_decks(apply=args.yes)
+
+    if args.timing_report:
+        return _timing_report()
+
     if args.tray:
         from tray import run as run_tray
 
@@ -241,6 +247,71 @@ def _cleanup_archive(*, apply: bool) -> int:
     return 1 if result["errors"] else 0
 
 
+def _prune_decks(*, apply: bool) -> int:
+    import deck_retention
+    import retention
+    from portal import Portal
+
+    try:
+        local_plan = retention.plan_local_deck_cleanup()
+    except (OSError, sqlite3.Error) as exc:
+        console.error(str(exc))
+        return 2
+    try:
+        with Portal() as portal:
+            switch_plan = deck_retention.plan_deck_prune(portal)
+            mode = "applied" if apply else "dry-run"
+            print(f"switch deck retention ({mode}, keep newest "
+                  f"{switch_plan['keep_per_trunk']} per trunk + assigned/protected):")
+            print(f"  delete {len(switch_plan['delete'])} deck(s), "
+                  f"keep {len(switch_plan['kept'])}, skip {len(switch_plan['skipped'])}")
+            for item in switch_plan["delete"]:
+                print(f"  {'deleted' if apply else 'would delete'}: deck #{item['deck_id']} "
+                      f"'{item['name']}' on {item['trunk_name']} ({item['reason']})")
+            for item in switch_plan["skipped"]:
+                print(f"  skipped: deck #{item['deck_id']} '{item.get('name')}' ({item['reason']})")
+            switch_result = (deck_retention.apply_deck_prune(portal, switch_plan)
+                             if apply else {"deleted": [], "refused": [], "errors": []})
+    except Exception as exc:  # noqa: BLE001 - portal/network failures abort cleanly
+        console.error(str(exc))
+        return 2
+    print(f"local deck archive retention ({'applied' if apply else 'dry-run'}, keep newest "
+          f"{local_plan['keep_per_trunk']} deck job(s) per trunk + non-terminal jobs):")
+    print(f"  {'delete' if apply else 'would clean'} {local_plan['would_delete_jobs']} job(s), "
+          f"{local_plan['would_delete_files']} file(s), {local_plan['total_bytes']} bytes")
+    for item in local_plan["jobs"]:
+        print(f"  {'deleted' if apply else 'would delete'} job #{item['job_id']} "
+              f"'{item.get('deck_name') or '—'}' on {item.get('trunk_name') or item['trunk_id']} "
+              f"({len(item['files'])} file(s), {item['size_bytes']} bytes)")
+    local_result = (retention.cleanup_local_decks(dry_run=False)
+                    if apply else {"errors": [], "deleted_files": []})
+    if not apply:
+        print("dry-run only; pass --yes to delete these older switch decks and local files")
+    for error in switch_result.get("errors", []):
+        console.error(f"switch delete failed for deck {error['deck_id']}: {error['error']}")
+    for item in switch_result.get("refused", []):
+        print(f"  refused: deck #{item['deck_id']} ({item['reason']})")
+    for error in local_result.get("errors", []):
+        console.error(f"local cleanup failed for {error['path']}: {error['error']}")
+    return 1 if (switch_result.get("errors") or local_result.get("errors")) else 0
+
+
+def _timing_report() -> int:
+    import timing
+
+    rows = timing.summarize()
+    if not rows:
+        print(f"no timing records in {config.TIMING_LOG} yet")
+        return 0
+    print(f"{'SCOPE':10s} {'OPERATION':34s} {'COUNT':>7s} {'AVG_MS':>9s} "
+          f"{'P95_MS':>9s} {'MAX_MS':>9s} {'TOTAL_MS':>11s}")
+    for row in rows:
+        print(f"{row['scope'][:10]:10s} {row['name'][:34]:34s} {row['count']:7d} "
+              f"{row['avg_ms']:9.2f} {row['p95_ms']:9.2f} {row['max_ms']:9.2f} "
+              f"{row['total_ms']:11.2f}")
+    return 0
+
+
 def _needs_setup(args: argparse.Namespace) -> bool:
     """Explain a missing portal login up front, and name the file to fix.
 
@@ -263,7 +334,7 @@ def _is_interactive_conversion(args: argparse.Namespace) -> bool:
                     args.cancel_assignment is not None, args.run_scheduled, args.test_worker,
                     args.version, args.status, args.tray, args.dry_run, args.worker,
                     args.backup_db, args.verify_backup, args.restore_db, args.cleanup_archive,
-                    args.yes, args.force))
+                    args.prune_decks, args.timing_report, args.yes, args.force))
 
 
 def _paint_setup() -> None:
@@ -1280,6 +1351,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="with --restore-db, bypass the live worker/web guard")
     parser.add_argument("--cleanup-archive", action="store_true",
                         help="list (dry-run) old unreferenced archive files; --yes deletes them")
+    parser.add_argument("--prune-decks", action="store_true",
+                        help="dry-run deck retention (keep assigned + newest 4 Dumm-E decks/trunk "
+                             "on switch + local archive); --yes deletes")
+    parser.add_argument("--timing-report", action="store_true",
+                        help="summarize logs/timings.jsonl (count/avg/p95/max/total per operation)")
     parser.add_argument("--menu", action="store_true",
                         help="show the interactive control panel")
     parser.add_argument("--install-scheduler", action="store_true",

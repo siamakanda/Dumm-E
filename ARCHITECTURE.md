@@ -45,7 +45,9 @@ sitting and has its own test file.
 | `commands.py` | Web→worker command queue (`pending`→`running`→`done`/`failed`): atomic `claim_next`, `finish`, `reclaim_stale`. |
 | `health.py` | Worker heartbeat in `settings` (`write_heartbeat`/`heartbeat`), `worker_state` thresholds (ok <120 s, warn <300 s, fail), `system_info` for the System page. |
 | `daemon.py` | Continuous worker loop (`tick`, `run_forever`): heartbeat, received jobs (`job_runner`, background `ConversionDispatcher` with `job_progress`), rate diffs (`diff_runner`, background `DiffDispatcher` thread with `diff_progress`), approved jobs (`job_publisher`), due assignments via `worker.run_due`, command execution (`sync_trunks`, `rollback`), persistent `PortalSession` reuse (main loop + diff thread). |
-| `retention.py` | Conservative archive cleanup: plans/deletes only old unreferenced files under `ARCHIVE_DIR` (never `job_files` references), prunes empty dirs. |
+| `retention.py` | Conservative archive cleanup: plans/deletes old unreferenced files and older per-trunk local deck jobs under `ARCHIVE_DIR` (protected statuses + newest N kept), prunes empty dirs. |
+| `deck_retention.py` | Dumm-E-owned switch deck retention: ledger + job ownership mapping, assigned/scheduled/protected rules, newest N per trunk, dry-run plan and guarded apply. |
+| `timing.py` | JSONL timing telemetry (size-rotated) + `timed()` context manager + `summarize()` for `/system` and `--timing-report`. |
 | `diff_runner.py` | Rate diff vs active deck with paced 500-row pages, gzip disk row cache (`data/diff_cache`, 24h, metadata-signature + rate-count validated), converted-deck cache pre-warm, progress callbacks, stale-result guard. |
 | `directory.py` | `sync_trunks(portal)` upserts carriers/trunks into the DB; `list_trunks` reads them. |
 | `uploads.py` | Web upload staging/validation/archiving: CSV/XLSX whitelist, streaming SHA-256 with size cap, `ARCHIVE_DIR/<yyyy>/<mm>/<sha16>_<safe-name>`, duplicate lookup on non-failed jobs. |
@@ -184,6 +186,9 @@ Details and sample payloads: `docs/Learnings.md`.
 | `test_mapping_runner.py` | mapper column_map/transforms, job mapping vs learned profile, disabling restores needs_input |
 | `test_web_d6.py` | mapping tab/preview/validation/remember flow, Learning page/aliases/review flag, Audit filters/pagination |
 | `test_backup.py` | online backup/validation/rotation, restore safety copy, CLI backup/verify/restore flags |
+| `test_retention.py` | archive cleanup plan/dry-run/apply + CLI |
+| `test_deck_retention.py` | Dumm-E switch deck plan/apply/protection/refusal + local per-trunk archive pruning |
+| `test_timing.py` | timing record/summarize/disable/rotate/portal endpoint normalization/CLI report |
 | `test_notify.py` | Slack/Discord/webhook/Telegram payloads, secret redaction, best-effort error paths, rollback/publish hooks |
 | `test_missed_schedule.py` | 24h missed-schedule boundary, retry-time semantics, dashboard job return-to-uploaded, notice |
 | `test_worker_log.py` | JSONL emit/tail, malformed-line skipping, tick job/error/failure structured events |

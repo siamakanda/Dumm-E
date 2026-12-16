@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.1.0 — 2026-12-16
+
+### Added
+
+- **Deck retention (`--prune-decks`)**: dry-run by default (`--yes` deletes), covering both
+  switchportal and local archives. Switch decks: only decks recorded as Dumm-E-created (response
+  ledger + job fallback) are considered; keeps the currently assigned deck, any deck referenced by
+  a scheduled/pending or non-terminal job, plus the newest `DECK_KEEP_PER_TRUNK=4` Dumm-E decks per
+  trunk; re-checks live assignments before each delete; unmapped/ambiguous decks are skipped.
+  Local archives: per trunk keep the newest 4 deck jobs + non-terminal jobs, deleting older job
+  archive files and `job_files` rows with a `files_pruned` audit event. Deck responses now record
+  `trunk_id`/`trunk_name` for future ownership mapping.
+- **Timing telemetry (`timing.py`)**: JSONL timing records for portal requests (by normalized
+  endpoint), conversion stages, diff stages, publish upload/verify, dispatcher queue waits and
+  worker ticks; size-rotated to `.1`; top operations shown on `/system` and summarized by
+  `dumm_e.py --timing-report` (`TIMING_ENABLED`, `TIMING_LOG`, `TIMING_LOG_MAX_BYTES`).
+  `docs/PERFORMANCE.md` records the baseline measurements and optimization guidance.
+- **CI** already existed; unchanged from 3.0.5 (Ubuntu/Windows Python 3.11/3.13, Ruff + pytest).
+
+### Tests
+
+1222 tests passing; `ruff check .` clean.
+
 ## 3.0.5 — 2026-12-15
 
 ### Improved

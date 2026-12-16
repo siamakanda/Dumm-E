@@ -23,6 +23,7 @@ import job_publisher
 import job_runner
 import jobs
 import notify
+import timing
 import worker
 import worker_log
 from portal import Portal
@@ -90,7 +91,7 @@ class ConversionDispatcher:
             self._pending.add(job_id)
         jobs.set_job_progress(job_id, "queued", stage="queued", position=0, total=0,
                               updated_at=now)
-        self._queue.put((job_id, now))
+        self._queue.put((job_id, now, time.monotonic()))
         return True
 
     def _loop(self) -> None:
@@ -98,10 +99,13 @@ class ConversionDispatcher:
             item = self._queue.get()
             if item is None:
                 return
-            job_id, now = item
-            self._done.put(self._run_one(job_id, now))
+            job_id, now, queued_at = item
+            self._done.put(self._run_one(job_id, now, queued_at))
 
-    def _run_one(self, job_id: int, now: str) -> dict:
+    def _run_one(self, job_id: int, now: str, queued_at: float | None = None) -> dict:
+        if queued_at is not None:
+            timing.record("queue_wait", (time.monotonic() - queued_at) * 1000.0,
+                          scope="conversion", job_id=job_id)
         last_update = [0.0]
 
         def progress(*, stage: str, position=None, total=None):
@@ -116,7 +120,8 @@ class ConversionDispatcher:
         try:
             jobs.set_job_progress(job_id, "running", stage="preparing", position=0,
                                   total=0, updated_at=db.now_utc())
-            new_status = self.processor(job_id, now=now, progress=progress)
+            with timing.timed("run_job", scope="conversion", job_id=job_id):
+                new_status = self.processor(job_id, now=now, progress=progress)
             jobs.set_job_progress(job_id, new_status, stage="done",
                                   updated_at=db.now_utc())
             if new_status == "failed":
@@ -179,7 +184,7 @@ class DiffDispatcher:
                 return False
             self._pending.add(job_id)
         jobs.set_diff_progress(job_id, "queued", updated_at=now)
-        self._queue.put((job_id, now))
+        self._queue.put((job_id, now, time.monotonic()))
         return True
 
     def _loop(self) -> None:
@@ -187,10 +192,13 @@ class DiffDispatcher:
             item = self._queue.get()
             if item is None:
                 return
-            job_id, now = item
-            self._done.put(self._run_one(job_id, now))
+            job_id, now, queued_at = item
+            self._done.put(self._run_one(job_id, now, queued_at))
 
-    def _run_one(self, job_id: int, now: str) -> dict:
+    def _run_one(self, job_id: int, now: str, queued_at: float | None = None) -> dict:
+        if queued_at is not None:
+            timing.record("queue_wait", (time.monotonic() - queued_at) * 1000.0,
+                          scope="diff", job_id=job_id)
         last_update = [0.0]
 
         def on_progress(count):
@@ -202,9 +210,10 @@ class DiffDispatcher:
 
         try:
             jobs.set_diff_progress(job_id, "running", rows=0, updated_at=db.now_utc())
-            with self.portal_factory() as portal:
-                summary = diff_runner.compute_diff(portal, job_id, now=now,
-                                                   progress=on_progress)
+            with timing.timed("run_diff", scope="diff", job_id=job_id):
+                with self.portal_factory() as portal:
+                    summary = diff_runner.compute_diff(portal, job_id, now=now,
+                                                       progress=on_progress)
             counts = summary.get("counts") or {}
             status = "unavailable" if counts.get("unavailable") else "computed"
             jobs.set_diff_progress(
@@ -495,10 +504,15 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
         while not stop_event.is_set():
             stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             try:
+                started = time.perf_counter()
                 report = tick(portal_factory=main_session,
                               now=now_fn() if now_fn else None,
                               diff_manager=dispatcher,
                               conversion_manager=conversion_manager)
+                if any(report.get(key) for key in
+                       ("jobs", "diffs", "publishes", "commands", "assignments")):
+                    timing.record("tick", (time.perf_counter() - started) * 1000.0,
+                                  scope="worker")
                 _log_report(report, stamp)
             except KeyboardInterrupt:
                 break
