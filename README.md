@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.1.0 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.1.1 ──────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -428,10 +428,13 @@ Structured worker logs are JSONL in `logs/worker.jsonl` (one object per line wit
 also notify one configured channel (`NOTIFY_CHANNEL` = `slack` / `discord` / `webhook` / `telegram`
 or `none`; see `.env.example`). A pending assignment missed by more than
 `ASSIGN_MAX_LATENESS_HOURS` (default 24h) is marked failed for review instead of firing late.
-Rate-diff reads use 500-row pages paced under the portal's 120 requests/min limit, cache active
-deck rows on disk under `data/diff_cache` (`DIFF_CACHE_SECONDS`, default 24h, validated against
-the deck's `rate_count`), run in a background worker thread with live progress shown on the job
-and Diff tabs, and automatically retry a transient unavailable diff after `DIFF_RETRY_SECONDS`
+Rate-diff reads prefer the switch's async CSV export (`POST rate-decks/{id}/rates/export`, poll
+`GET jobs/{id}`, download `GET jobs/{id}/file`) — one export instead of hundreds of paged GETs —
+and fall back to 500-row pages paced under the portal's 120 requests/min limit if export is
+unavailable. Fetched rows are cached on disk under `data/diff_cache` (`DIFF_CACHE_SECONDS`,
+default 24h, validated against the deck metadata signature + `rate_count`), diffs run in a
+background worker thread with live progress shown on the job and Diff tabs, and transient
+unavailable diffs retry automatically after `DIFF_RETRY_SECONDS`
 (up to `DIFF_RETRY_ATTEMPTS`); when retries are exhausted, the Diff tab's **Retry diff** button
 resets it without reconverting. Confirmation-only edits on Understood — or confirming an unchanged
 mapping on a ready job — keep the preview and diff instead of re-queueing. The worker reuses one

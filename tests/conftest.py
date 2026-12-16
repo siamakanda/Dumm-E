@@ -50,8 +50,9 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "NOTIFY_TELEGRAM_TOKEN", "")
     monkeypatch.setattr(config, "NOTIFY_TELEGRAM_CHAT_ID", "")
     monkeypatch.setattr(config, "WEB_PORT", 0)          # never probe the live web port in tests
-    # Keep pagination pacing off in unit tests.
+    # Keep pagination pacing off in unit tests; export is tested explicitly.
     monkeypatch.setattr(config, "RATES_MIN_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(config, "RATES_EXPORT_ENABLED", False)
     # Tests must never spawn a real Windows tray process.
     monkeypatch.setenv("DUMME_NO_TRAY", "1")
     # The worker tests exercise due assignment logic; let them behave as if a UI is alive.

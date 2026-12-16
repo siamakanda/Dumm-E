@@ -294,3 +294,10 @@ answers to `DASHBOARD_PLAN.md` §12.
   diff_runner stages, job_publisher upload/verify, dispatcher queue waits/total runs, worker tick.
   `docs/PERFORMANCE.md` summarizes measurements and guidance (keep Python/HTMX; optimize diff
   write/compare + conversion; React not recommended).
+
+## 3.1.1 — export-first active-deck fetch (2026-12-16)
+- `Portal.get_deck_rows` uses the switch's async CSV export: `POST /rate-decks/{id}/rates/export`
+  (json `{}`) → poll `GET /jobs/{id}` until `state=done` → `GET /jobs/{id}/file`; CSV parsed with
+  header aliases (spaces/underscores) into the same 8 fields, preserving rate text. Automatic
+  fallback to paced pagination on any export failure. Export timeout/poll configurable.
+  Timing records `portal export_deck_rows` with rows + export job id.

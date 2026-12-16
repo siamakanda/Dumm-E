@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.1.1 — 2026-12-16
+
+### Improved
+
+- **Export-first active-deck fetch:** `Portal.get_deck_rows` now uses the switch's async CSV
+  export (`POST /rate-decks/{id}/rates/export?search=` → poll `GET /jobs/{id}` → download
+  `GET /jobs/{id}/file`) and parses the exported CSV header aliases, replacing hundreds of paced
+  `GET /rate-decks/{id}/rates` page requests with one export job + download. If export fails or
+  returns unusable CSV it automatically falls back to the existing paced pagination.
+  Configurable with `RATES_EXPORT_ENABLED=1`, `RATES_EXPORT_POLL_SECONDS=0.5`,
+  `RATES_EXPORT_TIMEOUT_SECONDS=180`. Export parsing keeps rate text exact and reports progress
+  every 10k rows for the UI.
+- Timing telemetry records `portal export_deck_rows` with row count and export job id.
+
+### Tests
+
+1224 tests passing; `ruff check .` clean.
+
 ## 3.1.0 — 2026-12-16
 
 ### Added

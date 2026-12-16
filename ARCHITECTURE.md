@@ -48,7 +48,7 @@ sitting and has its own test file.
 | `retention.py` | Conservative archive cleanup: plans/deletes old unreferenced files and older per-trunk local deck jobs under `ARCHIVE_DIR` (protected statuses + newest N kept), prunes empty dirs. |
 | `deck_retention.py` | Dumm-E-owned switch deck retention: ledger + job ownership mapping, assigned/scheduled/protected rules, newest N per trunk, dry-run plan and guarded apply. |
 | `timing.py` | JSONL timing telemetry (size-rotated) + `timed()` context manager + `summarize()` for `/system` and `--timing-report`. |
-| `diff_runner.py` | Rate diff vs active deck with paced 500-row pages, gzip disk row cache (`data/diff_cache`, 24h, metadata-signature + rate-count validated), converted-deck cache pre-warm, progress callbacks, stale-result guard. |
+| `diff_runner.py` | Rate diff vs active deck (portal export-first fetch with paced 500-row fallback), gzip disk row cache (`data/diff_cache`, 24h, metadata-signature + rate-count validated), converted-deck cache pre-warm, progress callbacks, stale-result guard. |
 | `directory.py` | `sync_trunks(portal)` upserts carriers/trunks into the DB; `list_trunks` reads them. |
 | `uploads.py` | Web upload staging/validation/archiving: CSV/XLSX whitelist, streaming SHA-256 with size cap, `ARCHIVE_DIR/<yyyy>/<mm>/<sha16>_<safe-name>`, duplicate lookup on non-failed jobs. |
 | `job_runner.py` | Worker-side processing of `received` jobs: read/convert/validate original files with the CLI modules, resolve date/cycle, write converted CSV(s) to archive, store findings + provenance in the DB, transition to `ready_for_review`/`needs_input`. Consults job mapping → active carrier-scoped header profile → built-in aliases; applies mapping transforms. |

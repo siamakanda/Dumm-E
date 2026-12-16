@@ -4,6 +4,8 @@ All portal-specific URLs live here and nowhere else.
 """
 from __future__ import annotations
 
+import csv
+import io
 import re
 import time
 from pathlib import Path
@@ -13,6 +15,65 @@ import requests
 import config
 import timing
 from ui import console
+
+
+_EXPORT_FIELDS = ("prefix", "inter_rate", "intra_rate", "indeterminate_rate",
+                  "connect_fee", "init_duration", "increment", "grace_time")
+_EXPORT_HEADERS = {
+    "prefix": "prefix",
+    "destination": "destination",
+    "inter rate": "inter_rate",
+    "inter_rate": "inter_rate",
+    "intra rate": "intra_rate",
+    "intra_rate": "intra_rate",
+    "indeterminate rate": "indeterminate_rate",
+    "indeterminate_rate": "indeterminate_rate",
+    "connect fee": "connect_fee",
+    "connect_fee": "connect_fee",
+    "init duration": "init_duration",
+    "init_duration": "init_duration",
+    "increment": "increment",
+    "grace time": "grace_time",
+    "grace_time": "grace_time",
+}
+
+
+def _norm_export_header(value) -> str:
+    return " ".join(str(value or "").replace("\ufeff", "").strip().lower()
+                    .replace("_", " ").split())
+
+
+def _parse_export_csv(text: str, *, on_progress=None) -> list[dict]:
+    reader = csv.DictReader(io.StringIO(text))
+    source_for: dict[str, str] = {}
+    for header in reader.fieldnames or []:
+        canonical = _EXPORT_HEADERS.get(_norm_export_header(header))
+        if canonical and canonical not in source_for:
+            source_for[canonical] = header
+    if not all(name in source_for for name in ("prefix", "inter_rate", "intra_rate")):
+        raise RuntimeError("export CSV is missing prefix/inter/intra columns")
+    rows: list[dict] = []
+    for index, row in enumerate(reader, start=1):
+        prefix = str(row.get(source_for["prefix"]) or "").strip()
+        if not prefix:
+            continue
+        item = {}
+        for name in _EXPORT_FIELDS:
+            source = source_for.get(name)
+            value = row.get(source) if source is not None else None
+            item[name] = "" if value is None else str(value).strip()
+        rows.append(item)
+        if on_progress is not None and index % 10000 == 0:
+            try:
+                on_progress(len(rows))
+            except Exception:  # noqa: BLE001 - progress must not break parsing
+                pass
+    if on_progress is not None:
+        try:
+            on_progress(len(rows))
+        except Exception:  # noqa: BLE001
+            pass
+    return rows
 
 
 class Portal:
@@ -249,18 +310,60 @@ class Portal:
     def get_deck_rows(self, deck_id: int, *, on_progress=None) -> list[dict]:
         """Every rate row in a deck, for the diff against the trunk's live deck.
 
-        Only the fields the diff needs are kept. Money is a **string** on read (the API sets
-        ``money: true``), so it is left untouched here - the diff compares it as ``Decimal``.
-        The 50,000-item guard that protects list endpoints is raised for a whole deck, which is
-        routinely six figures of prefixes. Requests are paced under the rates endpoint's
-        120/min limit and ``on_progress`` is called after each page.
+        Prefers the switch's async CSV export (one POST + poll + one file GET); falls back to
+        paced ``limit/offset`` pagination if export is unavailable. Money is kept as **text**
+        (compared as ``Decimal`` by the diff); only the fields the diff needs are kept.
         """
+        if config.RATES_EXPORT_ENABLED:
+            try:
+                rows = self._export_deck_rows(deck_id, on_progress=on_progress)
+                if rows:
+                    return rows
+            except Exception:  # noqa: BLE001 - fall back to paced pagination
+                pass
         rows = self._paginate(
             f"rate-decks/{deck_id}/rates", "rates", max_items=config.DIFF_MAX_ROWS,
             min_interval=float(config.RATES_MIN_INTERVAL_SECONDS), on_progress=on_progress)
         fields = ("prefix", "inter_rate", "intra_rate", "indeterminate_rate",
                   "connect_fee", "init_duration", "increment", "grace_time")
         return [{name: row.get(name) for name in fields} for row in rows]
+
+    def _export_deck_rows(self, deck_id: int, *, on_progress=None) -> list[dict]:
+        started = time.perf_counter()
+        response = self._request(
+            "POST", f"rate-decks/{deck_id}/rates/export", params={"search": ""},
+            json={}, retry=False, timeout=60)
+        body = self._json_body(response, f"POST rate-decks/{deck_id}/rates/export")
+        job_id = body.get("id")
+        if not job_id:
+            raise RuntimeError("export job response has no id")
+        deadline = time.monotonic() + max(1, int(config.RATES_EXPORT_TIMEOUT_SECONDS))
+        job: dict = {}
+        while True:
+            poll = self._request("GET", f"jobs/{job_id}", timeout=60)
+            job = self._json_body(poll, f"GET jobs/{job_id}")
+            state = str(job.get("state") or job.get("status") or "").lower()
+            if state in ("done", "completed", "complete", "succeeded"):
+                break
+            if state in ("failed", "error", "cancelled", "canceled"):
+                raise RuntimeError(f"export job {job_id} failed: "
+                                   f"{job.get('message') or state}")
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"export job {job_id} timed out")
+            time.sleep(float(config.RATES_EXPORT_POLL_SECONDS))
+        file_response = self._request("GET", f"jobs/{job_id}/file", timeout=300)
+        if file_response.status_code != 200:
+            raise RuntimeError(f"export file download failed ({file_response.status_code})")
+        content = getattr(file_response, "content", b"") or b""
+        try:
+            text = content.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = content.decode("latin-1", errors="replace")
+        rows = _parse_export_csv(text, on_progress=on_progress)
+        timing.record("export_deck_rows", (time.perf_counter() - started) * 1000.0,
+                      scope="portal", deck_id=deck_id, rows=len(rows),
+                      export_job_id=job_id)
+        return rows
 
     # ---- write -----------------------------------------------------------
     def assign_rate_deck(self, trunk_id: int, deck_id: int, *, inbound: bool = False) -> dict:

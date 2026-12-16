@@ -28,10 +28,13 @@ Instrumented scopes:
 - Dashboard pages render in **9–13 ms**; static assets **19.6 KB gzipped**.
 - Large job conversion (234,207 rows across two CSVs): **23–41 s** total; event-log timings
   showed conversion/validation/archive writes dominating, not the web app.
-- First rate-diff fetch against active deck #247 (233,990 rows): **~3.5 min**, dominated by the
-  portal's `rates` endpoint cap (500 rows/page, 120 requests/min/key) — paced to ~109 req/min and
-  cached on disk (`data/diff_cache`). Subsequent diffs reuse the cache; newly uploaded decks are
-  pre-warmed from their converted CSV rows at publish time.
+- First rate-diff fetch against active deck #247 (233,990 rows) with paging was **~3.5 min**,
+  dominated by the portal's `rates` endpoint cap (500 rows/page, 120 requests/min/key). **3.1.1**
+  adds the switch's async CSV export (`POST rate-decks/{id}/rates/export` → poll `GET jobs/{id}`
+  → `GET jobs/{id}/file`): one export/download instead of hundreds of page GETs, with automatic
+  fallback to paced paging. Rows are cached on disk (`data/diff_cache`); newly uploaded decks are
+  pre-warmed from converted CSV rows at publish time. `timing` scope `portal` records
+  `export_deck_rows` duration alongside the individual export/poll/file requests.
 - Publish/upload of the 234k-row deck took ~20 s (switch import is async and polled).
 - DB grew to ~63 MB mainly from 431,531 rows in `job_diff_rows` (full per-prefix diff storage).
 

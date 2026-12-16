@@ -3,7 +3,7 @@
 Living record of what is built, what is verified, what is left, and what could come next.
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
-**Last updated:** 2026-12-16 · branch `main` · version `3.1.0` · **1222 tests passing**
+**Last updated:** 2026-12-16 · branch `main` · version `3.1.1` · **1224 tests passing**
 
 ---
 
@@ -15,8 +15,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 13,717 lines across 63 Python files (+ webapp/ templates & static) |
-| Tests | 16,054 lines, 1222 tests, ~94 s |
+| Application | 13,826 lines across 63 Python files (+ webapp/ templates & static) |
+| Tests | 16,144 lines, 1224 tests, ~89 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -230,7 +230,8 @@ foundation adds 62 more (→ 984), D1 adds 23 more (→ 1007), D2 adds 40 more (
 (→ 1138), D8 adds 35 more (→ 1173), the 3.0.1 diff rate-limit hotfix adds 7 more (→ 1180), and
 the 3.0.2 polish increment adds 11 more (→ 1191), the 3.0.3 gap-closure patch adds 5 more
 (→ 1196), the 3.0.4 retention/conversion patch adds 9 more (→ 1205), the 3.0.5 resilience
-patch adds 7 more (→ 1212), and 3.1.0 deck-retention/profiling adds 10 more (→ 1222).
+patch adds 7 more (→ 1212), 3.1.0 deck-retention/profiling adds 10 more (→ 1222), and 3.1.1
+export-first active-deck fetch adds 2 more (→ 1224).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -618,6 +619,20 @@ Notes: `docs/DASHBOARD_NOTES.md`.
 - **Tests (+10: 1212 → 1222):** deck retention plan/apply/safety refusal + unmapped skip; local
   archive pruning protection; timing record/summarize/disable/rotate/portal/CLI/System summary.
 - **Version:** 3.1.0 (`ui.py`, CHANGELOG, README, docs/PERFORMANCE.md).
+
+### 2.25 Export-first active-deck fetch 3.1.1 (2026-12-16)
+
+- **Speedup:** `Portal.get_deck_rows` first calls the switch's async CSV export
+  (`POST rate-decks/{id}/rates/export?search=` → poll `GET jobs/{id}` → download
+  `GET jobs/{id}/file`), parses the exported CSV headers (`Prefix`, `Inter Rate`, …) into the
+  same 8-field row dicts, reports progress every 10k rows, and falls back to the paced 500-row
+  pagination if export fails or the CSV is unusable. Replaces ~468 requests / ~3.5 min for a
+  234k-row active deck with one export job + download.
+- **Config:** `RATES_EXPORT_ENABLED=1`, `RATES_EXPORT_POLL_SECONDS=0.5`,
+  `RATES_EXPORT_TIMEOUT_SECONDS=180`.
+- **Tests (+2: 1222 → 1224):** export POST/poll/file path + parsed rows/progress; export failure
+  falls back to paginated rows.
+- **Version:** 3.1.1 (`ui.py`, CHANGELOG, README, docs/PERFORMANCE.md).
 
 ## 3. What is left
 

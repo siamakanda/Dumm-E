@@ -584,6 +584,95 @@ def test_get_deck_rows_reports_progress_and_paces_requests(monkeypatch):
     assert captured["min_interval"] == 0.25
 
 
+class _ExportResponse:
+    def __init__(self, status=200, body=None, content=b""):
+        self.status_code = status
+        self._body = body if body is not None else {}
+        self.content = content
+        self.text = content.decode("utf-8", errors="replace") if content else str(self._body)
+
+    def json(self):
+        return self._body
+
+
+def test_get_deck_rows_prefers_export_job(monkeypatch):
+    monkeypatch.setattr(config, "RATES_EXPORT_ENABLED", True)
+    monkeypatch.setattr(config, "RATES_EXPORT_POLL_SECONDS", 0)
+    csv_bytes = (
+        "Prefix,Destination,\"Inter Rate\",\"Intra Rate\",\"Indeterminate Rate\","
+        "\"Connect Fee\",\"Init Duration\",Increment,\"Grace Time\"\n"
+        "1204,NANPA,0.022000,0.022000,0.022000,0.000000,12,6,0\n"
+        "1201200,NANPA,0.001200,0.001300,0.001300,0,12,6,0\n"
+    ).encode("utf-8")
+    calls = []
+    portal = Portal()
+
+    def fake_request(method, path, **kwargs):
+        calls.append((method, path))
+        if method == "POST" and path == "rate-decks/250/rates/export":
+            return _ExportResponse(202, {"id": "jobxyz", "state": "queued"})
+        if method == "GET" and path == "jobs/jobxyz":
+            return _ExportResponse(200, {"id": "jobxyz", "state": "done",
+                                         "result": {"file": "x.csv", "rows": 2}})
+        if method == "GET" and path == "jobs/jobxyz/file":
+            return _ExportResponse(200, content=csv_bytes)
+        raise AssertionError(f"unexpected portal call {method} {path}")
+
+    monkeypatch.setattr(portal, "_request", fake_request)
+    seen = []
+    try:
+        rows = portal.get_deck_rows(250, on_progress=seen.append)
+    finally:
+        portal.session.close()
+
+    assert calls == [
+        ("POST", "rate-decks/250/rates/export"),
+        ("GET", "jobs/jobxyz"),
+        ("GET", "jobs/jobxyz/file"),
+    ]
+    assert rows == [
+        {"prefix": "1204", "inter_rate": "0.022000", "intra_rate": "0.022000",
+         "indeterminate_rate": "0.022000", "connect_fee": "0.000000",
+         "init_duration": "12", "increment": "6", "grace_time": "0"},
+        {"prefix": "1201200", "inter_rate": "0.001200", "intra_rate": "0.001300",
+         "indeterminate_rate": "0.001300", "connect_fee": "0",
+         "init_duration": "12", "increment": "6", "grace_time": "0"},
+    ]
+    assert seen[-1] == 2
+
+
+def test_get_deck_rows_falls_back_to_pagination_when_export_fails(monkeypatch):
+    monkeypatch.setattr(config, "RATES_EXPORT_ENABLED", True)
+    size = Portal.PAGE_SIZE
+    pages = {
+        0: [{"prefix": f"120{i:04d}", "inter_rate": "0.001", "intra_rate": "0.002",
+             "indeterminate_rate": "0.002", "connect_fee": "0", "init_duration": 12,
+             "increment": 6, "grace_time": 0} for i in range(size)],
+        size: [{"prefix": "1201200", "inter_rate": "0.0012", "intra_rate": "0.0012",
+                "indeterminate_rate": "0.0012", "connect_fee": "0",
+                "init_duration": 12, "increment": 6, "grace_time": 0}],
+    }
+    calls = []
+    portal = Portal()
+
+    def fake_request(method, path, **kwargs):
+        calls.append((method, path, kwargs.get("params")))
+        if path.endswith("/rates/export"):
+            return _ExportResponse(404, {"detail": "not found"})
+        offset = kwargs["params"]["offset"]
+        return _Response({"rates": pages.get(offset, []), "money": True})
+
+    monkeypatch.setattr(portal, "_request", fake_request)
+    try:
+        rows = portal.get_deck_rows(203)
+    finally:
+        portal.session.close()
+
+    assert calls[0][1].endswith("/rates/export")
+    assert len(rows) == size + 1
+    assert any(path == "rate-decks/203/rates" for _, path, _ in calls)
+
+
 def test_get_deck_rows_uses_the_raised_diff_cap(monkeypatch):
     """A deck may exceed the 50k guard that protects list endpoints, but not DIFF_MAX_ROWS."""
     monkeypatch.setattr(config, "DIFF_MAX_ROWS", 5)

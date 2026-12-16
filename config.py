@@ -79,6 +79,12 @@ DIFF_RETRY_ATTEMPTS = int(os.getenv("DIFF_RETRY_ATTEMPTS", "3"))
 # Minimum spacing between rate-deck row page requests (the rates endpoint allows 120/min;
 # 0.55s spacing = ~109/min, safely under the cap even for a 234k-row active deck).
 RATES_MIN_INTERVAL_SECONDS = float(os.getenv("RATES_MIN_INTERVAL_SECONDS", "0.55"))
+# Prefer the switch's async CSV export (1 POST + poll + 1 file GET) over paging rates rows;
+# falls back to paced pagination if export is unavailable.
+RATES_EXPORT_ENABLED = os.getenv("RATES_EXPORT_ENABLED", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+RATES_EXPORT_POLL_SECONDS = float(os.getenv("RATES_EXPORT_POLL_SECONDS", "0.5"))
+RATES_EXPORT_TIMEOUT_SECONDS = int(os.getenv("RATES_EXPORT_TIMEOUT_SECONDS", "180"))
 # A per-minute rate above this is almost certainly a typo or a wrong file (PROJECT_PLAN 4.4).
 MAX_RATE_WARN = float(os.getenv("MAX_RATE_WARN", "0.50"))
 
