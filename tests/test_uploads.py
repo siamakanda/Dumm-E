@@ -90,6 +90,27 @@ def test_commit_reuses_an_identical_archived_file(tmp_path):
     assert not again.temp_path.exists()
 
 
+def test_remove_unreferenced_deletes_only_orphans(tmp_path):
+    used = tmp_path / "used.csv"
+    used.write_text("a", encoding="utf-8")
+    orphan = tmp_path / "orphan.csv"
+    orphan.write_text("b", encoding="utf-8")
+    job_id = jobs.create_job()
+    jobs.add_file(job_id, role="original", path=str(used), sha256="x",
+                  size_bytes=1, original_name="used.csv")
+
+    removed = uploads.remove_unreferenced([used, orphan])
+
+    assert removed == [orphan]
+    assert used.exists() and not orphan.exists()
+
+
+def test_remove_unreferenced_ignores_missing_files(tmp_path):
+    missing = tmp_path / "gone.csv"
+
+    assert uploads.remove_unreferenced([missing, None]) == []
+
+
 def test_find_duplicates_ignores_failed_jobs():
     job_id = jobs.create_job()
     conn = jobs.db.connect()

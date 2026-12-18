@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
+from pathlib import Path
 
 import config
 
@@ -53,6 +55,29 @@ def require_date(text: object) -> dt.date:
     if day is None:
         raise ValueError(f"date must look like 11/14/2026 (got {text!r})")
     return day
+
+
+def date_from_filename(name: object) -> str | None:
+    """A date hinted by a rate-deck file name, as ISO (``YYYY-MM-DD``), or ``None``.
+
+    Only clear 4-digit-year patterns are accepted (year-first ``2026-11-01`` / ``2026_11_02``,
+    then US ``10_28_2026`` / ``11-01-2026``). A filename date is a convenience hint, never
+    authoritative: the caller records it with ``filename_hint`` provenance so a different date
+    inside the file is flagged instead of silently overridden.
+    """
+    base = Path(str(name or "")).name
+    for pattern, order in (
+        (r"(?<!\d)(20\d{2})[-_.](\d{1,2})[-_.](\d{1,2})(?!\d)", ("y", "m", "d")),
+        (r"(?<!\d)(\d{1,2})[-_.](\d{1,2})[-_.](20\d{2})(?!\d)", ("m", "d", "y")),
+    ):
+        for match in re.finditer(pattern, base):
+            parts = dict(zip(order, (int(group) for group in match.groups())))
+            try:
+                day = dt.date(parts["y"], parts["m"], parts["d"])
+            except ValueError:
+                continue
+            return day.strftime(config.EFFECTIVE_DATE_FORMAT)
+    return None
 
 
 def utc_midnight(text: object) -> str:

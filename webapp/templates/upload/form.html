@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Upload &mdash; Dumm-E{% endblock %}
+{% block title %}Upload a Deck &mdash; Dumm-E{% endblock %}
 {% block content %}
-<h1>Upload</h1>
+<h1>Upload a Deck</h1>
 
 <section class="card">
   {% if errors %}
@@ -29,7 +29,8 @@
     <select id="trunk_id" name="trunk_id" required>
       <option value="">Choose a trunk&hellip;</option>
       {% for t in trunks %}
-        <option value="{{ t.id }}" {% if trunk_id == t.id|string %}selected{% endif %}>
+        <option value="{{ t.id }}" data-billing-cycle="{{ t.default_billing_cycle or '' }}"
+                {% if trunk_id == t.id|string %}selected{% endif %}>
           {{ t.carrier_name or "?" }} &mdash; {{ t.name }}
         </option>
       {% endfor %}
@@ -40,10 +41,17 @@
     </p>
     <label for="effective_date">Effective date (optional, YYYY-MM-DD)</label>
     <input id="effective_date" name="effective_date" value="{{ effective_date }}"
-           placeholder="Use the carrier file date if left blank">
+           placeholder="Use the carrier file date if left blank" autocomplete="off">
+    <input type="hidden" id="effective_date_source" name="effective_date_source"
+           value="{{ effective_date_source }}">
+    <p class="muted">
+      If the rate-deck filename contains a date, it is prefilled as a hint only &mdash; verify it.
+      If the file itself contains a different date, processing stops and asks you to confirm.
+    </p>
     <label for="billing_cycle">Billing cycle (optional, e.g. 12/6)</label>
-    <input id="billing_cycle" name="billing_cycle" value="{{ billing_cycle }}"
-           placeholder="{{ default_billing_cycle }}">
+    <input id="billing_cycle" name="billing_cycle"
+           value="{{ billing_cycle or default_billing_cycle }}"
+           data-default="{{ default_billing_cycle }}" placeholder="{{ default_billing_cycle }}">
     <label class="check">
       <input type="checkbox" name="confirm_billing_cycle" value="1"
              {% if confirm_billing_cycle %}checked{% endif %}>

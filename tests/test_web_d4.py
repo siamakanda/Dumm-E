@@ -13,6 +13,7 @@ import diff_runner
 import directory
 import job_runner
 import jobs
+import assignments
 from webapp import security
 from webapp.app import create_app
 
@@ -136,6 +137,9 @@ def test_approve_panel_renders_on_review_page(client, tmp_path):
     assert "Create deck" in html and "BTCL TNT 01/01/2027" in html
     assert "BTCL TNT TRUNK" in html
     assert "2 rows, LRN billing ON" in html
+    assert 'name="activation" value="scheduled"' in html
+    assert 'name="activation" value="immediate"' in html
+    assert "Activate immediately" in html
     assert "Reject" in html
 
     shell = client.get(f"/jobs/{job_id}").text
@@ -189,6 +193,37 @@ def test_approve_full_saves_fields_and_audit(client, tmp_path):
     event = jobs.events_for(job_id)[-1]
     assert event["action"] == "approved" and event["actor"] == "admin"
     assert '"deck_type": "full"' in event["details_json"]
+
+
+def test_approve_with_immediate_activation_sets_flag_and_notice(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+
+    response = _approve(client, job_id, extra={"activation": "immediate"})
+
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/jobs/{job_id}?notice=approved_immediate"
+    job = jobs.get_job(job_id)
+    assert job["status"] == "approved" and job["activate_now"] == 1
+    event = jobs.events_for(job_id)[-1]
+    assert event["action"] == "approved"
+    assert '"activation": "immediate"' in event["details_json"]
+    page = client.get(f"/jobs/{job_id}?notice=approved_immediate").text
+    assert "activate the deck immediately" in page
+
+
+def test_approve_immediate_blocked_when_another_activation_is_pending(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    assignments.schedule(deck_id=999, deck_name="Other", trunk_id=87,
+                         trunk_name="BTCL TNT TRUNK", run_at="2026-12-16T00:00:00Z")
+    _login(client)
+
+    response = _approve(client, job_id, extra={"activation": "immediate"})
+
+    assert response.status_code == 400
+    assert "Cannot activate immediately" in response.text
+    job = jobs.get_job(job_id)
+    assert job["status"] == "ready_for_review" and not job["activate_now"]
 
 
 def test_approve_delta_is_recorded(client, tmp_path):

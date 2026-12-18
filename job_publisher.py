@@ -5,10 +5,14 @@ is reused; an already-complete deck row count skips re-uploading.
 """
 from __future__ import annotations
 
+import csv
+import os
 from pathlib import Path
 
 import approvals
+import assignments
 import db
+import deck_ownership
 import diff_runner
 import directory
 import jobs
@@ -16,6 +20,7 @@ import notify
 import operations
 import publish
 import timing
+import worker
 from domain import build_deck_name
 
 
@@ -30,7 +35,7 @@ def publish_job(portal, job_id: int, *, conn=None, now: str | None = None) -> st
             return job["status"]
         try:
             with timing.timed("publish_job", scope="publish", job_id=job_id):
-                return _publish(portal, job, active)
+                return _publish(portal, job, active, now=now)
         except Exception as exc:  # noqa: BLE001 - report the failure, never crash the tick
             return _fail(job_id, str(exc), active)
     finally:
@@ -38,7 +43,7 @@ def publish_job(portal, job_id: int, *, conn=None, now: str | None = None) -> st
             active.close()
 
 
-def _publish(portal, job: dict, conn) -> str:
+def _publish(portal, job: dict, conn, *, now: str | None = None) -> str:
     job_id = job["id"]
     trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
              if job.get("trunk_id") is not None else None)
@@ -51,6 +56,11 @@ def _publish(portal, job: dict, conn) -> str:
     converted = [f for f in jobs.list_files(job_id, conn=conn) if f["role"] == "converted"]
     if not converted:
         return _fail(job_id, "no converted file to upload", conn)
+    if int(job.get("activate_now") or 0):
+        # Immediate activation leaves the effective_date column header in place but blank in
+        # every uploaded rate row; the job's date is still used for the deck name.
+        for converted_file in converted:
+            _blank_effective_dates(Path(converted_file["path"]))
     expected = _expected_rows(job, converted)
 
     existing = portal.find_deck_id(deck_name)
@@ -63,6 +73,8 @@ def _publish(portal, job: dict, conn) -> str:
             resumed = True
             operations.record("create_deck", deck_name, status="done",
                               response={"id": deck_id, "recovered": True})
+            deck_ownership.record(deck_id, name=deck_name, job_id=job_id,
+                                  source="dashboard_resumed")
             jobs.update_job_fields(job_id, conn=conn, switch_deck_id=deck_id)
         else:
             jobs.transition(
@@ -80,6 +92,8 @@ def _publish(portal, job: dict, conn) -> str:
             lrn_billing=True)
         operations.record("create_deck", deck_name, status="done", response=response)
         deck_id = int(response["id"])
+        deck_ownership.record(deck_id, name=response.get("name") or deck_name,
+                              job_id=job_id, source="dashboard")
         returned_name = str(response.get("name") or deck_name)
         publish.store_response(response, trunk_id=trunk.get("id"), trunk_name=trunk.get("name"))
         if returned_name.strip() != deck_name.strip():
@@ -99,12 +113,30 @@ def _publish(portal, job: dict, conn) -> str:
                        conn=conn)
 
     stored = _deck_rows(portal, deck_id)
-    if resumed and stored is not None and stored == expected:
-        _warm_cache(portal, deck_id, converted)
-        jobs.transition(job_id, "uploaded", action="uploaded", actor="system",
-                        details={"deck_id": deck_id, "rows": expected, "resumed": True},
-                        conn=conn)
-        return "uploaded"
+    if resumed:
+        if stored is None:
+            return _needs_input(
+                job_id,
+                f"deck #{deck_id} already exists and its row count cannot be read - "
+                "resolve it on the switch before retrying",
+                conn, action="resume_unreadable", details={"deck_id": deck_id})
+        if stored == expected:
+            _warm_cache(portal, deck_id, converted)
+            return _finish_uploaded(
+                portal, job, job_id, deck_id, deck_name, trunk, conn,
+                rows=expected, resumed=True, now=now)
+        if stored > 0:
+            # An import inserts rows. Uploading into a deck that already holds a different
+            # number of rates would duplicate prefixes on live billing infrastructure, so stop
+            # and let a human resolve the deck instead.
+            return _needs_input(
+                job_id,
+                f"deck #{deck_id} already holds {stored:,} rate(s) but {expected:,} were "
+                "expected - resolve it on the switch before retrying (nothing was uploaded "
+                "to avoid duplicate rows)",
+                conn, action="resume_mismatch",
+                details={"deck_id": deck_id, "stored": stored, "expected": expected})
+        # stored == 0: an empty deck left by the interrupted attempt - safe to upload into.
 
     imported_total = 0
     for converted_file in converted:
@@ -140,10 +172,84 @@ def _publish(portal, job: dict, conn) -> str:
             f"deck #{deck_id} holds {stored:,} rate(s) but {expected:,} were expected", conn)
 
     _warm_cache(portal, deck_id, converted)
+    return _finish_uploaded(
+        portal, job, job_id, deck_id, deck_name, trunk, conn,
+        rows=imported_total, resumed=False, now=now, files=len(converted))
+
+
+def _blank_effective_dates(path: Path) -> None:
+    """Blank every ``effective_date`` value while keeping the header and exact other cells."""
+    with open(path, encoding="utf-8", newline="") as handle:
+        rows = list(csv.reader(handle))
+    if not rows:
+        raise ValueError(f"{path.name}: converted CSV is empty")
+    header = rows[0]
+    if "effective_date" not in header:
+        raise ValueError(f"{path.name}: converted CSV has no effective_date column")
+    index = header.index("effective_date")
+    for row in rows[1:]:
+        if len(row) > index:
+            row[index] = ""
+    temp = path.with_name(path.name + ".tmp")
+    with open(temp, "w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerows(rows)
+    os.replace(temp, path)
+
+
+def _finish_uploaded(portal, job: dict, job_id: int, deck_id: int, deck_name: str,
+                     trunk: dict, conn, *, rows: int, resumed: bool,
+                     now: str | None = None, files: int | None = None) -> str:
+    details = {"deck_id": deck_id, "rows": rows}
+    if resumed:
+        details["resumed"] = True
+    if files is not None:
+        details["files"] = files
     jobs.transition(job_id, "uploaded", action="uploaded", actor="system",
-                    details={"deck_id": deck_id, "rows": imported_total,
-                             "files": len(converted)}, conn=conn)
-    return "uploaded"
+                    details=details, conn=conn)
+    if not int(job.get("activate_now") or 0):
+        return "uploaded"
+    return _activate_immediately(portal, job_id, deck_id, deck_name, trunk, conn,
+                                 now=now)
+
+
+def _activate_immediately(portal, job_id: int, deck_id: int, deck_name: str,
+                          trunk: dict, conn, *, now: str | None = None) -> str:
+    stamp = now or db.now_utc()
+    try:
+        assignment_id, cancelled = assignments.schedule_job(
+            job_id=job_id, deck_id=int(deck_id), deck_name=str(deck_name or ""),
+            trunk_id=int(trunk["id"]), trunk_name=str(trunk.get("name") or ""),
+            run_at=stamp, replace=False, now=stamp)
+    except Exception as exc:  # noqa: BLE001 - deck is uploaded; leave it schedulable
+        jobs.log_event(job_id, "activation_immediate_blocked", actor="system",
+                       details={"deck_id": deck_id, "error": str(exc)},
+                       from_status="uploaded", to_status="uploaded", conn=conn)
+        notify.send(
+            "job_activation_blocked",
+            f"Job #{job_id} uploaded to deck #{deck_id} but could not be activated "
+            f"immediately: {exc}", job_id=job_id,
+            details={"deck_id": deck_id, "error": str(exc)})
+        return "uploaded"
+    for row in cancelled:
+        old_job_id = row.get("job_id")
+        if old_job_id and int(old_job_id) != job_id:
+            old = jobs.get_job(int(old_job_id), conn=conn)
+            if old and old["status"] == "scheduled":
+                jobs.transition(int(old_job_id), "uploaded",
+                                action="schedule_replaced", actor="system",
+                                details={"replaced_by_job": job_id}, conn=conn)
+    jobs.transition(job_id, "scheduled", action="activation_immediate",
+                    actor="system",
+                    details={"assignment_id": assignment_id, "run_at": stamp,
+                             "immediate": True}, conn=conn)
+    result = worker.run_job(portal, assignment_id, now=stamp)
+    current = (jobs.get_job(job_id, conn=conn) or {}).get("status")
+    if current == "active":
+        return "active"
+    if result and result.get("status") == assignments.DONE:
+        return "active"
+    return current or "scheduled"
 
 
 def _warm_cache(portal, deck_id: int, converted: list[dict]) -> None:
@@ -183,3 +289,16 @@ def _fail(job_id: int, reason: str, conn) -> str:
     notify.send("job_failed", f"Job #{job_id} failed while publishing: {reason}",
                 job_id=job_id, details={"reason": reason})
     return "failed"
+
+
+def _needs_input(job_id: int, reason: str, conn, *, action: str = "publish_blocked",
+                 details: dict | None = None) -> str:
+    try:
+        jobs.transition(job_id, "needs_input", action=action, actor="system",
+                        failure_reason=reason, details=details, conn=conn)
+    except Exception:  # noqa: BLE001 - the reason is reported either way
+        pass
+    notify.send("job_needs_input",
+                f"Job #{job_id} needs input while publishing: {reason}",
+                job_id=job_id, details={"reason": reason})
+    return "needs_input"

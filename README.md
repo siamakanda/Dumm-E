@@ -44,7 +44,7 @@ copy .env.example .env        # then fill in PORTAL_USERNAME / PORTAL_PASSWORD
 The same app runs headless on a server; only the worker supervisor differs.
 
 ```bash
-cd /opt/Dumm-E
+cd /root/Dumm-E
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.5.0 ──────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.12.0 ─────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -395,8 +395,8 @@ and enables it (retiring the old hourly timer if present):
 # dumm-e-worker.service
 [Service]
 Type=simple
-WorkingDirectory=/opt/Dumm-E
-ExecStart=/opt/Dumm-E/.venv/bin/python /opt/Dumm-E/dumm_e.py --worker
+WorkingDirectory=/root/Dumm-E
+ExecStart=/root/Dumm-E/.venv/bin/python /root/Dumm-E/dumm_e.py --worker
 Restart=on-failure
 RestartSec=5
 ```
@@ -426,7 +426,16 @@ The worker logs one timestamped line only when something happened:
 ```
 
 Structured worker logs are JSONL in `logs/worker.jsonl` (one object per line with `ts`, `level`,
-`event`, and `job_id` where relevant; `/system` shows the latest 20). Every failure/rollback can
+`event`, and `job_id` where relevant; `/system` shows the latest 20). Web/security events are
+JSONL in `logs/web.jsonl` (logins, throttles, CSRF rejections, mutations and 4xx/5xx responses
+with `request_id`, actor, trusted client IP, path, status and latency; unhandled 500s carry a
+redacted traceback against the same request ID shown on the error page). Append-only
+administrative audit records (task deletions/discards, learning-profile/alias changes) live in
+`data/admin_audit.jsonl`, so they survive row deletion; `/audit?view=admin` filters them and
+downloads `admin-audit.csv`, `/system` shows the latest security events, and both JSONL logs
+rotate to `.1` at their configured max size. JSONL log/audit files are created owner-only
+(`0600`); rotate the systemd-appended `worker.log`/`web.log`/`backup.log` with
+`deploy/logrotate-dumm-e`. Every failure/rollback can
 also notify one configured channel (`NOTIFY_CHANNEL` = `slack` / `discord` / `webhook` / `telegram`
 or `none`; see `.env.example`). A pending assignment missed by more than
 `ASSIGN_MAX_LATENESS_HOURS` (default 24h) is marked failed for review instead of firing late.
@@ -501,85 +510,126 @@ If the host has no systemd at all, `install.sh` says so instead of failing obscu
 run the one-shot worker from cron:
 
 ```
-0 * * * * cd /opt/Dumm-E && .venv/bin/python dumm_e.py --run-scheduled >> logs/scheduler.log 2>&1
+0 * * * * cd /root/Dumm-E && .venv/bin/python dumm_e.py --run-scheduled >> logs/scheduler.log 2>&1
 ```
 
 ### Dashboard web shell
 
-The dashboard serves `/login`, `/system` (worker heartbeat, DB, disk, version), `/queue`
-(filterable, attention-ordered, HTMX-polled job list), `/upload` (CSV/XLSX, archived under
-`data/archive/`, duplicate SHA-256 prompt), `/trunks` (+ Sync now), and `/jobs/{id}` with
-**Understood** (extracted fields with provenance + edit/confirm), **Preview** (findings + streamed
-paginated rows), **Diff** (rate diff against the switch's active deck: cards, Full-vs-Delta banner,
-filter/sort/search/paginated rows, CSV download), **Files** (authenticated downloads), **History**,
-a **Mapping** tab (column editor with live transformed preview + carrier-scoped remember) for
-unknown layouts, an **Approve/Reject** panel (deck type, warning acknowledgements, summary sentence,
-server-side approval rules), a **Schedule** panel (UTC date/time with live echo, replace/cancel) and
-a **Rollback** panel (typed `ROLLBACK` confirmation), a polling progress panel, and Retry for failed
-jobs. `/learning` manages learned header profiles and carrier/domain-scoped trunk aliases with
+The dashboard serves `/login`, `/system` (worker heartbeat, DB, disk, version), `/dashboard`
+(filterable, attention-ordered, HTMX-polled **Rate Activation Task** list; `/queue` still resolves),
+`/upload` ("Upload a Deck": CSV/XLSX/ZIP, archived under `data/archive/`, duplicate SHA-256 prompt),
+`/trunks` (+ Sync now), and `/jobs/{id}` with a workflow breadcrumb
+**Dashboard › Task #N › Inputs › Mapping › Review › Schedule** (each step is its own always-visible
+page, with a locked explanation when not applicable) plus secondary reference tabs **Preview**
+(findings + streamed paginated rows), **Diff** (rate diff against the switch's active deck: cards,
+Full-vs-Delta banner, filter/sort/search/paginated rows, CSV download), **Files** (authenticated
+downloads) and **History**. Inputs holds extracted fields with provenance + edit/confirm;
+Mapping is the column editor (live transformed preview; remembered column names are global across
+all trunks/carriers while rate-scale/currency transforms stay carrier-scoped); Review is the
+Approve/Reject panel (deck type, warning acknowledgements, summary sentence, server-side approval
+rules); Schedule uses UTC date/time with live echo, replace/cancel; Rollback uses typed `ROLLBACK`
+confirmation. Tasks in safe local states can be deleted (confirmation page, never touches a switch
+deck), and individual source files can be removed from editable tasks. `/learning` manages learned
+global column aliases, header profiles and carrier/domain-scoped trunk aliases with
 enable/disable + keep/disable review prompts (aliases are currently informational — uploads pick
-their trunk explicitly); `/audit` filters the job event log. The worker converts/validates new
-uploads (including learned mappings), computes the diff, creates/uploads/verifies approved decks
-(LRN on), activates due schedules with read-back verification, and executes rollbacks; the System
-page lists recent worker commands and structured worker events.
-It runs as its own process on `127.0.0.1` behind nginx/TLS.
+their trunk explicitly); `/audit` filters the task event log and has an **Admin audit** view
+(`/audit?view=admin`) for deletions/discards/learning changes with CSV export, plus a **Security
+events** view (`/audit?view=security`) with filters and CSV export; `/system` shows the latest
+worker commands, structured worker events and recent security events with links to those audit
+views. The nightly backup service runs `--backup-db` then `--verify-latest-backup` and notifies on
+failure. The worker converts/validates new uploads (including learned mappings), computes the diff,
+creates/uploads/verifies approved decks (LRN on), activates due schedules with read-back
+verification, discards unactivated decks safely, and executes rollbacks; discard-pending task
+pages poll and return to the dashboard with a discarded notice once the worker removes the task.
+It runs as its own process on `127.0.0.1` behind nginx/TLS. Deploy/restart with `./deploy.sh`
+(restarts `dumm-e-web` and `dumm-e-worker`, waits for `/healthz`, and runs `--status`); the example
+systemd units in `deploy/` target `/root/Dumm-E` with `UMask=0077`, and the nginx template sets
+HSTS.
 
 #### Operator guide (upload → approve → schedule → rollback)
 
-1. **Upload** — choose a synced trunk and CSV/XLSX file(s) on `/upload`. Duplicate SHA-256 uploads
-   ask for confirmation; files archive under `data/archive/`.
-2. **Check Understood / Preview / Diff** — the worker converts + validates, extracts fields with
+1. **Upload a Deck** — choose a synced trunk and CSV/XLSX/ZIP file(s) on `/upload`. Billing cycle is
+   prefilled with `12/6` and updates to the chosen trunk's active-deck billing cycle when known
+   (synced locally); a date in the filename is prefilled as a hint (`filename_hint`) and processing
+   stops if the file contains a different date (and adds a `filename_date_unconfirmed` warning
+   requiring acknowledgement when the file has no date column). Duplicate SHA-256 uploads ask for
+   confirmation; files archive under `data/archive/`.
+2. **Check Inputs / Preview / Diff** — the worker converts + validates, extracts fields with
    provenance, and diffs the rates against the switch's active deck.
 3. **Review & approve** — on a `ready_for_review` job choose Full or Delta, tick every warning
-   acknowledgement (and the Full-vs-Delta acknowledgement when shown), and Approve. Rejection
+   acknowledgement (and the Full-vs-Delta acknowledgement when shown), and Approve. A filename-date
+   hint with no date column in the file adds a `filename_date_unconfirmed` warning that must be
+   verified/acknowledged (or corrected on Inputs and reprocessed). Rejection
    requires a reason. The worker creates the deck (LRN billing on), uploads the CSV(s), verifies
-   imported rows and switch deck count (`uploaded`).
+   imported rows and switch deck count (`uploaded`). A second button, **Approve & publish + activate
+   immediately**, does the same and activates the deck on the trunk in the same worker run (with
+   read-back, previous-deck snapshot and rollback); for that path the uploaded rows keep the
+   `effective_date` header but leave the value blank in every row, while the deck name keeps the
+   job's effective date. Immediate approval is refused if another activation is pending on the
+   trunk.
 4. **Schedule** — on an uploaded job enter UTC date/time (at least 2 minutes ahead; minimum lead is
    enforced), tick Replace existing schedule if another pending job exists on the trunk, and
    schedule. The worker activates it, reads the trunk back, records `previous_deck_id`, and moves
    the job to `active`.
 5. **Rollback** — on an `active` job enter a reason and type `ROLLBACK`. The worker restores the
-   previous deck with read-back verification and moves the job to `rolled_back`. Rejected/rolled
-   back jobs prompt Keep or Disable on any learned mapping they created.
+   previous deck with read-back verification and moves the job to `rolled_back`. It then deletes
+   the rolled-back deck only when Dumm-E created it and no trunk (outbound or inbound) still
+   references it; if the deck is still used or deletion fails, rollback still succeeds and the
+   kept deck plus reason is recorded in the job event, audit, notification and task page. Rejected/
+   rolled back jobs prompt Keep or Disable on any learned mapping they created.
 
-Uploads convert and diffs compute in background threads; job pages refresh when the worker moves
-a job to a new status, lock edit forms once a job is no longer editable, show success notices
+Uploads convert and diffs compute in background threads; task pages refresh when the worker moves
+a task to a new status, lock edit forms once a task is no longer editable, show success notices
 after saves/actions, preserve form choices after validation errors, and guard against duplicate
 submits by disabling buttons while a request is in flight. A thin top progress bar appears for
 user-initiated requests (background polls are excluded) and the header shows a live **worker
 activity pill** updated every 3s (`Converting job #…`, `Computing diff for job #…`,
-`Command sync_trunks (running)`, `Publishing…`, idle or Worker down). Job status panels use native
-`<progress>` bars and the queue marks in-progress rows `Processing…`/`Publishing…`. The queue
-defaults to newest-first chronological order, with Oldest first and Needs attention first
-available in the Sort selector. Polling stops once a job is stable, pauses while you are editing or
-the tab is hidden, and updates status/action panels without reloading the page. Job pages show the
-current primary action above the tabs, keep job details collapsed at the bottom, and collapse the
-optional edit form on ready-for-review jobs so Approve is the clear primary action.
+`Command sync_trunks (running)`, `Publishing…`, idle or Worker down). In-progress work uses native
+`<progress>` bars inside the status panel and the dashboard marks in-progress rows
+`Processing…`/`Publishing…`. The dashboard defaults to newest-first chronological order, with
+Oldest first and Needs attention first available in the Sort selector. Polling stops once a task
+is stable, pauses while you are editing or the tab is hidden, and updates status/action panels
+without reloading the page. Task pages show the current primary action above the secondary tabs,
+keep task details collapsed at the bottom, and collapse the optional edit form on
+ready-for-review tasks so Approve is the clear primary action.
 
 Uploads accept CSV, XLSX and ZIP. ZIP archives are expanded recursively — every CSV/XLSX file in
 every subfolder becomes a separate source file on the Inputs page; non-deck files and macOS
 `__MACOSX` debris are ignored. Tick **Merge all source files** on Upload or Inputs to combine
 multiple files (across a ZIP, multiple ZIPs, or loose files) into one converted deck; leave it
 unticked to convert each file separately. Uploads are input-first: the Upload form collects
-trunk, optional effective date, optional billing cycle and files, then creates a `draft` job. The worker ignores drafts. Saving fields or mapping
+trunk, optional effective date, optional billing cycle and files, then creates a `draft` task. The worker ignores drafts. Saving fields or mapping
 only stores inputs; it never starts conversion. Click **Start processing** on the Inputs page to
 queue conversion once; the rate diff runs once afterward. Later input edits mark the preview/diff
 stale and require an explicit **Reprocess deck** click before approval unlocks. The workflow uses
-dedicated task pages: **Inputs**, **Review** (the approval form appears only when nothing blocks
-it), **Schedule** and **Rollback**. The Review page shows blockers with fix links instead of
-disabled approve controls when approval is not available. Drafts can be discarded from the Inputs
-page with explicit confirmation. The Review page reloads when a pending diff finishes; the
-Schedule page has a Refresh status link, and schedule actions return to that page.
+dedicated task pages: **Inputs**, **Mapping**, **Review** (the approval form appears only when
+nothing blocks it), **Schedule** and **Rollback**. The Review page shows blockers with fix links
+instead of disabled approve controls when approval is not available. Tasks in safe local states
+(`draft`, `needs_input`, `ready_for_review`, `failed`, `rolled_back`) can be deleted from the
+dashboard/task page via a confirmation page — switch decks are never deleted there — and a source
+file can be removed from an editable task on its Inputs page. **Uploaded / scheduled tasks** have
+a **Discard task** action on the task header, Inputs page and Schedule page: it cancels any
+pending activation, queues a worker command to delete the unactivated switch deck (only when
+Dumm-E created it — tracked in the SQLite deck-ownership ledger with operations-log fallback/backfill
+— and no trunk references it; if the switch delete fails the task stays for retry and the page
+refreshes with the failure message) and then removes the local task and files, showing a pending
+note while the worker runs. The Review page reloads when a
+pending diff finishes; the Schedule page has a Refresh status link, and schedule actions return
+to that page.
 
-![Queue](docs/screenshots/queue.png)
+![Dashboard](docs/screenshots/queue.png)
 ![Job task overview](docs/screenshots/job.png)
 ![Schedule activation page](docs/screenshots/schedule.png)
 ![Upload page with input fields](docs/screenshots/upload.png)
 ![Learning page](docs/screenshots/learning.png)
 ![System page with worker events](docs/screenshots/system.png)
-![Mobile queue (390px)](docs/screenshots/mobile-queue.png)
+![Mobile dashboard (390px)](docs/screenshots/mobile-queue.png)
 ![Mobile job detail (390px)](docs/screenshots/mobile-job.png)
 ![Dark mode system page](docs/screenshots/system-dark.png)
+
+> The screenshots above were captured before later UI label/action updates (Queue/Jobs are now
+> Dashboard/Rate Activation Tasks; Discard task and immediate activation are now available on
+> task pages).
 
 Accessibility and page-weight checks are recorded in
 [`docs/ACCESSIBILITY_CHECKLIST.md`](docs/ACCESSIBILITY_CHECKLIST.md).
@@ -715,10 +765,12 @@ scheduling.py   the assignment date + time prompt (writes the queue)
 worker.py       the due worker (assigns decks, retries, audits, missed-schedule policy)
 daemon.py       continuous dashboard worker: heartbeat, due assignments, command queue, JSONL logs
 db.py           dashboard SQLite store + numbered migrations (migrations/*.sql)
-learning.py     learned header profiles + scoped trunk aliases, review-needed flags
+learning.py     learned global column aliases + carrier-scoped profiles/transforms, scoped trunk aliases
 backup.py       SQLite online backup, validation, rotation and verified restore
 notify.py       failure/rollback notifications (Slack/Discord/webhook/Telegram, best-effort)
 worker_log.py   structured JSONL worker events (logs/worker.jsonl) + system-page tail
+web_log.py      structured web/security events (logs/web.jsonl), request IDs, redacted errors
+admin_audit.py  append-only admin audit JSONL (task deletions, learning changes)
 timing.py       JSONL timing telemetry + summarize() for /system and --timing-report
 deck_retention.py  Dumm-E-owned switch deck retention (assigned + newest 4/trunk, dry-run safe)
 retention.py    archive cleanup (unreferenced old files + local per-trunk deck pruning)

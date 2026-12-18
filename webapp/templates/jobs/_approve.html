@@ -60,7 +60,20 @@
       <strong>{{ trunk.name if trunk else "—" }}</strong> with
       {{ job.converted_row_count or 0 }} rows, LRN billing ON.
     </p>
-    <button type="submit" {% if approve_blockers %}disabled{% endif %}>Approve</button>
+    <p class="muted">
+      <strong>Activate immediately</strong> publishes the deck and assigns it to the trunk right
+      away (rollback stays available); the uploaded rate rows keep the template column header but
+      leave <span class="mono">effective_date</span> blank, while the deck name keeps its date.
+      Approval still requires an effective date for the deck name.
+    </p>
+    <div class="actions">
+      <button type="submit" name="activation" value="scheduled"
+              {% if approve_blockers %}disabled{% endif %}>Approve</button>
+      <button type="submit" name="activation" value="immediate"
+              {% if approve_blockers %}disabled{% endif %}>
+        Approve &amp; publish + activate immediately
+      </button>
+    </div>
   </form>
   <hr>
   <form method="post" action="/jobs/{{ job.id }}/reject" class="stack">

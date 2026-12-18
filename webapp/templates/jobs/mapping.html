@@ -61,13 +61,15 @@
       <div id="mapping-preview" aria-live="polite">
         {% include "jobs/_mapping_preview.html" %}
       </div>
-      {% if carrier_id %}
-        <label class="check">
-          <input type="checkbox" name="remember" value="1" checked>
-          Remember this mapping for this carrier
-        </label>
-      {% else %}
-        <p class="muted">This trunk has no carrier; the mapping will apply to this job only.</p>
+      <label class="check">
+        <input type="checkbox" name="remember" value="1" checked>
+        Remember this mapping across all trunks (rate-scale/currency transforms stay carrier-scoped)
+      </label>
+      {% if not carrier_id %}
+        <p class="muted">
+          This trunk has no carrier, so transforms apply to this job only; the column mapping is
+          still remembered globally.
+        </p>
       {% endif %}
       <button type="submit">Confirm &amp; re-queue</button>
     </form>

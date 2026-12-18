@@ -6,12 +6,13 @@ Description=Dumm-E dashboard web (uvicorn)
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/Dumm-E
-ExecStart=/opt/Dumm-E/.venv/bin/python -m uvicorn webapp.app:app --host 127.0.0.1 --port 8000
+WorkingDirectory=/root/Dumm-E
+UMask=0077
+ExecStart=/root/Dumm-E/.venv/bin/python -m uvicorn webapp.app:app --host 127.0.0.1 --port 8000
 Restart=on-failure
 RestartSec=5
-StandardOutput=append:/opt/Dumm-E/logs/web.log
-StandardError=append:/opt/Dumm-E/logs/web.log
+StandardOutput=append:/root/Dumm-E/logs/web.log
+StandardError=append:/root/Dumm-E/logs/web.log
 
 [Install]
 WantedBy=default.target

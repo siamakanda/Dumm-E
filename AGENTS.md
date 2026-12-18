@@ -3,6 +3,13 @@
 You are helping build **Dumm-E CLI**, a small Python CLI for a VoIP carrier. Read this whole file
 before every task. For what is already built and what remains, see `IMPLEMENTATION_STATUS.md`.
 
+> **Owner decision 2026-12-15 — the "no web UI" line is superseded.** The product now includes a
+> single-operator FastAPI/HTMX dashboard (`webapp/`, `--worker` continuous daemon, design in
+> `DASHBOARD_PLAN.md`, status in `IMPLEMENTATION_STATUS.md` §2.10+). The CLI flow below remains
+> the original core and is still supported; where the two descriptions differ, the
+> dashboard/worker behaviour in `ARCHITECTURE.md` and `IMPLEMENTATION_STATUS.md` is authoritative.
+> Email ingestion and LLM orchestration remain out of scope.
+
 ## 1. What Dumm-E CLI does
 A human updates "the rate deck" on our SBC switch portal
 (https://switchportal.instacall.digital, credentials in `.env`: PORTAL_USERNAME / PORTAL_PASSWORD).
@@ -33,8 +40,9 @@ Dumm-E CLI automates exactly this, and nothing more:
    worker down. Windows is the production target; the worker only runs while the machine is logged
    in.
 
-There is **no email reader, no LLM, no web UI**. Dumm-E CLI stops after upload plus the optional
-scheduled assignment described above.
+There is **no email reader and no LLM**. The original CLI stops after upload plus the optional
+scheduled assignment described above; the owner-approved dashboard (`webapp/`) layers a browser
+queue/approval flow on top of the same converter and worker (see the note at the top).
 
 Test trunk on the switch: **BTCL TNT TRUNK**. Never test uploads on any other trunk.
 
@@ -45,7 +53,8 @@ Test trunk on the switch: **BTCL TNT TRUNK**. Never test uploads on any other tr
 - If anything is ambiguous (trunk not found, unknown column layout) -> **stop and show the human**.
   Never guess and never upload an invalid deck.
 - Never print, log or commit secrets. `.env` is git-ignored. Do not hardcode credentials.
-- All portal-specific URLs and endpoints live **only** in `portal.py`.
+- All portal endpoint paths live **only** in `portal.py`. The default portal base URL is set in
+  `config.py` (`PORTAL_BASE_URL`, overridable from `.env`); no other module builds portal URLs.
 - Keep the switch's deck-creation response — append it to `data/deck_responses.jsonl`.
 - Converted and merged decks are written to `inbox/converted/`.
 - After a fully successful upload, move the run's inbox originals to `inbox/processed/` (never
@@ -118,6 +127,10 @@ worker_schedule.py  interval (5/10/15/20/30/60/120 min) -> schtasks args / syste
 worker_check.py     read-only self-check: --test-worker proves the worker will actually fire
 systemd_timer.py  the Linux backend: generates + enables the .service/.timer units
 state.py      last-used UI choices (data/state.json)
+worker_lock.py  single-instance lock held by --worker (data/worker.lock)
+web_log.py    structured web/security JSONL events (logs/web.jsonl) + request metadata/redaction
+admin_audit.py  append-only admin audit JSONL (task deletes, learning changes)
+deck_ownership.py  SQLite ledger of Dumm-E-created decks (rollback/discard safety)
 portal.py     switch portal JSON API client (ONLY place with endpoints)
 dumm_e.py     terminal CLI: argument parsing, wiring, exit code
 tests/ + tests/fixtures/   one test file per module
@@ -148,3 +161,27 @@ If a requirement conflicts with this file, **ask** instead of choosing.
    after an explicit confirmation. A rejected confirmation, or a headless run that cannot confirm,
    stops the run. Several distinct dates in one file/merge stop and ask, or require
    `--effective-date`.
+3. **Dashboard + continuous worker (2026-12-15):** the "no web UI" restriction is superseded by
+   `DASHBOARD_PLAN.md` D0–D8; the Linux VPS continuous systemd service is the production worker
+   target. Email/AI ingestion (D7/M7/M9) stays out of scope.
+4. **Filename date hints (2026-12-18):** a date parsed from a rate-deck filename may be prefilled
+   only as an untrusted hint (`filename_hint`); if the file itself contains a different or
+   unparseable date, processing stops and asks the operator to confirm/change it on Inputs. If the
+   file has no date column at all, the filename hint raises a `filename_date_unconfirmed` warning
+   that must be acknowledged or corrected on Inputs before approval. The file name is never
+   silently authoritative over the file's date column.
+5. **Global learned column mappings (2026-12-18):** learned column-name aliases are shared across
+   all trunks and carriers; rate-scale/currency transforms stay scoped to the carrier profile.
+6. **Task deletion (2026-12-18):** deleting a task from the dashboard is local cleanup only and
+   never deletes or changes a switch deck; only safe local states can be deleted. Uploaded or
+   scheduled (not yet activated) tasks instead have a **Discard task** action that cancels any
+   pending activation and queues a worker command to delete the unactivated deck only when Dumm-E
+   created it and no trunk references it (if the switch delete fails, the task stays for retry).
+7. **Immediate publish + activate (2026-12-18):** Review may explicitly choose "Approve & publish
+   + activate immediately" (separate from the normal approval; uploads never assign automatically).
+   For that path the uploaded template keeps the `effective_date` header but leaves every row's
+   value blank, while the job's effective date is still required and kept for the deck name; the
+   worker activates the deck immediately with read-back and the normal rollback snapshot.
+8. **Rollback deck deletion (2026-12-18):** rollback restores the prior deck first, then deletes
+   the rolled-back deck only when Dumm-E created it (operations log) and no trunk outbound/inbound
+   still references it. If kept or deletion fails, rollback still succeeds and records a warning.

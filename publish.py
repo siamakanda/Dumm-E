@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import requests
 
 import config
+import deck_ownership
 import operations
 from domain import MissingInput
 from prompting import ask_choice
@@ -136,6 +137,7 @@ def _reuse_or_create(portal, deck_name: str, carrier_name: str, trunk_name: str,
     )
     operations.record("create_deck", deck_name, status="done", response=response)
     deck_id = int(response["id"])
+    deck_ownership.record(deck_id, name=response.get("name") or deck_name, source="cli")
     store_response(response)
     console.ok(f"created deck {deck_id} {console.dim(console.glyphs.dot)} "
                f"{response.get('name', deck_name)}")
@@ -162,6 +164,7 @@ def _resume_interrupted_create(portal, deck_name: str) -> tuple[int, bool, bool]
         return None
     operations.record("create_deck", deck_name, status="done",
                       response={"id": existing, "recovered": True})
+    deck_ownership.record(existing, name=deck_name, source="cli_recovered")
     console.ok(f"resumed deck {existing} created by an interrupted run - not creating another")
     return existing, True, False
 
@@ -222,6 +225,7 @@ def remove_orphan(portal, deck_id: int, deck_name: str) -> None:
         return
     try:
         if portal.delete_rate_deck(deck_id):
+            deck_ownership.forget(deck_id)
             console.ok(f"removed the empty deck {deck_id} ('{deck_name}') - nothing left orphaned")
         else:
             console.warn(f"deck {deck_id} ('{deck_name}') was created but is empty - "

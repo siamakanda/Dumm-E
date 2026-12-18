@@ -19,7 +19,6 @@ from typing import Callable
 import pandas as pd
 
 from domain import UnknownLayout
-from ui import console
 
 log = logging.getLogger(__name__)
 

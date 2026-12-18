@@ -26,6 +26,11 @@
     <dt>Commands</dt>
     <dd>{{ info.pending_commands }} pending, {{ info.running_commands }} running</dd>
   </dl>
+  <p>
+    <a href="/audit">Audit</a> &middot;
+    <a href="/audit?view=admin">Admin audit</a> &middot;
+    <a href="/audit?view=security">Security events</a>
+  </p>
 </section>
 
 {% if recent_events %}
@@ -84,6 +89,42 @@
             <td>{{ c.status }}</td>
             <td>{{ c.requested_at | utc }}</td>
             <td>{{ c.finished_at | utc }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+{% if recent_security %}
+<section class="card">
+  <h2>Recent security events</h2>
+  <p><a href="/audit?view=security">Open security audit</a></p>
+  <div class="table-wrap">
+    <table class="data">
+      <caption>Latest 20 web/security log records (newest first)</caption>
+      <thead>
+        <tr>
+          <th scope="col">Time (UTC)</th>
+          <th scope="col">Level</th>
+          <th scope="col">Event</th>
+          <th scope="col">Actor</th>
+          <th scope="col">IP</th>
+          <th scope="col">Path</th>
+          <th scope="col">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for e in recent_security %}
+          <tr>
+            <td>{{ e.ts | utc }}</td>
+            <td><span class="badge severity-{{ 'error' if e.level == 'error' else 'warn' }}">{{ e.level }}</span></td>
+            <td>{{ e.event }}</td>
+            <td>{{ e.actor or "—" }}</td>
+            <td class="mono">{{ e.ip or "—" }}</td>
+            <td class="mono">{{ e.path or "—" }}</td>
+            <td class="mono">{{ e.status or "—" }}</td>
           </tr>
         {% endfor %}
       </tbody>

@@ -339,6 +339,28 @@ def test_page_status_poll_swaps_actions_without_full_refresh(client):
     assert "hx-trigger" not in final.text
 
 
+def test_breadcrumb_lists_every_workflow_step_with_always_visible_pages(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/understood").text
+
+    assert 'class="breadcrumb"' in html
+    assert 'href="/dashboard"' in html
+    assert f"Task #{job_id}" in html
+    for label, path in (("Inputs", "understood"), ("Mapping", "mapping"),
+                        ("Review", "review"), ("Schedule", "schedule")):
+        assert f'href="/jobs/{job_id}/{path}"' in html and f">{label}</a>" in html
+        assert client.get(f"/jobs/{job_id}/{path}").status_code == 200
+    assert f'href="/jobs/{job_id}/understood" aria-current="page"' in html
+    assert 'class="steps"' not in html
+    assert 'class="tabs secondary-tabs"' in html
+    css = (config.ROOT / "webapp/static/app.css").read_text(encoding="utf-8")
+    assert ".breadcrumb ol" in css and "flex-direction: row" in css
+    assert "flex-wrap: nowrap" in css and "white-space: nowrap" in css
+    assert "/static/app.css?v=" in html and "/static/app.js?v=" in html
+
+
 def test_ready_job_page_order_collapses_edit_form_and_puts_facts_last(client, tmp_path):
     job_id = _make_job(tmp_path)
     _login(client)
@@ -347,8 +369,8 @@ def test_ready_job_page_order_collapses_edit_form_and_puts_facts_last(client, tm
 
     assert 'id="job-status"' in html
     assert 'id="approve"' not in html
-    assert html.index('id="next-task"') < html.index('<nav class="tabs"')
-    assert html.index('<nav class="tabs"') < html.index('id="job-facts"')
+    assert html.index('id="next-task"') < html.index('class="tabs secondary-tabs"')
+    assert html.index('class="tabs secondary-tabs"') < html.index('id="job-facts"')
     assert '<details class="edit-details">' in html
     assert "Edit fields (optional" in html
     assert "Save inputs" in html

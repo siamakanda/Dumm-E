@@ -315,12 +315,18 @@ class Portal:
         (compared as ``Decimal`` by the diff); only the fields the diff needs are kept.
         """
         if config.RATES_EXPORT_ENABLED:
+            export_error = None
             try:
                 rows = self._export_deck_rows(deck_id, on_progress=on_progress)
                 if rows:
                     return rows
-            except Exception:  # noqa: BLE001 - fall back to paced pagination
-                pass
+                export_error = "export returned no rows"
+            except Exception as exc:  # noqa: BLE001 - fall back to paced pagination
+                export_error = f"{type(exc).__name__}: {exc}"
+            # Make the fallback observable: a silently broken export would quietly push every
+            # diff back to the multi-minute paginated path.
+            timing.record("export_deck_rows_fallback", 0.0, scope="portal",
+                          deck_id=deck_id, error=str(export_error)[:240])
         rows = self._paginate(
             f"rate-decks/{deck_id}/rates", "rates", max_items=config.DIFF_MAX_ROWS,
             min_interval=float(config.RATES_MIN_INTERVAL_SECONDS), on_progress=on_progress)

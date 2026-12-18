@@ -15,4 +15,27 @@
     </p>
   </section>
 {% endif %}
+{% if discard_failed %}
+  <div role="alert" class="banner danger">
+    Discard failed: {{ discard_failed }} &mdash; the uploaded deck was kept; retry Discard task.
+  </div>
+{% endif %}
+{% if discardable %}
+  <section class="card" id="discard-task">
+    <h2>Discard task</h2>
+    <p class="muted">
+      Removes uploaded deck <strong>#{{ job.switch_deck_id }}</strong> from the switch when
+      Dumm-E created it and no trunk references it, then deletes this task.
+    </p>
+    <p><a class="button-link danger-link" href="/jobs/{{ job.id }}/delete">Discard task</a></p>
+  </section>
+{% elif discard_pending %}
+  <section class="card" id="discard-task">
+    <h2>Discard task</h2>
+    <p role="status" class="muted">
+      Discard requested &mdash; waiting for the worker to remove deck
+      #{{ job.switch_deck_id }} and this task.
+    </p>
+  </section>
+{% endif %}
 {% endblock %}

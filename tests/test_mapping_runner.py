@@ -47,13 +47,13 @@ def _seed_trunks():
         conn.close()
 
 
-def _job(tmp_path, name="unknown.csv", trunk_id=87):
+def _job(tmp_path, name="unknown.csv", trunk_id=87, csv_text=UNKNOWN_CSV):
     _seed_trunks()
     job_id = jobs.create_job(trunk_id=trunk_id)
     path = tmp_path / name
-    path.write_text(UNKNOWN_CSV, encoding="utf-8")
+    path.write_text(csv_text, encoding="utf-8")
     jobs.add_file(job_id, role="original", path=str(path), sha256="x" * 64,
-                  size_bytes=len(UNKNOWN_CSV), original_name=name)
+                  size_bytes=len(csv_text), original_name=name)
     return job_id
 
 
@@ -113,7 +113,7 @@ def test_saved_profile_lets_the_next_job_skip_needs_input_and_toggle_restores_it
     assert job_runner.process_job(third) == "needs_input"
 
 
-def test_profile_is_scoped_to_the_carrier(tmp_path):
+def test_profile_mapping_reused_globally_but_transforms_stay_carrier_scoped(tmp_path):
     job_id = _job(tmp_path)
     job_runner.process_job(job_id)
     headers = ["ColA", "ColB", "ColC", "ColStart", "ColInit", "ColInc"]
@@ -123,4 +123,40 @@ def test_profile_is_scoped_to_the_carrier(tmp_path):
 
     other_carrier_job = _job(tmp_path, "other.csv", trunk_id=88)
 
-    assert job_runner.process_job(other_carrier_job) == "needs_input"
+    assert job_runner.process_job(other_carrier_job) == "ready_for_review"
+    converted = next(f for f in jobs.list_files(other_carrier_job) if f["role"] == "converted")
+    text = pathlib.Path(converted["path"]).read_text(encoding="utf-8")
+    # Column names were reused globally, but the carrier-1 rate scale/currency strip was not.
+    assert "1201200,NANPA,$0.12" in text
+
+
+def test_global_alias_resolves_a_different_layout_on_another_carrier(tmp_path):
+    source_job = _job(tmp_path, "source.csv")
+    learning.remember_mapping(carrier_id=1, headers=[
+        "ColA", "ColB", "ColC", "ColStart", "ColInit", "ColInc"],
+        column_map=COLUMN_MAP, transforms=TRANSFORMS, confirmed_by="admin",
+        source_job_id=source_job)
+    reordered = (
+        "Extra,ColC,ColA,ColStart,ColB,ColInit,ColInc\n"
+        "note,0.15,1201200,2027-01-01,0.12,12,6\n"
+    )
+    target = _job(tmp_path, "target.csv", trunk_id=88, csv_text=reordered)
+
+    assert job_runner.process_job(target) == "ready_for_review"
+    converted = next(f for f in jobs.list_files(target) if f["role"] == "converted")
+    assert "1201200,NANPA,0.12,0.15,0.15" in pathlib.Path(
+        converted["path"]).read_text(encoding="utf-8")
+
+
+def test_remember_mapping_without_a_carrier_learns_global_aliases_only(tmp_path):
+    source_job = _job(tmp_path, "source.csv")
+    result = learning.remember_mapping(
+        carrier_id=None, headers=["ColA", "ColB", "ColC", "ColStart", "ColInit", "ColInc"],
+        column_map=COLUMN_MAP, transforms=TRANSFORMS, confirmed_by="admin",
+        source_job_id=source_job)
+
+    assert result["profile_id"] is None
+    assert result["global_alias_ids"]
+    assert learning.list_profiles() == []
+    assert learning.resolve_global_mapping(
+        ["ColA", "ColB", "ColC", "ColStart", "ColInit", "ColInc"])["prefix"] == "ColA"

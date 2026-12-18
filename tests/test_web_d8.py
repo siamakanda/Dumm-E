@@ -199,8 +199,8 @@ def test_skip_link_nav_state_color_scheme_and_responsive_css(client):
     assert 'meta name="color-scheme" content="light dark"' in system_html
     assert 'href="/system" aria-current="page"' in system_html
 
-    queue_html = client.get("/queue").text
-    assert 'href="/queue" aria-current="page"' in queue_html
+    dashboard_html = client.get("/dashboard").text
+    assert 'href="/dashboard" aria-current="page"' in dashboard_html
 
     root = pathlib.Path(__file__).parent.parent
     css = (root / "webapp/static/app.css").read_text(encoding="utf-8")

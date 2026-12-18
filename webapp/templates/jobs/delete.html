@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}{{ "Discard" if action_kind in ("discard", "pending") else "Delete" }} Task #{{ job.id }} &mdash; Dumm-E{% endblock %}
+{% block content %}
+{% set is_discard = action_kind == 'discard' %}
+{% set is_delete = action_kind == 'delete' %}
+{% set action_word = "Discard" if (is_discard or action_kind == 'pending') else "Delete" %}
+<nav class="breadcrumb" aria-label="Breadcrumb">
+  <ol>
+    <li><a href="/dashboard">Dashboard</a></li>
+    <li><a href="/jobs/{{ job.id }}">Task #{{ job.id }}</a></li>
+    <li><span>{{ action_word }}</span></li>
+  </ol>
+</nav>
+<h1>{{ action_word }} Rate Activation Task #{{ job.id }} <span class="badge">{{ job.status }}</span></h1>
+
+<section class="card">
+  <dl class="facts">
+    <dt>Trunk</dt><dd>{{ job.trunk_id or "—" }}</dd>
+    <dt>Effective date</dt><dd>{{ job.effective_date or "—" }}</dd>
+    <dt>Deck</dt><dd>#{{ job.switch_deck_id or "—" }} {{ job.requested_deck_name or "" }}</dd>
+    <dt>Files</dt><dd>{{ files | length }}</dd>
+  </dl>
+  {% if is_delete %}
+    <p class="muted">
+      This removes the local task, its events, findings and archived files. It never deletes or
+      changes a rate deck or assignment on the switch.
+    </p>
+  {% elif is_discard %}
+    <p class="muted">
+      This discards uploaded deck <strong>#{{ job.switch_deck_id }}</strong> (not activated on a
+      trunk) and removes this task. The worker deletes the deck from the switch only when Dumm-E
+      created it and no trunk references it; if the switch refuses the delete, the task stays so
+      you can retry. Pending activation schedules for this task are cancelled.
+    </p>
+  {% endif %}
+  {% if is_delete or is_discard %}
+    <form method="post" action="/jobs/{{ job.id }}/discard" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label class="check">
+        <input type="checkbox" name="confirm_discard" value="1">
+        Confirm {{ action_word | lower }} task #{{ job.id }}
+      </label>
+      <button type="submit" class="danger-button">
+        {{ "Discard task" if is_discard else "Delete task" }}
+      </button>
+    </form>
+  {% elif action_kind == 'pending' %}
+    <p role="status" class="muted">
+      Discard requested &mdash; waiting for the worker to remove the uploaded deck from the
+      switch and delete this task.
+    </p>
+    <p><a href="/jobs/{{ job.id }}/schedule">Back to task</a></p>
+  {% else %}
+    <p role="alert" class="error">
+      This task is <strong>{{ job.status }}</strong> and cannot be deleted here. Cancel or
+      rollback / finish its switch work first; the switch deck is never deleted from this page.
+    </p>
+    <p><a href="/jobs/{{ job.id }}">Back to task</a></p>
+  {% endif %}
+</section>
+{% endblock %}

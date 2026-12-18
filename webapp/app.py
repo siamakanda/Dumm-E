@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import secrets
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -19,6 +20,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import RedirectResponse
 
 import config
+import ui
+import web_log
 from webapp import security
 from webapp.deps import render
 from webapp.routes import audit as audit_routes
@@ -60,6 +63,65 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
+class RequestLogMiddleware(BaseHTTPMiddleware):
+    """Attach a request id and write structured web/security events to ``logs/web.jsonl``.
+
+    Logs mutations (POST/PUT/PATCH/DELETE) and every 4xx/5xx response with actor, trusted client
+    IP, path, status and latency. Unhandled exceptions are logged with a redacted traceback
+    against the same request id shown on the error page, then re-raised.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        request_id = secrets.token_hex(4)
+        try:
+            request.state.request_id = request_id
+        except Exception:  # noqa: BLE001
+            pass
+        before_actor = None
+        try:
+            before_actor = request.session.get("user")
+        except Exception:  # noqa: BLE001
+            pass
+
+        def _emit(event: str, *, level: str = "info", **fields) -> None:
+            meta = web_log.request_metadata(request)
+            if not meta.get("actor") and before_actor:
+                meta["actor"] = before_actor
+            meta.update({key: value for key, value in fields.items() if value is not None})
+            web_log.emit(event, level=level, **meta)
+
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception as exc:  # noqa: BLE001 - log then let FastAPI render the 500 page
+            latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            try:
+                _emit("server_error", level="error", status=500,
+                      latency_ms=latency_ms,
+                      error=web_log.redact(f"{type(exc).__name__}: {exc}"),
+                      traceback=web_log.format_exception(exc))
+                request.state.server_error_logged = True
+            except Exception:  # noqa: BLE001 - logging must never hide the error
+                pass
+            raise
+        latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        try:
+            response.headers.setdefault("X-Request-ID", request_id)
+            path = request.url.path
+            if not path.startswith("/static/"):
+                status = response.status_code
+                method = request.method.upper()
+                if status >= 400:
+                    _emit("request_error", level="error" if status >= 500 else "warn",
+                          status=status, latency_ms=latency_ms)
+                elif method in {"POST", "PUT", "PATCH", "DELETE"}:
+                    _emit("mutation", level="info", status=status,
+                          latency_ms=latency_ms)
+        except Exception:  # noqa: BLE001 - logging must never break a response
+            pass
+        return response
+
+
 def _utc_filter(value) -> str:
     if not value:
         return "—"
@@ -85,12 +147,29 @@ def _bytesize_filter(value) -> str:
     return f"{number:.1f} GB"
 
 
+def _session_secret() -> str:
+    """The session-signing secret, refusing to start with a known/empty one.
+
+    A signed cookie is the whole login for a single operator. A hard-coded fallback would let
+    anyone who has read the source mint an admin session, so a missing ``WEB_SECRET_KEY`` is a
+    startup error instead.
+    """
+    secret = str(config.WEB_SECRET_KEY or "").strip()
+    if not secret:
+        raise RuntimeError(
+            "WEB_SECRET_KEY is not set - add a random value to .env "
+            "(e.g. python -c \"import secrets; print(secrets.token_hex(32))\"). "
+            "Refusing to start with a forgeable session cookie.")
+    return secret
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="Dumm-E Dashboard", docs_url=None, redoc_url=None,
                   openapi_url=None)
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.filters["utc"] = _utc_filter
     templates.env.filters["bytesize"] = _bytesize_filter
+    templates.env.globals["asset_version"] = ui.APP_VERSION
     app.state.templates = templates
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
     app.include_router(auth_routes.router)
@@ -103,35 +182,52 @@ def create_app() -> FastAPI:
     app.include_router(audit_routes.router)
 
     # add_middleware inserts at the front: build order is right-to-left -> auth inner,
-    # session middle, security outermost.
+    # request logging inside session, session inside security headers.
     app.add_middleware(AuthMiddleware)
+    app.add_middleware(RequestLogMiddleware)
     app.add_middleware(
         SessionMiddleware,
-        secret_key=config.WEB_SECRET_KEY or "dev-insecure-secret-change-me",
+        secret_key=_session_secret(),
         session_cookie="dumme_session",
         max_age=SESSION_MAX_AGE,
         same_site="strict",
-        https_only=bool(config.WEB_COOKIE_SECURE),
+        https_only=bool(bool(config.WEB_COOKIE_SECURE)),
     )
     app.add_middleware(SecurityHeadersMiddleware)
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(request: Request, exc: StarletteHTTPException):
+        request_id = getattr(request.state, "request_id", None) or secrets.token_hex(4)
         if request.headers.get("HX-Request") == "true":
-            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
-        return render(request, "error.html", {
-            "status": exc.status_code,
-            "message": exc.detail,
-            "request_id": secrets.token_hex(4),
-        }, status_code=exc.status_code)
+            response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+        else:
+            response = render(request, "error.html", {
+                "status": exc.status_code,
+                "message": exc.detail,
+                "request_id": request_id,
+            }, status_code=exc.status_code)
+        response.headers.setdefault("X-Request-ID", request_id)
+        return response
 
     @app.exception_handler(Exception)
-    async def _server_error(request: Request, _exc: Exception):
-        return render(request, "error.html", {
+    async def _server_error(request: Request, exc: Exception):
+        request_id = getattr(request.state, "request_id", None) or secrets.token_hex(4)
+        if not getattr(request.state, "server_error_logged", False):
+            try:
+                web_log.emit_request(
+                    "server_error", request, level="error", status=500,
+                    error=web_log.redact(f"{type(exc).__name__}: {exc}"),
+                    traceback=web_log.format_exception(exc))
+                request.state.server_error_logged = True
+            except Exception:  # noqa: BLE001 - logging must never mask the error page
+                pass
+        response = render(request, "error.html", {
             "status": 500,
             "message": "Internal server error",
-            "request_id": secrets.token_hex(4),
+            "request_id": request_id,
         }, status_code=500)
+        response.headers.setdefault("X-Request-ID", request_id)
+        return response
 
     return app
 

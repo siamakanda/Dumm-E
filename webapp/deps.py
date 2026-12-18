@@ -5,6 +5,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 import health
+import web_log
 from webapp import security
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -22,6 +23,8 @@ async def csrf_protect(request: Request) -> None:
             form = await request.form()
             provided = form.get("csrf_token")
     if not security.valid_csrf(expected, provided):
+        web_log.emit_request("csrf_rejected", request, level="warn", status=403,
+                             reason="CSRF validation failed")
         raise HTTPException(status_code=403, detail="CSRF validation failed")
 
 

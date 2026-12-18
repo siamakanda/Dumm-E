@@ -4,12 +4,127 @@
 {% block content %}
 <h1>Audit</h1>
 
+<nav class="tabs" aria-label="Audit views">
+  <a href="/audit" {% if view == 'jobs' %}aria-current="page"{% endif %}>Job events</a>
+  <a href="/audit?view=admin" {% if view == 'admin' %}aria-current="page"{% endif %}>Admin audit</a>
+  <a href="/audit?view=security" {% if view == 'security' %}aria-current="page"{% endif %}>Security events</a>
+</nav>
+
 {% if errors %}
   <div role="alert" class="error">
     <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
   </div>
 {% endif %}
 
+{% if view == 'security' %}
+<form method="get" action="/audit" class="filters card">
+  <input type="hidden" name="view" value="security">
+  <div class="filter-row">
+    <label for="audit-actor">Actor</label>
+    <input id="audit-actor" name="actor" value="{{ actor }}">
+    <label for="audit-event">Event</label>
+    <input id="audit-event" name="event" value="{{ event }}">
+    <label for="audit-q">Search</label>
+    <input id="audit-q" name="q" value="{{ q }}">
+    <label for="audit-from">From (UTC)</label>
+    <input id="audit-from" type="date" name="date_from" value="{{ date_from }}">
+    <label for="audit-to">To (UTC)</label>
+    <input id="audit-to" type="date" name="date_to" value="{{ date_to }}">
+    <button type="submit">Filter</button>
+    <span class="muted">{{ total }} event(s)</span>
+    <a class="button-link" href="{{ export_url }}">Export CSV</a>
+  </div>
+</form>
+
+<div class="table-wrap">
+  <table class="data">
+    <caption>Security events (web/security JSONL, including rotated history)</caption>
+    <thead>
+      <tr>
+        <th scope="col">Time (UTC)</th>
+        <th scope="col">Level</th>
+        <th scope="col">Event</th>
+        <th scope="col">Actor</th>
+        <th scope="col">IP</th>
+        <th scope="col">Method</th>
+        <th scope="col">Path</th>
+        <th scope="col">Status</th>
+        <th scope="col">Detail</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for e in rows %}
+        <tr>
+          <td>{{ e.ts | utc }}</td>
+          <td><span class="badge severity-{{ 'error' if e.level == 'error' else 'warn' }}">{{ e.level }}</span></td>
+          <td>{{ e.event }}</td>
+          <td>{{ e.actor or "—" }}</td>
+          <td class="mono">{{ e.ip or "—" }}</td>
+          <td>{{ e.method or "—" }}</td>
+          <td class="mono">{{ e.path or "—" }}</td>
+          <td class="mono">{{ e.status or "—" }}</td>
+          <td class="mono">{{ ((e.message or e.error or "")[:160]) or "—" }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="9" class="muted">No security events match.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% elif view == 'admin' %}
+<form method="get" action="/audit" class="filters card">
+  <input type="hidden" name="view" value="admin">
+  <div class="filter-row">
+    <label for="audit-job">Job</label>
+    <input id="audit-job" name="job" value="{{ job_id if job_id is not none else '' }}">
+    <label for="audit-actor">Actor</label>
+    <input id="audit-actor" name="actor" value="{{ actor }}">
+    <label for="audit-event">Event</label>
+    <input id="audit-event" name="event" value="{{ event }}">
+    <label for="audit-q">Search</label>
+    <input id="audit-q" name="q" value="{{ q }}">
+    <label for="audit-from">From (UTC)</label>
+    <input id="audit-from" type="date" name="date_from" value="{{ date_from }}">
+    <label for="audit-to">To (UTC)</label>
+    <input id="audit-to" type="date" name="date_to" value="{{ date_to }}">
+    <button type="submit">Filter</button>
+    <span class="muted">{{ total }} event(s)</span>
+    <a class="button-link" href="{{ export_url }}">Export CSV</a>
+  </div>
+</form>
+
+<div class="table-wrap">
+  <table class="data">
+    <caption>Admin audit (append-only; task deletions, discards, learning changes)</caption>
+    <thead>
+      <tr>
+        <th scope="col">Time (UTC)</th>
+        <th scope="col">Event</th>
+        <th scope="col">Actor</th>
+        <th scope="col">Target</th>
+        <th scope="col">Job</th>
+        <th scope="col">Details</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for e in rows %}
+        <tr>
+          <td>{{ e.ts | utc }}</td>
+          <td>{{ e.event }}</td>
+          <td>{{ e.actor }}</td>
+          <td class="mono">{{ e.target_type or "—" }}{% if e.target_id is not none %} #{{ e.target_id }}{% endif %}</td>
+          <td class="mono">
+            {% if e.job_id %}<a href="/jobs/{{ e.job_id }}">#{{ e.job_id }}</a>{% else %}—{% endif %}
+          </td>
+          <td class="mono">{{ (e.details_text or "")[:160] }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6" class="muted">No admin audit events match.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
 <form method="get" action="/audit" class="filters card">
   <div class="filter-row">
     <label for="audit-job">Job</label>
@@ -58,6 +173,7 @@
     </tbody>
   </table>
 </div>
+{% endif %}
 
 {{ pager(page, pages, base_query) }}
 {% endblock %}

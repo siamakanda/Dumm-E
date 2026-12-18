@@ -127,6 +127,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.verify_backup:
         return _verify_backup(args.verify_backup)
 
+    if args.verify_latest_backup:
+        return _verify_latest_backup()
+
     if args.restore_db:
         return _restore_db(args.restore_db, confirmed=args.yes, force=args.force)
 
@@ -187,10 +190,13 @@ def main(argv: list[str] | None = None) -> int:
 
 def _backup_db() -> int:
     import backup
+    import notify
 
     try:
         path = backup.backup_database()
     except (OSError, ValueError, sqlite3.Error) as exc:
+        notify.send("backup_failed", f"Database backup failed: {exc}",
+                    details={"error": str(exc)})
         console.error(str(exc))
         return 2
     print(f"backup written: {path}")
@@ -199,10 +205,30 @@ def _backup_db() -> int:
 
 def _verify_backup(path: str) -> int:
     import backup
+    import notify
 
     try:
         info = backup.validate_backup(path)
     except (OSError, ValueError, sqlite3.Error) as exc:
+        notify.send("backup_failed", f"Backup verification failed for {path}: {exc}",
+                    details={"path": str(path), "error": str(exc)})
+        console.error(str(exc))
+        return 2
+    print(f"backup ok: {info['path']} ({info['jobs']} job(s), "
+          f"{info['assignments']} assignment(s))")
+    return 0
+
+
+def _verify_latest_backup() -> int:
+    import backup
+    import notify
+
+    try:
+        path = backup.latest_backup()
+        info = backup.validate_backup(path)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        notify.send("backup_failed", f"Latest backup verification failed: {exc}",
+                    details={"error": str(exc)})
         console.error(str(exc))
         return 2
     print(f"backup ok: {info['path']} ({info['jobs']} job(s), "
@@ -355,7 +381,8 @@ def _is_interactive_conversion(args: argparse.Namespace) -> bool:
     return not any((args.install_scheduler, args.remove_scheduler, args.list_assignments,
                     args.cancel_assignment is not None, args.run_scheduled, args.test_worker,
                     args.version, args.status, args.tray, args.dry_run, args.worker,
-                    args.backup_db, args.verify_backup, args.restore_db, args.cleanup_archive,
+                    args.backup_db, args.verify_backup, args.verify_latest_backup,
+                    args.restore_db, args.cleanup_archive,
                     args.prune_decks, args.timing_report, args.check_portal,
                     args.check_portal_export, args.yes, args.force))
 
@@ -1366,6 +1393,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="write a consistent SQLite backup to data/backups/ and exit")
     parser.add_argument("--verify-backup", metavar="PATH",
                         help="verify a SQLite backup file's integrity and schema, then exit")
+    parser.add_argument("--verify-latest-backup", action="store_true",
+                        help="verify the newest SQLite backup in data/backups/ and exit")
     parser.add_argument("--restore-db", metavar="PATH",
                         help="restore a SQLite backup into the live database (needs --yes)")
     parser.add_argument("--yes", action="store_true",

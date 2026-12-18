@@ -9,10 +9,11 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
+import assignments
+import commands
 import config
 import daemon
 import directory
-import diff_runner
 import job_runner
 import jobs
 from webapp import security
@@ -222,11 +223,11 @@ def test_discard_draft_deletes_job_and_files_and_requires_confirmation(client, t
     discarded = client.post(f"/jobs/{job_id}/discard",
                             data={"csrf_token": token, "confirm_discard": "1"})
     assert discarded.status_code == 303
-    assert discarded.headers["location"] == "/queue?notice=draft_discarded"
+    assert discarded.headers["location"] == "/dashboard?notice=task_deleted"
     assert jobs.get_job(job_id) is None
     assert not path.exists()
-    page = client.get("/queue?notice=draft_discarded").text
-    assert "Draft discarded." in page
+    page = client.get("/dashboard?notice=task_deleted").text
+    assert "Task deleted." in page
 
 
 def test_discard_draft_keeps_a_file_shared_with_another_job(client, tmp_path):
@@ -243,8 +244,9 @@ def test_discard_draft_keeps_a_file_shared_with_another_job(client, tmp_path):
     assert jobs.list_files(second)
 
 
-def test_discard_rejects_non_draft_and_requires_csrf(client, tmp_path):
+def test_discard_blocks_switch_linked_states_and_requires_csrf(client, tmp_path):
     job_id = _ready_job(tmp_path)
+    jobs.transition(job_id, "approved", action="x")
     _login(client)
     token = _token(client.get(f"/jobs/{job_id}/understood").text)
     assert client.post(f"/jobs/{job_id}/discard",
@@ -252,7 +254,172 @@ def test_discard_rejects_non_draft_and_requires_csrf(client, tmp_path):
     blocked = client.post(f"/jobs/{job_id}/discard",
                           data={"csrf_token": token, "confirm_discard": "1"})
     assert blocked.status_code == 409
-    assert "cannot be discarded" in blocked.text
+    assert "cannot be deleted" in blocked.text
+    assert jobs.get_job(job_id) is not None
+
+
+def test_delete_page_confirms_and_blocks_switch_linked_tasks(client, tmp_path):
+    job_id, _path = _draft_with_file(tmp_path)
+    approved = jobs.create_job(status="approved", trunk_id=87)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/delete")
+    assert page.status_code == 200
+    assert f"Delete Rate Activation Task #{job_id}" in page.text
+    assert 'name="confirm_discard"' in page.text
+
+    blocked = client.get(f"/jobs/{approved}/delete")
+    assert blocked.status_code == 200
+    assert "cannot be deleted here" in blocked.text
+    assert 'name="confirm_discard"' not in blocked.text
+
+    dashboard = client.get("/dashboard").text
+    assert f'href="/jobs/{job_id}/delete"' in dashboard
+    assert f'href="/jobs/{approved}/delete"' not in dashboard
+
+
+def test_delete_ready_task_removes_converted_files_and_events(client, tmp_path):
+    job_id = _ready_job(tmp_path)
+    files = jobs.list_files(job_id)
+    converted = [f for f in files if f["role"] == "converted"]
+    assert converted and converted[0]["path"]
+    _login(client)
+    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+
+    response = client.post(f"/jobs/{job_id}/discard",
+                           data={"csrf_token": token, "confirm_discard": "1"})
+
+    assert response.status_code == 303
+    assert jobs.get_job(job_id) is None
+    assert jobs.events_for(job_id) == []
+    assert not pathlib.Path(converted[0]["path"]).exists()
+
+
+def test_delete_blocked_while_task_has_active_work(client, tmp_path):
+    job_id = _ready_job(tmp_path)
+    jobs.set_diff_progress(job_id, "running", rows=5)
+    _login(client)
+    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+
+    response = client.post(f"/jobs/{job_id}/discard",
+                           data={"csrf_token": token, "confirm_discard": "1"})
+
+    assert response.status_code == 409
+    assert "wait for it to finish" in response.text
+    assert jobs.get_job(job_id) is not None
+
+
+def test_inputs_save_confirms_a_filename_hint_as_operator(client, tmp_path):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(status="draft", trunk_id=87,
+                             effective_date="2026-10-28",
+                             effective_date_source="filename_hint")
+    _login(client)
+    page = client.get(f"/jobs/{job_id}/understood").text
+    assert "prefilled from the filename" in page
+    token = _token(page)
+
+    saved = client.post(f"/jobs/{job_id}/understood", data={
+        "csrf_token": token, "trunk_id": "87", "effective_date": "2026-10-28"})
+
+    assert saved.status_code == 303
+    job = jobs.get_job(job_id)
+    assert job["effective_date"] == "2026-10-28"
+    assert job["effective_date_source"] == "operator"
+
+
+def _uploaded_job(*, status="uploaded", deck_id=271):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(status=status, trunk_id=87)
+    jobs.update_job_fields(job_id, requested_deck_name="BTCL TNT 12/20/2026",
+                           switch_deck_id=deck_id)
+    return job_id
+
+
+def test_uploaded_task_shows_discard_action_and_queues_worker_command(client):
+    job_id = _uploaded_job()
+    _login(client)
+
+    schedule_html = client.get(f"/jobs/{job_id}/schedule").text
+    assert "Discard task" in schedule_html
+    assert f'href="/jobs/{job_id}/delete"' in schedule_html
+    assert f'href="/jobs/{job_id}/delete">Discard task<' in client.get(
+        f"/jobs/{job_id}/understood").text
+    delete_page = client.get(f"/jobs/{job_id}/delete")
+    assert delete_page.status_code == 200
+    assert f"Discard Rate Activation Task #{job_id}" in delete_page.text
+    assert 'name="confirm_discard"' in delete_page.text
+    token = _token(delete_page.text)
+
+    missing = client.post(f"/jobs/{job_id}/discard", data={"csrf_token": token})
+    assert missing.status_code == 400
+    assert "Tick the confirmation box" in missing.text
+
+    queued = client.post(f"/jobs/{job_id}/discard", data={
+        "csrf_token": token, "confirm_discard": "1"})
+    assert queued.status_code == 303
+    assert queued.headers["location"] == f"/jobs/{job_id}/schedule?notice=discard_requested"
+    assert jobs.get_job(job_id)["status"] == "uploaded"
+    rows = [row for row in commands.list_all() if row["kind"] == "discard_task"]
+    assert rows and rows[0]["status"] == commands.PENDING and rows[0]["job_id"] == job_id
+    pending_page = client.get(f"/jobs/{job_id}/schedule?notice=discard_requested").text
+    assert "Discard requested" in pending_page
+    assert "waiting for the worker" in pending_page
+    assert f'href="/jobs/{job_id}/delete"' not in pending_page
+    partial = client.get(f"/jobs/{job_id}/partial/status?page_status=uploaded")
+    assert partial.status_code == 200
+    assert 'hx-trigger="every 5s [canPoll()]"' in partial.text
+
+    jobs.delete_job_rows(job_id)
+    gone = client.get(f"/jobs/{job_id}/partial/status?page_status=uploaded")
+    assert gone.status_code == 200
+    assert gone.headers["HX-Redirect"] == "/dashboard?notice=task_discarded"
+    assert "Task discarded." in client.get("/dashboard?notice=task_discarded").text
+
+
+def test_discard_failed_command_refreshes_page_and_shows_retry(client):
+    job_id = _uploaded_job()
+    _login(client)
+    page = client.get(f"/jobs/{job_id}/schedule").text
+    queued = client.post(f"/jobs/{job_id}/discard", data={
+        "csrf_token": _token(page), "confirm_discard": "1"})
+    assert queued.status_code == 303
+    command = [row for row in commands.list_all() if row["kind"] == "discard_task"][-1]
+    pending = client.get(
+        f"/jobs/{job_id}/partial/status?page_status=uploaded&discard=1")
+    assert pending.status_code == 200
+    assert "HX-Refresh" not in pending.headers
+
+    commands.finish(command["id"], commands.FAILED, result={"error": "switch refused"})
+    jobs.log_event(job_id, "discard_failed", actor="system",
+                   details={"deck_id": 271, "error": "switch refused"},
+                   from_status="uploaded", to_status="uploaded")
+    failed = client.get(
+        f"/jobs/{job_id}/partial/status?page_status=uploaded&discard=1")
+    assert failed.status_code == 200
+    assert failed.headers["HX-Refresh"] == "true"
+
+    refreshed = client.get(f"/jobs/{job_id}/schedule").text
+    assert "Discard failed" in refreshed and "switch refused" in refreshed
+    assert f'href="/jobs/{job_id}/delete"' in refreshed
+
+
+def test_scheduled_task_discard_cancels_pending_schedule_and_queues_command(client):
+    job_id = _uploaded_job(status="scheduled", deck_id=412)
+    assignment_id = assignments.schedule(
+        job_id=job_id, deck_id=412, deck_name="D", trunk_id=87,
+        trunk_name="BTCL TNT TRUNK", run_at="2099-01-01T00:00:00Z")
+    _login(client)
+    page = client.get(f"/jobs/{job_id}/schedule").text
+
+    response = client.post(f"/jobs/{job_id}/discard", data={
+        "csrf_token": _token(page), "confirm_discard": "1"})
+
+    assert response.status_code == 303
+    assert jobs.get_job(job_id)["status"] == "uploaded"
+    assert assignments.get(assignment_id)["status"] == assignments.CANCELLED
+    assert any(row["kind"] == "discard_task" and row["status"] == commands.PENDING
+               for row in commands.list_all())
 
 
 def test_dashboard_upload_accepts_zip_and_converts(client, tmp_path):

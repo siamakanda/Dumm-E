@@ -11,6 +11,10 @@
   <label for="effective_date">Effective date (YYYY-MM-DD)</label>
   <input id="effective_date" name="effective_date" value="{{ form_effective_date }}"
          placeholder="YYYY-MM-DD">
+  {% if job.effective_date_source == 'filename_hint' %}
+    <p class="muted">Effective date was prefilled from the filename. Verify it; if the file
+      contains a different date, processing stops and asks you to confirm.</p>
+  {% endif %}
   <label for="billing_cycle">Billing cycle</label>
   <input id="billing_cycle" name="billing_cycle" value="{{ form_billing_cycle }}"
          placeholder="12/6">

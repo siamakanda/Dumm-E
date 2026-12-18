@@ -36,6 +36,19 @@ def backup_database(now: dt.datetime | None = None, *, target_dir: str | Path | 
     return destination
 
 
+def latest_backup(*, target_dir: str | Path | None = None) -> Path:
+    """The newest snapshot in the backup directory, or raise when none exists."""
+    directory = Path(target_dir or config.BACKUP_DIR)
+    try:
+        backups = sorted(directory.glob(_BACKUP_GLOB),
+                         key=lambda path: (path.stat().st_mtime_ns, path.name))
+    except OSError as exc:
+        raise FileNotFoundError(f"cannot list backups in {directory}: {exc}") from exc
+    if not backups:
+        raise FileNotFoundError(f"no backups found in {directory}")
+    return backups[-1]
+
+
 def validate_backup(backup_path: str | Path) -> dict:
     """Require SQLite integrity plus the tables that make it a Dumm-E database."""
     path = Path(backup_path)

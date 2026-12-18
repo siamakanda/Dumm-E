@@ -8,16 +8,22 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import assignments
 import config
+import operations
 import worker
 
 
 class FakePortal:
     """Answers trunk reads and records every assignment it is asked to make."""
 
-    def __init__(self, current_deck=None, fail=False):
+    def __init__(self, current_deck=None, fail=False, other_trunks=None,
+                 delete_ok=True, delete_raises=None):
         self.trunk = {"id": 87, "name": "BTCL TNT TRUNK", "rate_deck_id": current_deck}
+        self.other_trunks = list(other_trunks or [])
         self.assigned = []
+        self.deleted = []
         self.fail = fail
+        self.delete_ok = delete_ok
+        self.delete_raises = delete_raises
 
     def get_trunk(self, trunk_id):
         if self.fail:
@@ -28,6 +34,18 @@ class FakePortal:
         self.assigned.append((trunk_id, deck_id))
         self.trunk["rate_deck_id"] = deck_id
         return {"id": trunk_id, "rate_deck_id": deck_id}
+
+    def list_trunks(self):
+        return [dict(self.trunk), *self.other_trunks]
+
+    def get_deck(self, deck_id):
+        return {"id": deck_id, "assigned_count": 0}
+
+    def delete_rate_deck(self, deck_id):
+        if self.delete_raises:
+            raise RuntimeError(self.delete_raises)
+        self.deleted.append(deck_id)
+        return self.delete_ok
 
 
 def _done_job(previous, *, captured=True, deck_id=199):
@@ -90,6 +108,78 @@ def test_rollback_is_audited():
 
     assert len(_audit_lines()) == before + 1
     assert '"status": "rolled_back"' in _audit_lines()[-1]
+
+
+# --- deck deletion on rollback --------------------------------------------
+
+def _owned(deck_id=199, name="D"):
+    operations.record("create_deck", name, status="done", response={"id": deck_id})
+
+
+def test_rollback_deletes_the_rolled_back_deck_when_owned_and_unused():
+    _owned(199)
+    job_id = _done_job(previous=150, deck_id=199)
+    portal = FakePortal(current_deck=199)
+
+    result = worker.rollback_job(portal, job_id)
+
+    assert result["rolled_back"] is True
+    assert result["deck_deleted"] is True
+    assert portal.deleted == [199]
+    assert '"deck_deleted": true' in _audit_lines()[-1]
+    assert assignments.get(job_id)["rolled_back_at"] is not None
+
+
+def test_rollback_keeps_a_deck_not_created_by_dumm_e():
+    job_id = _done_job(previous=150, deck_id=199)
+    portal = FakePortal(current_deck=199)
+
+    result = worker.rollback_job(portal, job_id)
+
+    assert result["rolled_back"] is True
+    assert result["deck_deleted"] is False
+    assert "not created by Dumm-E" in result["deck_delete_skipped"]
+    assert portal.deleted == []
+
+
+def test_rollback_keeps_a_deck_still_used_by_another_trunk():
+    _owned(199)
+    job_id = _done_job(previous=150, deck_id=199)
+    portal = FakePortal(
+        current_deck=199,
+        other_trunks=[{"id": 88, "name": "OTHER TRUNK", "inbound_rate_deck_id": 199}])
+
+    result = worker.rollback_job(portal, job_id)
+
+    assert result["rolled_back"] is True
+    assert result["deck_deleted"] is False
+    assert "still assigned to trunk(s)" in result["deck_delete_skipped"]
+    assert "OTHER TRUNK" in result["deck_delete_skipped"]
+    assert portal.deleted == []
+
+
+def test_rollback_keeps_the_deck_and_warns_when_delete_fails():
+    _owned(199)
+    job_id = _done_job(previous=150, deck_id=199)
+    portal = FakePortal(current_deck=199, delete_raises="switch 500")
+
+    result = worker.rollback_job(portal, job_id)
+
+    assert result["rolled_back"] is True
+    assert result["deck_deleted"] is False
+    assert "switch 500" in result["deck_delete_error"]
+    assert assignments.get(job_id)["rolled_back_at"] is not None
+
+
+def test_report_rollback_mentions_deleted_or_kept_deck(capsys):
+    worker.report_rollback({"job_id": 1, "trunk_name": "T", "restored_deck_id": 150,
+                            "rolled_back": True, "deck_id": 199, "deck_deleted": True})
+    assert "deck #199 deleted from the switch" in capsys.readouterr().out
+
+    worker.report_rollback({"job_id": 1, "trunk_name": "T", "restored_deck_id": 150,
+                            "rolled_back": True, "deck_id": 199,
+                            "deck_delete_skipped": "still assigned to trunk(s): X"})
+    assert "deck #199 was kept" in capsys.readouterr().out
 
 
 # --- the refusals ----------------------------------------------------------

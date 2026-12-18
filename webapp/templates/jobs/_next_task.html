@@ -22,10 +22,21 @@
       <a href="/jobs/{{ job.id }}/review">Open Review and approve</a>.</p>
   {% endif %}
 {% elif job.status == 'approved' %}
-  <p role="status">Publishing to the switch. This page updates automatically.</p>
+  <p role="status">
+    {% if job.activate_now %}Publishing and activating on the trunk now.
+    {% else %}Publishing to the switch.{% endif %}
+    This page updates automatically.
+  </p>
 {% elif job.status in ('uploaded', 'scheduled') %}
   <p>Deck uploaded and verified.
     <a href="/jobs/{{ job.id }}/schedule">Open Schedule activation</a>.</p>
+  {% if discard_pending %}
+    <p role="status" class="muted">Discard requested &mdash; waiting for the worker to remove
+      the uploaded deck from the switch and delete this task.</p>
+  {% elif discard_failed %}
+    <p role="alert" class="error">Discard failed: {{ discard_failed }} &mdash; retry Discard task
+      or check the uploaded deck on the switch.</p>
+  {% endif %}
 {% elif job.status == 'active' %}
   <p>Deck is active.
     <a href="/jobs/{{ job.id }}/rollback">Open Rollback</a> if you need to restore the
@@ -36,6 +47,11 @@
     {% if job.failure_reason %}<br><span class="muted">{{ job.failure_reason }}</span>{% endif %}</p>
 {% elif job.status == 'rolled_back' %}
   <p>Rollback complete. <a href="/jobs/{{ job.id }}/history">View history</a>.</p>
+  {% if rollback_note %}
+    <p role="status" class="{{ 'muted' if rollback_note[0] == 'ok' else 'warning' }}">
+      {{ rollback_note[1] }}
+    </p>
+  {% endif %}
 {% else %}
   <p class="muted">No action required.</p>
 {% endif %}

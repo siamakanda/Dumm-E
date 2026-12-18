@@ -18,9 +18,28 @@ def _conn(conn: sqlite3.Connection | None):
             active.close()
 
 
+def _active_deck_billing_cycle(portal, deck_id) -> str | None:
+    """The switch deck's ``billing_cycle`` (e.g. ``12/6``), or None when unavailable."""
+    if deck_id is None:
+        return None
+    getter = getattr(portal, "get_deck", None)
+    if not callable(getter):
+        return None
+    try:
+        deck = getter(deck_id)
+    except Exception:  # noqa: BLE001 - a hint must never fail trunk sync
+        return None
+    value = str((deck or {}).get("billing_cycle") or "").strip()
+    return value or None
+
+
 def sync_trunks(portal, *, conn: sqlite3.Connection | None = None,
                 now: str | None = None) -> dict:
-    """Copy the switch's carriers and trunks into ``carriers``/``trunks``."""
+    """Copy the switch's carriers and trunks into ``carriers``/``trunks``.
+
+    Also records the active deck's billing cycle per trunk (``default_billing_cycle``) so the
+    upload form can prefill it without the web process calling the portal.
+    """
     stamp = now or db.now_utc()
     carriers = portal.list_carriers()
     trunks = portal.list_trunks()
@@ -51,15 +70,24 @@ def sync_trunks(portal, *, conn: sqlite3.Connection | None = None,
                 continue
             carrier_key = trunk.get("carrier_id")
             carrier_id = mappings.get(str(carrier_key)) if carrier_key is not None else None
+            active_deck_id = trunk.get("rate_deck_id")
+            billing_cycle = _active_deck_billing_cycle(portal, active_deck_id)
+            if billing_cycle is None:
+                existing = active.execute(
+                    "SELECT default_billing_cycle FROM trunks WHERE id=?",
+                    (int(trunk_id),)).fetchone()
+                billing_cycle = existing[0] if existing else None
             active.execute(
                 "INSERT INTO trunks"
-                " (id, carrier_id, name, active_deck_id, synced_at)"
-                " VALUES (?, ?, ?, ?, ?)"
+                " (id, carrier_id, name, active_deck_id, default_billing_cycle, synced_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT(id) DO UPDATE SET"
                 "   carrier_id=excluded.carrier_id, name=excluded.name,"
-                "   active_deck_id=excluded.active_deck_id, synced_at=excluded.synced_at",
+                "   active_deck_id=excluded.active_deck_id,"
+                "   default_billing_cycle=excluded.default_billing_cycle,"
+                "   synced_at=excluded.synced_at",
                 (int(trunk_id), carrier_id, str(trunk["name"]),
-                 trunk.get("rate_deck_id"), stamp),
+                 active_deck_id, billing_cycle, stamp),
             )
     return {"carriers": len(carriers), "trunks": len(trunks), "synced_at": stamp}
 

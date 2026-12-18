@@ -31,6 +31,39 @@ def record(kind: str, key: str, *, status: str, request=None, response=None) -> 
         pass
 
 
+def owns_deck(deck_id) -> bool:
+    """True when a recorded done ``create_deck`` intent has this deck id.
+
+    Rollback uses this before deleting a deck, so a deck that existed before Dumm-E (a reused
+    command-line deck) is never destroyed.
+    """
+    try:
+        target = int(deck_id)
+    except (TypeError, ValueError):
+        return False
+    path = Path(config.OPERATIONS_LOG)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if entry.get("kind") != "create_deck" or entry.get("status") != "done":
+            continue
+        response = entry.get("response")
+        if not isinstance(response, dict):
+            continue
+        try:
+            if int(response.get("id")) == target:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
 def pending(kind: str, key: str) -> dict | None:
     """The last intent for ``(kind, key)`` when it is still ``pending``, else ``None``."""
     entries = _entries(kind, key)

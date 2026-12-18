@@ -1,22 +1,21 @@
 """The continuous dashboard worker tick and loop."""
-import json
 import pathlib
 import sys
 import threading
 import time
 
-import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
+import admin_audit
 import assignments
 import commands
 import daemon
-import diff_runner
 import directory
 import health
 import job_runner
 import jobs
+import operations
 import worker_log
 
 
@@ -31,7 +30,12 @@ class FakePortal:
         self.opened = False
         self.created_decks = []
         self.uploaded_rates = []
+        self.deleted = []
         self._rate_counts = {}
+
+    def delete_rate_deck(self, deck_id):
+        self.deleted.append(deck_id)
+        return True
 
     def __enter__(self):
         self.opened = True
@@ -422,6 +426,30 @@ def test_run_forever_cleans_stale_progress_on_startup():
     assert jobs.get_job_progress(1) is None
 
 
+def test_second_worker_refuses_to_start_while_the_lock_is_held(capsys):
+    import config
+    from worker_lock import WorkerLock
+
+    class AlreadyStopped:
+        def is_set(self):
+            return True
+
+        def wait(self, _seconds):
+            return True
+
+    held = WorkerLock(config.WORKER_LOCK)
+    assert held.acquire() is True
+    jobs.set_job_progress(1, "running", stage="converting")
+    try:
+        result = daemon.run_forever(interval=0, stop=AlreadyStopped())
+        assert result == 2
+        captured = capsys.readouterr()
+        assert "already running" in (captured.out + captured.err)
+        assert jobs.get_job_progress(1) is not None
+    finally:
+        held.release()
+
+
 def test_tick_publishes_an_approved_job(tmp_path):
     import job_runner
     directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
@@ -546,6 +574,51 @@ def test_rollback_command_restores_the_previous_deck():
     assert commands.get(cmd_id)["status"] == commands.DONE
     assert portal.assigned == [(87, 203)]
     assert assignments.get(assignment_id)["rolled_back_at"] is not None
+
+
+def test_discard_task_command_deletes_owned_deck_and_local_job(tmp_path):
+    directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(status="scheduled", trunk_id=87)
+    jobs.update_job_fields(job_id, switch_deck_id=412, requested_deck_name="D")
+    assignment_id = assignments.schedule(
+        job_id=job_id, deck_id=412, deck_name="D", trunk_id=87,
+        trunk_name="BTCL TNT TRUNK", run_at="2026-12-16T00:00:00Z")
+    operations.record("create_deck", "D", status="done", response={"id": 412})
+    commands.enqueue("discard_task", job_id=job_id,
+                     payload={"job_id": job_id, "deck_id": 412},
+                     requested_by="admin")
+    portal = FakePortal()
+
+    report = daemon.tick(portal_factory=lambda: portal, now="2026-12-15T10:00:00Z")
+
+    assert report["commands"][0]["status"] == commands.DONE
+    assert jobs.get_job(job_id) is None
+    assert portal.deleted == [412]
+    assert assignments.get(assignment_id)["status"] == assignments.CANCELLED
+    discarded = [row for row in admin_audit.records() if row["event"] == "task_discarded"]
+    assert discarded and discarded[-1]["job_id"] == job_id
+    assert discarded[-1]["deck_deleted"] is True
+
+
+def test_discard_task_keeps_the_task_when_switch_delete_fails():
+    directory.sync_trunks(FakePortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(status="uploaded", trunk_id=87)
+    jobs.update_job_fields(job_id, switch_deck_id=412, requested_deck_name="D")
+    operations.record("create_deck", "D", status="done", response={"id": 412})
+    commands.enqueue("discard_task", job_id=job_id,
+                     payload={"job_id": job_id, "deck_id": 412},
+                     requested_by="admin")
+
+    class FailingPortal(FakePortal):
+        def delete_rate_deck(self, deck_id):
+            return False
+
+    report = daemon.tick(portal_factory=FailingPortal, now="2026-12-15T10:00:00Z")
+
+    assert report["commands"][0]["status"] == commands.FAILED
+    assert jobs.get_job(job_id) is not None
+    assert jobs.get_job(job_id)["status"] == "uploaded"
+    assert any(event["action"] == "discard_failed" for event in jobs.events_for(job_id))
 
 
 def test_unknown_command_fails_without_killing_the_tick():

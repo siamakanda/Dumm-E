@@ -11,10 +11,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import config
 from domain import Conversion
 from publish import _count_rows, publish, store_response
-from validator import Issue
 from ui import console
 
-import dumm_e
 
 
 def setup_function():

@@ -1,0 +1,18 @@
+# Example systemd *user* unit for the continuous dashboard worker.
+# Install at ~/.config/systemd/user/dumm-e-worker.service (adjust WorkingDirectory/ExecStart to
+# your checkout), then: systemctl --user daemon-reload && systemctl --user enable --now dumm-e-worker
+[Unit]
+Description=Dumm-E dashboard worker (continuous)
+
+[Service]
+Type=simple
+WorkingDirectory=/root/Dumm-E
+UMask=0077
+ExecStart=/root/Dumm-E/.venv/bin/python /root/Dumm-E/dumm_e.py --worker
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/root/Dumm-E/logs/worker.log
+StandardError=append:/root/Dumm-E/logs/worker.log
+
+[Install]
+WantedBy=default.target

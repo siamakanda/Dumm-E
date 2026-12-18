@@ -2,43 +2,30 @@
 from __future__ import annotations
 
 import csv
-import datetime as dt
 import io
-import json
 import math
-import re
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import (FileResponse, HTMLResponse, RedirectResponse,
-                               Response)
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import (FileResponse, HTMLResponse, Response)
 
-import approvals
-import assignments
-import commands
 import config
 import csvsafe
-import dates
 import db
-import directory
 import jobs
-import learning
-import notify
 import preview
 from cleaner import read_clean
 from domain import parse_billing_cycle
-from mapper import resolve_columns, to_template
-from webapp.deps import csrf_protect, render
+from mapper import to_template
+from webapp.deps import render
 
 from webapp.routes.job_context import (
-    _attachment_disposition, _context, _extracted, _is_reprocess_needed, _job_or_404,
-    _job_redirect, _mapping_context, _notice_text, _parse_mapping, _parse_schedule,
-    _render_review,
+    _attachment_disposition, _context, _discard_command, _job_or_404,
+    _mapping_context, _notice_text, _parse_mapping, _render_review,
     _render_rollback_page, _render_schedule_page, _render_understood, _schedule_echo,
-    _source_preview, _status_context, _steps, DIFF_CHANGES, DIFF_PAGE_SIZE,
-    EDITABLE_STATUSES, NOTICES,
+    _source_preview, _status_context, DIFF_CHANGES, DIFF_PAGE_SIZE,
+    EDITABLE_STATUSES,
 )
 
 router = APIRouter()
@@ -74,6 +61,30 @@ def job_understood(request: Request, job_id: int) -> HTMLResponse:
 @router.get("/jobs/{job_id}/mapping", response_class=HTMLResponse)
 def job_mapping(request: Request, job_id: int) -> HTMLResponse:
     return render(request, "jobs/mapping.html", _mapping_context(job_id))
+
+
+@router.get("/jobs/{job_id}/delete", response_class=HTMLResponse)
+def job_delete_page(request: Request, job_id: int) -> HTMLResponse:
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        files = jobs.list_files(job_id, conn=conn)
+        discard_pending = _discard_command(job_id, conn=conn)
+    finally:
+        conn.close()
+    status = job["status"]
+    if status in jobs.DELETABLE_STATUSES:
+        action_kind = "delete"
+    elif discard_pending:
+        action_kind = "pending"
+    elif status in jobs.DISCARDABLE_STATUSES:
+        action_kind = "discard"
+    else:
+        action_kind = "blocked"
+    return render(request, "jobs/delete.html", {
+        "job": job, "files": files, "action_kind": action_kind,
+        "deletable": action_kind in ("delete", "discard"),
+    })
 
 
 @router.get("/jobs/{job_id}/partial/mapping-preview", response_class=HTMLResponse)
@@ -193,7 +204,6 @@ def job_diff(request: Request, job_id: int) -> HTMLResponse:
     context = _context(job_id, active_tab="diff")
     job = context["job"]
     summary = context["diff_summary"]
-    diff_progress = context["diff_progress"]
     conn = db.connect()
     try:
         change = request.query_params.get("change", "all").strip().lower()
@@ -306,10 +316,19 @@ def job_history(request: Request, job_id: int) -> HTMLResponse:
 
 @router.get("/jobs/{job_id}/partial/status", response_class=HTMLResponse)
 def job_status_partial(request: Request, job_id: int) -> HTMLResponse:
-    ctx = _status_context(job_id)
+    try:
+        ctx = _status_context(job_id)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            # A pending discard just removed the task; send the browser back to the dashboard
+            # with a confirmation notice instead of an HTMX error banner.
+            return Response(status_code=200,
+                            headers={"HX-Redirect": "/dashboard?notice=task_discarded"})
+        raise
     job = ctx["job"]
     previous_state = request.query_params.get("diff_state", "")
     page_status = request.query_params.get("page_status", "")
+    was_discard_poll = request.query_params.get("discard") == "1"
     status_changed = bool(page_status and page_status != job["status"])
     diff_finished = (job["status"] == "ready_for_review" and not
                      ctx["diff_pending"] and previous_state in ("queued", "running"))
@@ -318,6 +337,10 @@ def job_status_partial(request: Request, job_id: int) -> HTMLResponse:
         full["oob_actions"] = True
         ctx = full
     response = render(request, "jobs/_status.html", ctx)
+    if was_discard_poll and not ctx.get("discard_pending"):
+        # A pending discard finished without deleting the task (the command failed): refresh so
+        # the task page shows the failure and the Discard action again.
+        response.headers["HX-Refresh"] = "true"
     tab = request.query_params.get("tab", "")
     if (status_changed or diff_finished) and tab and tab != "understood":
         response.headers["HX-Trigger"] = '{"taskContentChanged": true}'

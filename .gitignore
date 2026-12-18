@@ -30,3 +30,6 @@ Instacall Logo.png
 
 # Local scratch notes (may contain captured headers/cookies) - never commit
 next_changes.md
+
+# Local agent metadata
+.commandcode/

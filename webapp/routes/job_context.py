@@ -1,36 +1,28 @@
 """Job detail route helpers, task pages and actions."""
 from __future__ import annotations
 
-import csv
 import datetime as dt
-import io
 import json
-import math
 import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import (FileResponse, HTMLResponse, RedirectResponse,
-                               Response)
+from fastapi import HTTPException, Request
+from fastapi.responses import (HTMLResponse, RedirectResponse)
 
 import approvals
 import assignments
 import commands
 import config
-import csvsafe
 import dates
 import db
 import directory
 import jobs
 import learning
-import notify
-import preview
 from cleaner import read_clean
-from domain import parse_billing_cycle
-from mapper import resolve_columns, to_template
-from webapp.deps import csrf_protect, render
+from mapper import resolve_columns
+from webapp.deps import render
 
 STOP_POLLING = {"ready_for_review", "needs_input", "uploaded", "scheduled", "active",
                 "failed", "rolled_back"}
@@ -55,12 +47,18 @@ NOTICES = {
     "mapping_kept": "Mapping unchanged — preview and diff kept.",
     "mapping_saved": "Mapping saved.",
     "approved": "Approved — the worker will create and upload the deck.",
+    "approved_immediate": (
+        "Approved — the worker will create, upload and activate the deck immediately."),
     "rejected": "Job rejected.",
     "scheduled": "Activation scheduled.",
     "schedule_cancelled": "Schedule cancelled.",
     "rollback_requested": "Rollback requested — waiting for the worker.",
     "diff_retry": "Diff retry requested — the worker will recompute it.",
     "retry_queued": "Retry queued.",
+    "file_removed": "Source file removed.",
+    "discard_requested": (
+        "Discard requested — the worker will remove the uploaded deck from the switch and "
+        "delete this task."),
 }
 
 
@@ -143,11 +141,22 @@ def _rollback_command(job_id: int, *, conn) -> dict | None:
     return rows[-1] if rows else None
 
 
+def _discard_command(job_id: int, *, conn) -> dict | None:
+    try:
+        rows = commands.active_for_job(job_id, kind="discard_task", conn=conn)
+    except Exception:  # noqa: BLE001
+        return None
+    return rows[-1] if rows else None
+
+
 def _should_poll(job: dict, *, diff_pending: bool = False,
-                 rollback_pending: dict | None = None) -> bool:
+                 rollback_pending: dict | None = None,
+                 discard_pending: dict | None = None) -> bool:
     status = job["status"]
     if status in ("received", "approved"):
         return True
+    if status in ("uploaded", "scheduled"):
+        return discard_pending is not None
     if status == "ready_for_review":
         return bool(diff_pending)
     if status == "active":
@@ -164,6 +173,7 @@ def _status_context(job_id: int) -> dict:
         diff_progress = jobs.get_diff_progress(job_id, conn=conn)
         diff_summary = jobs.get_diff_summary(job_id, conn=conn)
         rollback_pending = _rollback_command(job_id, conn=conn)
+        discard_pending = _discard_command(job_id, conn=conn)
     finally:
         conn.close()
     diff_state = (diff_progress or {}).get("state")
@@ -179,8 +189,10 @@ def _status_context(job_id: int) -> dict:
         "job_progress": job_progress, "diff_progress": diff_progress,
         "diff_summary": diff_summary, "conversion_pending": conversion_pending,
         "diff_pending": diff_pending, "rollback_pending": rollback_pending,
+        "discard_pending": discard_pending,
         "polling": _should_poll(job, diff_pending=diff_pending,
-                                rollback_pending=rollback_pending),
+                                rollback_pending=rollback_pending,
+                                discard_pending=discard_pending),
         "oob_actions": False, "errors": [],
     }
 
@@ -236,8 +248,9 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         job_progress = jobs.get_job_progress(job_id, conn=conn)
         learning_review = (learning.rows_for_job(job_id, conn=conn)
                            if job["status"] in ("failed", "rolled_back")
-                           else {"profiles": [], "aliases": []})
+                           else {"profiles": [], "aliases": [], "global_aliases": []})
         rollback_pending = _rollback_command(job_id, conn=conn)
+        discard_pending = _discard_command(job_id, conn=conn)
     finally:
         conn.close()
     warnings = [f for f in findings if f["severity"] == "warn"]
@@ -284,6 +297,43 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
     form_replace = bool(values.get("replace_existing", False))
     if values and ("activate_date" in values or "activate_time" in values):
         echo_text, _ = _schedule_echo(form_schedule_date, form_schedule_time, now_moment)
+    discard_failed = None
+    for event in reversed(events):
+        action = event.get("action")
+        if action not in ("discard_requested", "discard_failed"):
+            continue
+        if action == "discard_failed":
+            try:
+                detail = json.loads(event.get("details_json") or "{}")
+            except ValueError:
+                detail = {}
+            if not isinstance(detail, dict):
+                detail = {}
+            discard_failed = detail.get("error") or "unknown error"
+        break
+    rollback_note = None
+    for event in reversed(events):
+        if event.get("action") != "rolled_back":
+            continue
+        try:
+            detail = json.loads(event.get("details_json") or "{}")
+        except ValueError:
+            detail = {}
+        if not isinstance(detail, dict):
+            detail = {}
+        deck_id = detail.get("deck_id")
+        if detail.get("deck_deleted"):
+            rollback_note = (
+                "ok", f"Rolled-back deck #{deck_id} was deleted from the switch.")
+        elif detail.get("deck_delete_error"):
+            rollback_note = (
+                "warn", f"Rollback complete, but deck #{deck_id} was kept - delete failed "
+                        f"({detail['deck_delete_error']}).")
+        elif detail.get("deck_delete_skipped"):
+            rollback_note = (
+                "warn", f"Rollback complete, but deck #{deck_id} was kept: "
+                        f"{detail['deck_delete_skipped']}.")
+        break
     return {
         "job": job, "files": files, "findings": findings, "events": events,
         "trunk": trunk, "trunks": trunks, "extracted": _extracted(job),
@@ -304,6 +354,12 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         "reject_reason": values.get("reject_reason", ""),
         "rollback_reason": values.get("rollback_reason", ""),
         "rollback_confirm": values.get("rollback_confirm", ""),
+        "rollback_note": rollback_note,
+        "deletable": job["status"] in jobs.DELETABLE_STATUSES,
+        "discardable": (job["status"] in jobs.DISCARDABLE_STATUSES
+                        and not discard_pending),
+        "discard_pending": discard_pending,
+        "discard_failed": discard_failed,
         "retryable": job["status"] == "failed", "errors": errors or [],
         "diff_summary": diff_summary, "warnings": warnings,
         "diff_progress": diff_progress, "diff_pending": diff_pending,
@@ -321,7 +377,8 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         "job_assignment": job_assignment,
         "rollback_pending": rollback_pending,
         "polling": _should_poll(job, diff_pending=diff_pending,
-                                rollback_pending=rollback_pending),
+                                rollback_pending=rollback_pending,
+                                discard_pending=discard_pending),
         "oob_actions": False,
         "now_utc": now_moment.strftime(config.UTC_FORMAT),
         "default_date": default_date,
@@ -437,6 +494,13 @@ def _mapping_context(job_id: int, *, errors=None, values=None) -> dict:
         if profile:
             column_map = profile.get("column_map") or {}
             transforms = profile.get("transforms") or transforms
+        else:
+            global_profile = learning.get_global_profile(headers)
+            global_map = learning.resolve_global_mapping(headers)
+            if global_profile:
+                column_map = global_profile.get("column_map") or {}
+            elif global_map:
+                column_map = global_map
     if not column_map and headers:
         resolved = resolve_columns(headers)
         column_map = {target: (headers[resolved[target]]

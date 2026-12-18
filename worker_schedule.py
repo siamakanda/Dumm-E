@@ -35,7 +35,7 @@ def label(minutes: int) -> str:
         unit = "minute" if value == 1 else "minutes"
         return f"every {value} {unit}"
     hours = value // 60
-    return f"every hour" if hours == 1 else f"every {hours} hours"
+    return "every hour" if hours == 1 else f"every {hours} hours"
 
 
 def menu_label(minutes: int) -> str:

@@ -61,6 +61,8 @@ EXPORTS_DIR = Path(os.getenv("EXPORTS_DIR", str(DATA_DIR / "exports")))
 STATE_FILE = Path(os.getenv("STATE_FILE", str(DATA_DIR / "state.json")))
 # Held while the TUI or the tray daemon is alive. The Windows worker runs only then.
 SESSION_LOCK = DATA_DIR / "session.lock"
+# Held by the continuous dashboard worker (--worker) so two workers cannot run at once.
+WORKER_LOCK = DATA_DIR / "worker.lock"
 
 # ---- rate diff against the trunk's live deck (PROJECT_PLAN I4) -----------
 # A new deck below this fraction of the active deck's prefixes is probably a Delta being
@@ -145,6 +147,13 @@ NOTIFY_TIMEOUT_SECONDS = int(os.getenv("NOTIFY_TIMEOUT_SECONDS", "10"))
 WORKER_LOG = Path(os.getenv("WORKER_LOG", str(ROOT / "logs" / "worker.jsonl")))
 # Rotate worker.jsonl to worker.jsonl.1 once it reaches this size (0 disables rotation).
 WORKER_LOG_MAX_BYTES = int(os.getenv("WORKER_LOG_MAX_BYTES", "5242880"))
+# Structured web/security events (logins, CSRF rejections, mutations, request errors).
+WEB_LOG = Path(os.getenv("WEB_LOG", str(ROOT / "logs" / "web.jsonl")))
+WEB_LOG_MAX_BYTES = int(os.getenv("WEB_LOG_MAX_BYTES", "5242880"))
+# Append-only administrative audit (task deletions, learning changes); survives row deletion.
+ADMIN_AUDIT = Path(os.getenv("ADMIN_AUDIT", str(DATA_DIR / "admin_audit.jsonl")))
+# Rotate admin_audit.jsonl to admin_audit.jsonl.1 once it reaches this size (0 disables).
+ADMIN_AUDIT_MAX_BYTES = int(os.getenv("ADMIN_AUDIT_MAX_BYTES", "5242880"))
 
 # ---- timing telemetry (performance profiling) ----------------------------
 TIMING_ENABLED = os.getenv("TIMING_ENABLED", "1").strip().lower() not in (
@@ -171,6 +180,11 @@ def append_jsonl(path: str | Path, record: dict) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    try:
+        # Audit/log files can contain job metadata and error details; keep them owner-only.
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
 
 
 def require_credentials() -> None:

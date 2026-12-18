@@ -8,6 +8,7 @@ from typing import Any
 
 import assignments
 import config
+import deck_ownership
 import jobs
 import notify
 from publish import warn_reload_pending
@@ -150,21 +151,104 @@ def rollback_job(portal, job_id: int, *, now: str | None = None) -> dict[str, An
             "trunk_name": job["trunk_name"], "restored_deck_id": target,
             "status": assignments.DONE, "rolled_back": True, "response": response,
         }
+        result.update(_delete_rolled_back_deck(portal, job["deck_id"]))
     except Exception as exc:  # noqa: BLE001 - report the failure, never crash the panel
         return _refused(job_id, str(exc))
     finally:
         conn.close()
     _audit_rollback(result)
     restored = f"deck #{target}" if target is not None else "no deck"
+    outcome = ""
+    if result.get("deck_deleted"):
+        outcome = f"; deck #{result['deck_id']} deleted from the switch"
+    elif result.get("deck_delete_error"):
+        outcome = (f"; deck #{result['deck_id']} was kept (delete failed: "
+                   f"{result['deck_delete_error']})")
+    elif result.get("deck_delete_skipped"):
+        outcome = f"; deck #{result['deck_id']} was kept ({result['deck_delete_skipped']})"
     notify.send(
         "rollback",
         f"Rollback complete: deck #{result['deck_id']} on '{result['trunk_name']}' "
-        f"restored to {restored}",
+        f"restored to {restored}{outcome}",
         job_id=job.get("job_id"),
         details={"assignment_id": job_id, "deck_id": result["deck_id"],
-                 "restored_deck_id": target},
+                 "restored_deck_id": target,
+                 "deck_deleted": result.get("deck_deleted"),
+                 "deck_delete_skipped": result.get("deck_delete_skipped"),
+                 "deck_delete_error": result.get("deck_delete_error")},
     )
     return result
+
+
+def _deck_reference(portal, deck_id: int) -> str | None:
+    """Why the deck is still referenced elsewhere (or cannot be verified), else ``None``."""
+    list_trunks = getattr(portal, "list_trunks", None)
+    get_deck = getattr(portal, "get_deck", None)
+    checked = False
+    if callable(list_trunks):
+        checked = True
+        try:
+            trunks = list_trunks() or []
+        except Exception as exc:  # noqa: BLE001
+            return f"could not verify deck references: {exc}"
+        names = []
+        for trunk in trunks:
+            if not isinstance(trunk, dict):
+                continue
+            if (trunk.get("rate_deck_id") == deck_id
+                    or trunk.get("inbound_rate_deck_id") == deck_id):
+                names.append(str(trunk.get("name") or trunk.get("id") or "trunk"))
+        if names:
+            return f"still assigned to trunk(s): {', '.join(names)}"
+    if callable(get_deck):
+        checked = True
+        try:
+            deck = get_deck(deck_id) or {}
+            assigned = int(deck.get("assigned_count") or 0)
+        except Exception as exc:  # noqa: BLE001
+            return f"could not verify deck references: {exc}"
+        if assigned > 0:
+            return f"still assigned to {assigned} trunk(s)"
+    if not checked:
+        return "portal cannot verify whether the deck is still referenced"
+    return None
+
+
+def _delete_rolled_back_deck(portal, deck_id) -> dict[str, Any]:
+    """Delete the rolled-back deck only when Dumm-E owns it and nothing still references it.
+
+    Best effort: a refusal or delete error never undoes the successful trunk restore; the
+    result records whether it was deleted, skipped (with a reason) or failed.
+    """
+    outcome: dict[str, Any] = {"deck_deleted": False, "deck_delete_skipped": None,
+                               "deck_delete_error": None}
+    try:
+        target = int(deck_id)
+    except (TypeError, ValueError):
+        outcome["deck_delete_skipped"] = "no valid deck id recorded"
+        return outcome
+    if not deck_ownership.is_owned(target):
+        outcome["deck_delete_skipped"] = "deck was not created by Dumm-E"
+        return outcome
+    reason = _deck_reference(portal, target)
+    if reason:
+        outcome["deck_delete_skipped"] = reason
+        return outcome
+    deleter = getattr(portal, "delete_rate_deck", None)
+    if not callable(deleter):
+        outcome["deck_delete_skipped"] = "portal client cannot delete a deck"
+        return outcome
+    try:
+        deleted = deleter(target)
+    except Exception as exc:  # noqa: BLE001
+        outcome["deck_delete_error"] = str(exc)
+        return outcome
+    if deleted:
+        deck_ownership.forget(target)
+        outcome["deck_deleted"] = True
+    else:
+        outcome["deck_delete_error"] = "the switch did not delete the deck"
+    return outcome
 
 
 def _refused(job_id: int, reason: str) -> dict[str, Any]:
@@ -177,13 +261,17 @@ def _refused(job_id: int, reason: str) -> dict[str, Any]:
 
 
 def _audit_rollback(result: dict[str, Any]) -> None:
+    record = {
+        "id": result["job_id"], "deck_id": result["deck_id"],
+        "trunk_id": result["trunk_id"], "trunk_name": result["trunk_name"],
+        "status": "rolled_back", "restored_deck_id": result["restored_deck_id"],
+        "response": result.get("response"),
+    }
+    for key in ("deck_deleted", "deck_delete_skipped", "deck_delete_error"):
+        if result.get(key) is not None:
+            record[key] = result[key]
     try:
-        config.append_jsonl(config.ASSIGNMENTS_AUDIT, {
-            "id": result["job_id"], "deck_id": result["deck_id"],
-            "trunk_id": result["trunk_id"], "trunk_name": result["trunk_name"],
-            "status": "rolled_back", "restored_deck_id": result["restored_deck_id"],
-            "response": result.get("response"),
-        })
+        config.append_jsonl(config.ASSIGNMENTS_AUDIT, record)
     except OSError as exc:
         console.warn(f"could not write the rollback audit: {exc}")
 
@@ -196,6 +284,15 @@ def report_rollback(result: dict[str, Any]) -> None:
     target = result["restored_deck_id"]
     restored = f"deck #{target}" if target is not None else "no deck"
     console.ok(f"job {result['job_id']}: '{result['trunk_name']}' put back on {restored}")
+    deck_id = result.get("deck_id")
+    if deck_id is None:
+        return
+    if result.get("deck_deleted"):
+        console.ok(f"deck #{deck_id} deleted from the switch")
+    elif result.get("deck_delete_error"):
+        console.warn(f"deck #{deck_id} was kept - delete failed: {result['deck_delete_error']}")
+    elif result.get("deck_delete_skipped"):
+        console.warn(f"deck #{deck_id} was kept: {result['deck_delete_skipped']}")
 
 
 def report_job(result: dict[str, Any]) -> None:

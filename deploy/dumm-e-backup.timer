@@ -1,4 +1,5 @@
 # Nightly at 03:00 UTC; Persistent=true catches up after downtime.
+# The backup service writes a snapshot and then verifies the newest backup (notifying on failure).
 [Unit]
 Description=Nightly Dumm-E SQLite backup
 

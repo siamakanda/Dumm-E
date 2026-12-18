@@ -1,4 +1,4 @@
-"""Queue screen: filtered, attention-ordered, paginated job list with HTMX polling."""
+"""Dashboard screen: filtered, attention-ordered, paginated task list with HTMX polling."""
 from __future__ import annotations
 
 import math
@@ -57,7 +57,10 @@ def _context(request: Request) -> dict:
     pages = max(1, math.ceil(total / PAGE_SIZE)) if total else 1
     base = _base_query(statuses, trunk_id, q, sort)
     notice = request.query_params.get("notice", "").strip()
-    notices = {"draft_discarded": "Draft discarded."}
+    notices = {"draft_discarded": "Task deleted.",
+               "task_deleted": "Task deleted.",
+               "task_discarded": "Task discarded.",
+               "file_removed": "Source file removed."}
     return {
         "notice": notices.get(notice),
         "rows": rows,
@@ -72,15 +75,18 @@ def _context(request: Request) -> dict:
         "sort_options": SORT_OPTIONS,
         "trunks": directory.list_trunks(),
         "status_options": jobs.STATUSES,
-        "rows_url": "/queue/partial/rows" + (f"?{base}" if base else ""),
+        "deletable_statuses": jobs.DELETABLE_STATUSES,
+        "rows_url": "/dashboard/partial/rows" + (f"?{base}" if base else ""),
     }
 
 
+@router.get("/dashboard", response_class=HTMLResponse)
 @router.get("/queue", response_class=HTMLResponse)
 def queue_page(request: Request) -> HTMLResponse:
     return render(request, "queue/list.html", _context(request))
 
 
+@router.get("/dashboard/partial/rows", response_class=HTMLResponse)
 @router.get("/queue/partial/rows", response_class=HTMLResponse)
 def queue_rows(request: Request) -> HTMLResponse:
     return render(request, "queue/_rows.html", _context(request))

@@ -78,6 +78,7 @@ def _process(job: dict, conn, *, now: str | None = None, progress=None) -> str:
             _emit_progress(progress, "converting", index - 1, len(originals))
             prepared.append(_convert_one(original, job, carrier_id=carrier_id, conn=conn))
             _emit_progress(progress, "converting", index, len(originals))
+        csv_dates_before, csv_dates_invalid = _csv_dates([item["frame"] for item in prepared])
         chosen_date, date_source = _resolve_date(job, [item["frame"] for item in prepared])
         for item in prepared:
             if chosen_date:
@@ -119,6 +120,16 @@ def _process(job: dict, conn, *, now: str | None = None, progress=None) -> str:
                     })
             _emit_progress(progress, "validating", index, len(prepared))
 
+        if (date_source == "filename_hint" and chosen_date
+                and not csv_dates_before and not csv_dates_invalid):
+            findings.append({
+                "file_id": None, "severity": "warn",
+                "code": "filename_date_unconfirmed",
+                "message": (
+                    f"effective date {chosen_date} came from the filename because the file "
+                    "has no date - verify it and confirm or change it on the Inputs page"),
+                "rows": [],
+            })
         extracted = _extracted(originals, carrier_name, trunk_name, chosen_date,
                                date_source, used_cycle, cycle_source)
         jobs.replace_findings(job_id, findings, conn=conn)
@@ -195,6 +206,14 @@ def _mapping_for(job: dict, carrier_id, headers, *, conn=None):
     profile = learning.get_active_profile(carrier_id, headers, conn=conn)
     if profile:
         return profile["column_map"], profile.get("transforms") or {}
+    # Learned mappings are shared across all trunks/carriers; only the column mapping travels,
+    # never another carrier's transforms (rate scale / currency stripping stay carrier-scoped).
+    global_profile = learning.get_global_profile(headers, conn=conn)
+    if global_profile:
+        return global_profile["column_map"], {}
+    global_map = learning.resolve_global_mapping(headers, conn=conn)
+    if global_map:
+        return global_map, {}
     return None
 
 
@@ -252,13 +271,8 @@ def _billing_cycle(frame, job: dict) -> tuple[str, str]:
     return config.DEFAULT_BILLING_CYCLE, "default"
 
 
-def _resolve_date(job: dict, frames) -> tuple[str | None, str]:
-    explicit = job.get("effective_date")
-    if explicit:
-        try:
-            return dates.to_iso(str(explicit)), "operator"
-        except ValueError:
-            pass
+def _csv_dates(frames) -> tuple[list[str], bool]:
+    """Distinct valid ISO dates in the converted frames, and whether any value was unusable."""
     valid: set[str] = set()
     invalid = False
     for frame in frames:
@@ -273,14 +287,38 @@ def _resolve_date(job: dict, frames) -> tuple[str | None, str]:
                 invalid = True
             else:
                 valid.add(day.strftime(config.EFFECTIVE_DATE_FORMAT))
+    return sorted(valid), invalid
+
+
+def _resolve_date(job: dict, frames) -> tuple[str | None, str]:
+    explicit = job.get("effective_date")
+    source = str(job.get("effective_date_source") or "").strip()
+    if explicit:
+        try:
+            chosen = dates.to_iso(str(explicit))
+        except ValueError:
+            chosen = None
+        if chosen is not None:
+            if source == "filename_hint":
+                valid, invalid = _csv_dates(frames)
+                if valid or invalid:
+                    differing = [day for day in valid if day != chosen]
+                    if differing or invalid:
+                        found = ", ".join(valid) if valid else "an unreadable date"
+                        raise NeedsInput(
+                            f"effective date {chosen} came from the filename but the file "
+                            f"contains {found} - confirm or change the effective date on the "
+                            "Inputs page")
+            return chosen, ("filename_hint" if source == "filename_hint" else "operator")
+    valid, invalid = _csv_dates(frames)
     if invalid:
         return None, "missing"
     if len(valid) > 1:
         raise NeedsInput(
             "the file contains several effective dates "
-            f"({', '.join(sorted(valid))}) - set one on the job")
+            f"({', '.join(valid)}) - set one on the job")
     if len(valid) == 1:
-        return next(iter(valid)), "csv"
+        return valid[0], "csv"
     return None, "missing"
 
 
@@ -309,7 +347,8 @@ def _extracted(originals, carrier_name, trunk_name, chosen_date, date_source,
          "source": "operator" if trunk_name else "missing",
          "confidence": 1.0 if trunk_name else 0.0},
         {"field": "effective_date", "value": chosen_date or "", "source": date_source,
-         "confidence": 1.0 if chosen_date else 0.0},
+         "confidence": (1.0 if chosen_date else 0.0)
+         if date_source != "filename_hint" else 0.8},
         {"field": "billing_cycle", "value": cycle, "source": cycle_source,
          "confidence": 1.0},
         {"field": "files", "value": file_names, "source": "upload", "confidence": 1.0},

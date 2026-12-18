@@ -1,20 +1,22 @@
 # Runtime — everything offline except portal.py, which talks to the switch.
-pandas>=2.2
-numpy>=1.26
-openpyxl>=3.1
-requests>=2.31
-python-dotenv>=1.0
+# Exact pins: these are the versions the suite is tested against. Bump deliberately and
+# re-run pytest. numpy has a per-Python-version pin because recent releases require 3.12+.
+pandas==3.1.2
+numpy==2.2.6; python_version < "3.12"
+numpy==2.5.5; python_version >= "3.12"
+openpyxl==3.1.5
+requests==2.34.2
+python-dotenv==1.2.4
 # Dashboard web process (D0) — Jinja2 templates + HTMX (vendored, no CDN), signed sessions
-fastapi>=0.110
-uvicorn>=0.30
-jinja2>=3.1
-python-multipart>=0.0.9
-itsdangerous>=2.1
+fastapi==0.168.1
+uvicorn==0.57.0
+jinja2==3.1.6
+python-multipart==0.0.34
+itsdangerous==2.2.0
 # Windows system-tray daemon (loaded only by --tray)
-pystray>=0.19
-Pillow>=10
-
+pystray==0.19.5
+Pillow==13.0.0
 # Tests & lint
-pytest>=8.0
-ruff>=0.6
-httpx>=0.27
+pytest==9.2.0
+ruff==0.17.7
+httpx==0.29.0

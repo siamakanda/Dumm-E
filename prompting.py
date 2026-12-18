@@ -634,8 +634,6 @@ def _select_many(
         return lines
 
     def frame() -> list[str]:
-        span = (f"{top + 1}-{top + window} of {len(options)}"
-                if window < len(options) else "")
         count = f"{len(picked)} selected" if picked else "none selected"
         lines = [console.box_top(question, hint="", right=count, width=width)]
         lines += rows()

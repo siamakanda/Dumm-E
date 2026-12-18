@@ -371,3 +371,70 @@ answers to `DASHBOARD_PLAN.md` §12.
 - Merge checkbox on Upload/Inputs controls one merged converted deck vs one per file; migration
   005 adds `jobs.merge_files`, included in `inputs_hash`.
 - **Tests:** 1265 passing.
+
+## 3.6.0 — security and data-safety hardening (2026-12-18)
+- Login throttle trusts `X-Real-IP` / the right-most `X-Forwarded-For` entry; dashboard refuses a
+  blank `WEB_SECRET_KEY` instead of a known development fallback.
+- Partial-resume publish guard moves a mismatched non-empty deck to `needs_input` without
+  uploading; `--worker` holds the single-instance `data/worker.lock`.
+- Export-to-pagination fallback is recorded in timing telemetry; failed upload-job creation removes
+  unreferenced archive files.
+- **Tests:** 1304 passing.
+
+## 3.7.0 — dashboard UI refresh and global learning (2026-12-18)
+- Topbar logout account button; Queue → Dashboard (`/dashboard`), Upload → Upload a Deck, Jobs →
+  Rate Activation Tasks; breadcrumb `Dashboard › Task #N › Inputs › Mapping › Review › Schedule`
+  with always-visible dedicated step pages and secondary Preview/Diff/Files/History tabs.
+- Upload billing-cycle default/trunk-active-deck hint and filename date `filename_hint` provenance
+  (mismatch with file date stops processing); local-only delete for safe task states + per-file
+  remove on Inputs; migration 006 global column aliases shared across all trunks/carriers with
+  transforms still carrier-scoped.
+- **Tests:** 1332 passing.
+
+## 3.8.0 — security/web logging and audit hardening (2026-12-18)
+- Structured web/security JSONL `logs/web.jsonl`: login success/failure/throttle/logout, CSRF
+  rejections, mutation requests and 4xx/5xx responses with `request_id`, actor, trusted client IP,
+  path, status and latency; unhandled 500s log a redacted traceback matching `X-Request-ID`.
+- Append-only `data/admin_audit.jsonl`: task deletions, source-file removals and learning profile/
+  alias mutations; JSONL files are forced owner-only (`0600`); logrotate example points at
+  `/root/Dumm-E`.
+- **Tests:** 1347 passing.
+
+## 3.9.0 — immediate activation, safe rollback deletion, horizontal breadcrumb (2026-12-18)
+- Task breadcrumb locked to one horizontal scrollable row with versioned CSS/JS URLs.
+- Review gains **Approve & publish + activate immediately**; uploaded rows for that path have the
+  `effective_date` header with blank values while the deck name uses the job's effective date.
+  Immediate approval is blocked while another activation is pending/running on the trunk.
+- Rollback deletes the rolled-back deck only when Dumm-E created it and no trunk (outbound or
+  inbound) references it; otherwise rollback succeeds and records a kept-deck warning everywhere.
+- Migration 007 adds `jobs.activate_now`.
+- **Tests:** 1358 passing.
+
+## 3.10.0 — discard uploaded/scheduled tasks (2026-12-18)
+- Uploaded and scheduled tasks get a **Discard task** action on the header, Inputs and Schedule
+  pages with confirmation; schedules cancel pending activation and queue a `discard_task` worker
+  command. Pending state is shown while the worker runs.
+- Worker deletes the unactivated switch deck only when Dumm-E created it and no trunk references
+  it (same safety helper as rollback), then removes local rows/files; delete failures keep the
+  task with `discard_failed` event/notification for retry.
+- **Tests:** 1362 passing.
+
+## 3.11.0 — ops reliability, audit visibility, workflow safety (2026-12-18)
+- `deploy.sh` restart/health check; service/nginx templates use `/root/Dumm-E`, `UMask=0077`,
+  worker unit and HSTS.
+- `/audit?view=admin` filters/paginates admin audit with CSV export; `/system` shows recent
+  security events; error page links Dashboard; admin audit rotates.
+- Filename-only dates add a `filename_date_unconfirmed` warning requiring acknowledgement;
+  discard-pending tasks poll and redirect to dashboard with a discarded notice on completion.
+- **Tests:** 1370 passing.
+
+## 3.12.0 — discard failure UX, ownership ledger, audit/backup durability (2026-12-18)
+- Failed discards refresh the task page and show a retryable error message; pending discard polling
+  handles failure and deletion.
+- Migration 008 adds the `owned_decks` SQLite ledger; publish/rollback/discard use it with
+  operations-log fallback/backfill.
+- `/audit?view=security` filters/exports web security history (including rotated `.1`) and
+  `/system` links to Audit/Admin/Security views; admin audit reads rotated history.
+- `--verify-latest-backup` plus `backup_failed` notifications; backup service runs backfill/verify
+  with production paths and `UMask=0077`.
+- **Tests:** 1380 passing.

@@ -183,3 +183,67 @@ def test_non_received_jobs_are_left_alone():
     job_id = jobs.create_job(status="ready_for_review", trunk_id=87)
 
     assert job_runner.process_job(job_id) == "ready_for_review"
+
+
+def test_filename_date_hint_that_disagrees_with_the_file_stops_needs_input(tmp_path):
+    job_id = _make_job(tmp_path, [("ANI_10_28_2026_rates.csv", GOOD_CSV)])
+    jobs.update_job_fields(job_id, effective_date="2026-10-28",
+                           effective_date_source="filename_hint")
+
+    status = job_runner.process_job(job_id)
+
+    assert status == "needs_input"
+    reason = jobs.get_job(job_id)["failure_reason"]
+    assert "came from the filename" in reason and "2027-01-01" in reason
+
+
+def test_filename_hint_with_no_date_in_the_file_is_used_and_labelled(tmp_path):
+    csv_text = "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n1201200,0.001,0.001,12,6\n"
+    job_id = _make_job(tmp_path, [("rates_11_01_2026.csv", csv_text)])
+    jobs.update_job_fields(job_id, effective_date="2026-11-01",
+                           effective_date_source="filename_hint")
+
+    status = job_runner.process_job(job_id)
+
+    assert status == "ready_for_review"
+    fields = _extracted(job_id)
+    assert fields["effective_date"]["value"] == "2026-11-01"
+    assert fields["effective_date"]["source"] == "filename_hint"
+    warnings = [f for f in jobs.list_findings(job_id)
+                if f["code"] == "filename_date_unconfirmed"]
+    assert warnings and warnings[0]["severity"] == "warn"
+    assert "came from the filename" in warnings[0]["message"]
+
+
+def test_filename_hint_matching_the_file_date_adds_no_warning(tmp_path):
+    csv_text = ("Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+                "1201200,0.001,0.001,12,6,2026-11-01\n")
+    job_id = _make_job(tmp_path, [("rates_11_01_2026.csv", csv_text)])
+    jobs.update_job_fields(job_id, effective_date="2026-11-01",
+                           effective_date_source="filename_hint")
+
+    assert job_runner.process_job(job_id) == "ready_for_review"
+    assert not any(f["code"] == "filename_date_unconfirmed"
+                   for f in jobs.list_findings(job_id))
+
+
+def test_operator_date_with_no_file_date_adds_no_filename_warning(tmp_path):
+    csv_text = "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur\n1201200,0.001,0.001,12,6\n"
+    job_id = _make_job(tmp_path, [("rates_11_01_2026.csv", csv_text)])
+    jobs.update_job_fields(job_id, effective_date="2026-11-01",
+                           effective_date_source="operator")
+
+    assert job_runner.process_job(job_id) == "ready_for_review"
+    assert not any(f["code"] == "filename_date_unconfirmed"
+                   for f in jobs.list_findings(job_id))
+
+
+def test_confirmed_operator_date_overrides_a_filename_hint(tmp_path):
+    job_id = _make_job(tmp_path, [("ANI_10_28_2026_rates.csv", GOOD_CSV)])
+    jobs.update_job_fields(job_id, effective_date="2026-10-28",
+                           effective_date_source="operator")
+
+    status = job_runner.process_job(job_id)
+
+    assert status == "ready_for_review"
+    assert jobs.get_job(job_id)["effective_date"] == "2026-10-28"

@@ -1,43 +1,32 @@
 """Job detail route helpers, task pages and actions."""
 from __future__ import annotations
 
-import csv
 import datetime as dt
-import io
 import json
-import math
-import re
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import (FileResponse, HTMLResponse, RedirectResponse,
-                               Response)
+from fastapi.responses import (HTMLResponse, RedirectResponse)
 
+import admin_audit
 import approvals
 import assignments
 import commands
 import config
-import csvsafe
 import dates
 import db
 import directory
 import jobs
 import learning
 import notify
-import preview
-from cleaner import read_clean
+import uploads
 from domain import parse_billing_cycle
-from mapper import resolve_columns, to_template
 from webapp.deps import csrf_protect, render
 
 from webapp.routes.job_context import (
-    _attachment_disposition, _context, _extracted, _is_reprocess_needed, _job_or_404,
+    _extracted, _is_reprocess_needed, _job_or_404,
     _job_redirect, _mapping_context, _parse_mapping, _parse_schedule, _render_review,
-    _render_rollback_page, _render_schedule_page, _render_understood, _schedule_echo,
-    _source_preview, _status_context, _steps, DIFF_CHANGES, DIFF_PAGE_SIZE,
-    EDITABLE_STATUSES, NOTICES,
+    _render_rollback_page, _render_schedule_page, _render_understood, _source_preview, EDITABLE_STATUSES,
 )
 
 router = APIRouter()
@@ -134,6 +123,7 @@ def job_understood_save(
 
         updated = jobs.update_job_fields(
             job_id, conn=conn, trunk_id=new_trunk_id, effective_date=date_value,
+            effective_date_source=("operator" if date_value else None),
             billing_cycle=cycle_value, billing_cycle_confirmed=confirmed,
             merge_files=merge_flag, extracted_json=extracted)
         details = {"trunk_id": new_trunk_id, "effective_date": date_value,
@@ -200,56 +190,159 @@ def job_process(request: Request, job_id: int) -> HTMLResponse:
              dependencies=[Depends(csrf_protect)])
 def job_discard(request: Request, job_id: int,
                 confirm_discard: str = Form("")) -> HTMLResponse:
+    user = request.session.get("user") or "operator"
     conn = db.connect()
     try:
         job = _job_or_404(job_id, conn)
-        if job["status"] != "draft":
+        status = job["status"]
+        is_discard = status in jobs.DISCARDABLE_STATUSES
+        if status not in jobs.DELETABLE_STATUSES and not is_discard:
             raise HTTPException(
                 status_code=409,
-                detail=f"job is {job['status']} and cannot be discarded")
+                detail=(f"task is {status} and cannot be deleted - cancel/rollback or "
+                        "finish it first; the switch deck is never deleted from here"))
+        existing_discard = [
+            row for row in commands.list_all()
+            if row["kind"] == "discard_task" and row.get("job_id") == job_id
+            and row["status"] in (commands.PENDING, commands.RUNNING)]
+        if is_discard and existing_discard:
+            confirmed = str(confirm_discard or "").strip().lower() in (
+                "1", "on", "true", "yes")
+            if not confirmed:
+                return _render_understood(
+                    request, job_id,
+                    errors=["Tick the confirmation box to discard this task."],
+                    status_code=400)
+            return _job_redirect(job_id, suffix="/schedule", notice="discard_requested")
+        progress = jobs.get_job_progress(job_id, conn=conn) or {}
+        diff_progress = jobs.get_diff_progress(job_id, conn=conn) or {}
+        active_commands = [row for row in commands.active_for_job(job_id, conn=conn)]
+        if (progress.get("state") in ("queued", "running")
+                or diff_progress.get("state") in ("queued", "running")
+                or active_commands):
+            raise HTTPException(
+                status_code=409,
+                detail="task has work queued or running - wait for it to finish before deleting")
         confirmed = str(confirm_discard or "").strip().lower() in (
             "1", "on", "true", "yes")
         if not confirmed:
             return _render_understood(
                 request, job_id,
-                errors=["Tick the confirmation box to discard this draft."],
+                errors=[("Tick the confirmation box to discard this task." if is_discard
+                         else "Tick the confirmation box to delete this task.")],
                 status_code=400)
+        if is_discard:
+            running = [row for row in assignments.list_all()
+                       if row.get("job_id") == job_id
+                       and row["status"] == assignments.RUNNING]
+            if running:
+                raise HTTPException(
+                    status_code=409,
+                    detail="an activation is running for this task - wait for it to finish "
+                           "or roll back before discarding")
+            pending = [row for row in assignments.list_all()
+                       if row.get("job_id") == job_id
+                       and row["status"] == assignments.PENDING]
+            for row in pending:
+                if not assignments.cancel(int(row["id"])):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="could not cancel the pending schedule for this task")
+            target_status = "uploaded" if status == "scheduled" else status
+            if status == "scheduled":
+                jobs.transition(job_id, "uploaded", action="discard_requested", actor=user,
+                                details={"deck_id": job.get("switch_deck_id")}, conn=conn)
+            else:
+                jobs.log_event(job_id, "discard_requested", actor=user,
+                               details={"deck_id": job.get("switch_deck_id")},
+                               from_status=status, to_status=status, conn=conn)
+            commands.enqueue(
+                "discard_task", job_id=job_id,
+                payload={"job_id": job_id, "deck_id": job.get("switch_deck_id"),
+                         "deck_name": job.get("requested_deck_name")},
+                requested_by=user, conn=conn)
+            admin_audit.emit(
+                "task_discard_requested", actor=user, target_type="job",
+                target_id=job_id, job_id=job_id, from_status=status,
+                to_status=target_status, deck_id=job.get("switch_deck_id"))
+            conn.commit()
+            return _job_redirect(job_id, suffix="/schedule", notice="discard_requested")
+        files = jobs.list_files(job_id, conn=conn)
+        deleted_files = jobs.delete_job_rows(job_id, conn=conn)
+        removed = uploads.cleanup_archived_files([item.get("path") for item in deleted_files])
+        admin_audit.emit(
+            "task_deleted", actor=user, target_type="job", target_id=job_id,
+            job_id=job_id, from_status=job["status"], trunk_id=job.get("trunk_id"),
+            effective_date=job.get("effective_date"), archived_files=len(removed),
+            files=len(files))
+    finally:
+        conn.close()
+    return RedirectResponse("/dashboard?notice=task_deleted", status_code=303)
+
+
+@router.post("/jobs/{job_id}/files/{file_id}/remove", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+def job_file_remove(request: Request, job_id: int, file_id: int) -> HTMLResponse:
+    """Remove one source file from an editable task (archive copy cleaned when unreferenced)."""
+    user = request.session.get("user") or "operator"
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if job["status"] not in EDITABLE_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail=f"job is {job['status']} and source files can no longer be removed")
+        files = jobs.list_files(job_id, conn=conn)
+        target = next((f for f in files if f["id"] == file_id), None)
+        if target is None:
+            raise HTTPException(status_code=404, detail="File not found")
+        if target.get("role") != "original":
+            raise HTTPException(status_code=409,
+                                detail="only source files can be removed")
+        originals = [f for f in files if f.get("role") == "original"]
+        if len(originals) <= 1:
+            return _render_understood(
+                request, job_id,
+                errors=["Cannot remove the last source file - delete the task instead."],
+                status_code=400)
+        path = Path(str(target["path"]))
         archive_root = Path(config.ARCHIVE_DIR).resolve()
-        delete_paths: list[Path] = []
-        for item in jobs.list_files(job_id, conn=conn):
-            if item.get("role") != "original":
-                continue
-            raw = str(item["path"])
-            path = Path(raw)
-            try:
-                path.resolve().relative_to(archive_root)
-            except (OSError, ValueError):
-                continue
-            other = conn.execute(
-                "SELECT 1 FROM job_files WHERE path=? AND job_id<>? LIMIT 1",
-                (raw, job_id)).fetchone()
-            if other is None:
-                delete_paths.append(path)
+        try:
+            path.resolve().relative_to(archive_root)
+            inside_archive = True
+        except (OSError, ValueError):
+            inside_archive = False
+        shared = conn.execute(
+            "SELECT 1 FROM job_files WHERE path=? AND id<>? LIMIT 1",
+            (str(target["path"]), file_id)).fetchone()
         with conn:
-            conn.execute("DELETE FROM job_events WHERE job_id=?", (job_id,))
-            conn.execute("DELETE FROM settings WHERE key IN (?, ?)",
-                         (f"job_progress:{job_id}", f"diff_progress:{job_id}"))
-            conn.execute("DELETE FROM jobs WHERE id=?", (job_id,))
-        for path in delete_paths:
+            conn.execute("DELETE FROM job_validation_findings WHERE file_id=?", (file_id,))
+            conn.execute("DELETE FROM job_files WHERE id=?", (file_id,))
+            jobs.log_event(job_id, "file_removed", actor=user,
+                           details={"file_id": file_id,
+                                    "original_name": target.get("original_name")},
+                           from_status=job["status"], to_status=job["status"], conn=conn)
+        if inside_archive and shared is None:
             try:
                 path.unlink(missing_ok=True)
             except OSError:
                 pass
+        admin_audit.emit(
+            "source_file_removed", actor=user, target_type="job", target_id=job_id,
+            job_id=job_id, file_id=file_id,
+            original_name=target.get("original_name"), from_status=job["status"])
     finally:
         conn.close()
-    return RedirectResponse("/queue?notice=draft_discarded", status_code=303)
+    return _job_redirect(job_id, suffix="/understood", notice="file_removed")
 
 
 @router.post("/jobs/{job_id}/approve", response_class=HTMLResponse,
              dependencies=[Depends(csrf_protect)])
 async def job_approve(request: Request, job_id: int,
-                      deck_type: str = Form("")) -> HTMLResponse:
+                      deck_type: str = Form(""),
+                      activation: str = Form("")) -> HTMLResponse:
     user = request.session.get("user") or "operator"
+    immediate = False
     form = await request.form()
     conn = db.connect()
     try:
@@ -288,6 +381,20 @@ async def job_approve(request: Request, job_id: int,
             "1", "on", "true", "yes")
         if delta_warning and not delta_ack:
             errors.append("Acknowledge the Full-vs-Delta warning before approving.")
+        immediate = str(activation or "").strip().lower() in (
+            "immediate", "now", "activate_now", "activate_immediately")
+        if immediate and job.get("trunk_id") is not None:
+            busy = [
+                row for row in assignments.list_all()
+                if row.get("trunk_id") == int(job["trunk_id"])
+                and row.get("status") in (assignments.PENDING, assignments.RUNNING)
+            ]
+            if busy:
+                first = busy[0]
+                errors.append(
+                    "Cannot activate immediately: another activation is already "
+                    f"scheduled/running on this trunk ({first.get('deck_name') or 'deck'} "
+                    f"at {first.get('run_at')}). Cancel or replace it first.")
         if errors:
             return _render_review(
                 request, job_id, errors=errors, status_code=400,
@@ -296,17 +403,18 @@ async def job_approve(request: Request, job_id: int,
         now = db.now_utc()
         jobs.update_job_fields(
             job_id, conn=conn, deck_type=choice, requested_deck_name=deck_name,
-            approved_by=user, approved_at=now)
+            approved_by=user, approved_at=now, activate_now=1 if immediate else 0)
         jobs.mark_warnings_acknowledged(job_id, acknowledged, actor=user, now=now,
                                         conn=conn)
         jobs.transition(job_id, "approved", action="approved", actor=user,
                         details={"deck_type": choice, "deck_name": deck_name,
+                                 "activation": "immediate" if immediate else "scheduled",
                                  "warnings_acknowledged": acknowledged,
                                  "delta_acknowledged": bool(delta_warning)},
                         conn=conn)
     finally:
         conn.close()
-    return _job_redirect(job_id, notice="approved")
+    return _job_redirect(job_id, notice="approved_immediate" if immediate else "approved")
 
 
 @router.post("/jobs/{job_id}/reject", response_class=HTMLResponse,
@@ -362,25 +470,32 @@ async def job_mapping_save(request: Request, job_id: int) -> HTMLResponse:
                 errors.append(f"Unknown source column '{source_name}' for {target}.")
         remember = str(form.get("remember") or "").strip().lower() in (
             "1", "on", "true", "yes")
-        if remember and carrier_id is None:
-            errors.append("Mapping can only be remembered for a carrier-scoped trunk.")
         if errors:
             context = _mapping_context(
                 job_id, errors=errors,
                 values={"column_map": column_map, "transforms": transforms})
             return render(request, "jobs/mapping.html", context, status_code=400)
         profile_id = None
+        global_alias_ids = []
         if remember:
-            profile_id = learning.save_profile(
+            remembered_rows = learning.remember_mapping(
                 carrier_id=carrier_id, headers=headers, column_map=column_map,
                 transforms=transforms, confirmed_by=user, source_job_id=job_id,
                 conn=conn)
+            profile_id = remembered_rows["profile_id"]
+            global_alias_ids = remembered_rows["global_alias_ids"]
+            admin_audit.emit(
+                "learning_mapping_remembered", actor=user, target_type="job",
+                target_id=job_id, job_id=job_id, carrier_id=carrier_id,
+                profile_id=profile_id,
+                global_alias_count=len(global_alias_ids))
         new_map_json = json.dumps(column_map)
         new_transforms_json = json.dumps(transforms) if transforms else None
         updated = jobs.update_job_fields(
             job_id, conn=conn, column_map_json=new_map_json,
             transforms_json=new_transforms_json)
         details = {"remember": remember, "profile_id": profile_id,
+                   "global_alias_ids": global_alias_ids,
                    "targets": {key: value for key, value in column_map.items() if value}}
         current = job["status"]
         files = jobs.list_files(job_id, conn=conn)

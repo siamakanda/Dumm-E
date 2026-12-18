@@ -117,7 +117,7 @@ def test_mapping_tab_and_page_render(client, tmp_path):
     assert "Column mapping" in html
     assert "ColA" in html and "ColB" in html and "ColStart" in html
     assert 'name="map_prefix"' in html and 'name="map_intra_rate"' in html
-    assert "Remember this mapping for this carrier" in html
+    assert "Remember this mapping across all trunks" in html
     assert not re.search(r"<script(?![^>]*\bsrc=)", html)
     assert not re.search(r"\sstyle=", html)
 
@@ -167,25 +167,39 @@ def test_mapping_with_remember_teaches_the_next_identical_file(client, tmp_path)
     assert "1201200,NANPA,0.0012,0.0015,0.0015" in pathlib.Path(
         converted["path"]).read_text(encoding="utf-8")
 
+    global_aliases = learning.list_global_aliases()
+    assert {g["target"] for g in global_aliases} == {
+        "prefix", "inter_rate", "intra_rate", "init_duration", "increment", "effective_date"}
     second = _job(tmp_path, "second.csv")
     assert job_runner.process_job(second) == "ready_for_review"
 
     page = client.get("/learning")
     assert page.status_code == 200
+    assert "Global column aliases" in page.text
     assert "prefix&lt;-ColA" in page.text or "prefix<-ColA" in page.text
+    assert "ColA" in page.text
     assert f"/jobs/{first}" in page.text
     token = _token(page.text)
     assert client.post(f"/learning/profile/{profile['id']}/toggle",
                        data={"csrf_token": token}).status_code == 303
     assert learning.get_profile(profile["id"])["active"] == 0
 
+    # Global column aliases still apply across all trunks after the carrier profile is off.
     third = _job(tmp_path, "third.csv")
-    assert job_runner.process_job(third) == "needs_input"
+    assert job_runner.process_job(third) == "ready_for_review"
 
+    for alias in learning.list_global_aliases():
+        assert client.post(f"/learning/global-alias/{alias['id']}/toggle",
+                           data={"csrf_token": token}).status_code == 303
+    assert all(not alias["active"] for alias in learning.list_global_aliases())
+    fourth = _job(tmp_path, "fourth.csv")
+    assert job_runner.process_job(fourth) == "needs_input"
+
+    # Re-enabling the carrier profile matches the exact layout again.
     assert client.post(f"/learning/profile/{profile['id']}/toggle",
                        data={"csrf_token": token}).status_code == 303
-    fourth = _job(tmp_path, "fourth.csv")
-    assert job_runner.process_job(fourth) == "ready_for_review"
+    fifth = _job(tmp_path, "fifth.csv")
+    assert job_runner.process_job(fifth) == "ready_for_review"
 
 
 def test_mapping_without_remember_applies_to_this_job_only(client, tmp_path):
@@ -258,7 +272,7 @@ def test_mapping_validation_errors(client, tmp_path):
     assert learning.list_profiles() == []
 
 
-def test_mapping_cannot_be_remembered_without_a_carrier_scoped_trunk(client, tmp_path):
+def test_mapping_without_a_carrier_is_still_remembered_globally(client, tmp_path):
     _seed()
     conn = db.connect()
     try:
@@ -274,9 +288,12 @@ def test_mapping_cannot_be_remembered_without_a_carrier_scoped_trunk(client, tmp
 
     response = _post_mapping(client, job_id, remember=True)
 
-    assert response.status_code == 400
-    assert "carrier-scoped" in response.text
+    assert response.status_code == 303
     assert learning.list_profiles() == []
+    assert learning.list_global_aliases()
+    # The learned column names also apply on a carrier-scoped trunk with the same layout.
+    second = _job(tmp_path, "second.csv", trunk_id=87)
+    assert job_runner.process_job(second) == "ready_for_review"
 
 
 def test_mapping_guard_on_terminal_status_and_csrf(client, tmp_path):

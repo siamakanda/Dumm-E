@@ -23,11 +23,13 @@ def test_fresh_database_migrates_the_dashboard_tables(tmp_path):
 
     assert {"settings", "carriers", "trunks", "jobs", "job_files", "job_events",
             "commands", "job_diff_summary", "job_diff_rows",
-            "job_validation_findings", "trunk_alias", "header_profile"} <= tables
-    assert {"column_map_json", "transforms_json"} <= job_columns
+            "job_validation_findings", "trunk_alias", "header_profile",
+            "global_column_alias", "owned_decks"} <= tables
+    assert {"column_map_json", "transforms_json", "effective_date_source",
+            "activate_now"} <= job_columns
     assert {"reviewed_at", "reviewed_by"} <= profile_columns
     assert {"reviewed_at", "reviewed_by"} <= alias_columns
-    assert versions == [1, 2, 3, 4, 5]
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8]
 
 
 def test_migrations_are_idempotent_on_reconnect(tmp_path):
@@ -41,7 +43,7 @@ def test_migrations_are_idempotent_on_reconnect(tmp_path):
     finally:
         second.close()
 
-    assert versions == 5
+    assert versions == 8
 
 
 def test_pragmas_are_enabled(tmp_path):

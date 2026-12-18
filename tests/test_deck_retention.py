@@ -1,7 +1,6 @@
 """Deck retention: switch decks (Dumm-E-owned only) and local archive clearing."""
 import datetime as dt
 import json
-import os
 import pathlib
 import sys
 

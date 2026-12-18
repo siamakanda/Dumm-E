@@ -39,7 +39,15 @@
     <ul class="findings">
       {% for item in source_files %}
         <li class="finding"><span class="mono">{{ item.original_name }}</span>
-          <span class="muted">({{ item.size_bytes | bytesize }})</span></li>
+          <span class="muted">({{ item.size_bytes | bytesize }})</span>
+          {% if editable and source_files | length > 1 %}
+            <form method="post" action="/jobs/{{ job.id }}/files/{{ item.id }}/remove"
+                  class="inline" data-confirm="Remove this source file from the task?">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="danger-button">Remove file</button>
+            </form>
+          {% endif %}
+        </li>
       {% endfor %}
     </ul>
   {% else %}
@@ -68,6 +76,39 @@
   {% endif %}
 </section>
 
+{% if deletable %}
+<section class="card" id="discard-draft">
+  <h2>Delete task</h2>
+  <p class="muted">Deletes this task and its archived files. The switch deck is not touched.
+    This cannot be undone.</p>
+  <form method="post" action="/jobs/{{ job.id }}/discard" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="check"><input type="checkbox" name="confirm_discard" value="1"> Confirm delete</label>
+    <button type="submit" class="danger-button">Delete task</button>
+  </form>
+</section>
+{% endif %}
+
+{% if discard_failed %}
+<div role="alert" class="banner danger">
+  Discard failed: {{ discard_failed }} &mdash; the uploaded deck was kept; retry Discard task.
+</div>
+{% endif %}
+{% if discardable %}
+<section class="card" id="discard-task">
+  <h2>Discard task</h2>
+  <p class="muted">Removes uploaded deck <strong>#{{ job.switch_deck_id }}</strong> from the
+    switch when Dumm-E created it and no trunk references it, then deletes this task.</p>
+  <p><a class="button-link danger-link" href="/jobs/{{ job.id }}/delete">Discard task</a></p>
+</section>
+{% elif discard_pending %}
+<section class="card" id="discard-task">
+  <h2>Discard task</h2>
+  <p role="status" class="muted">Discard requested &mdash; waiting for the worker to remove deck
+    #{{ job.switch_deck_id }} and this task.</p>
+</section>
+{% endif %}
+
 {% if job.status in ('draft', 'needs_input') or reprocess_needed %}
 <section class="card" id="start-processing">
   <h2>{{ "Reprocess deck" if job.status == 'ready_for_review' else "Start processing" }}</h2>
@@ -78,18 +119,6 @@
   <form method="post" action="/jobs/{{ job.id }}/process" class="inline">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button type="submit">{{ "Reprocess deck" if job.status == 'ready_for_review' else "Start processing" }}</button>
-  </form>
-</section>
-{% endif %}
-
-{% if job.status == 'draft' %}
-<section class="card" id="discard-draft">
-  <h2>Discard draft</h2>
-  <p class="muted">Deletes this draft job and its archived original file(s). This cannot be undone.</p>
-  <form method="post" action="/jobs/{{ job.id }}/discard" class="stack">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label class="check"><input type="checkbox" name="confirm_discard" value="1"> Confirm discard</label>
-    <button type="submit" class="danger-button">Discard draft</button>
   </form>
 </section>
 {% endif %}

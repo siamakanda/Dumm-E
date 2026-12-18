@@ -9,11 +9,19 @@ import pytest
 import config
 import diff_runner
 
+# The dashboard refuses to start without a session secret (missing key = forgeable cookie).
+# Set a deterministic test value before any test module imports webapp.app's module-level app.
+config.WEB_SECRET_KEY = "test-secret-key"
+
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
     # Active-deck row cache is process-global; never carry it between tests.
     diff_runner.clear_cache()
+    # Console/TTY tests assert escape output; a NO_COLOR/DUMME_PLAIN inherited from the shell
+    # must not silently disable it for the whole suite.
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("DUMME_PLAIN", raising=False)
     # Deck responses must never land in the real data/ dir during tests.
     monkeypatch.setattr(config, "DECK_RESPONSES", tmp_path / "deck_responses.jsonl")
     # An empty drop folder, so tests never pick up real inbox files.
@@ -38,10 +46,15 @@ def _isolated(monkeypatch, tmp_path):
     # UI state and credentials must never touch the real files.
     monkeypatch.setattr(config, "STATE_FILE", tmp_path / "state.json")
     monkeypatch.setattr(config, "SESSION_LOCK", tmp_path / "session.lock")
+    monkeypatch.setattr(config, "WORKER_LOCK", tmp_path / "worker.lock")
     monkeypatch.setattr(config, "ENV_FILE", tmp_path / ".env")
     # D8 hardening: backups, structured logs and notifications stay offline/temp.
     monkeypatch.setattr(config, "BACKUP_DIR", tmp_path / "backups")
     monkeypatch.setattr(config, "WORKER_LOG", tmp_path / "logs" / "worker.jsonl")
+    monkeypatch.setattr(config, "WEB_LOG", tmp_path / "logs" / "web.jsonl")
+    monkeypatch.setattr(config, "WEB_LOG_MAX_BYTES", 5242880)
+    monkeypatch.setattr(config, "ADMIN_AUDIT", tmp_path / "admin_audit.jsonl")
+    monkeypatch.setattr(config, "ADMIN_AUDIT_MAX_BYTES", 5242880)
     monkeypatch.setattr(config, "DIFF_CACHE_DIR", tmp_path / "diff_cache")
     monkeypatch.setattr(config, "TIMING_ENABLED", False)
     monkeypatch.setattr(config, "TIMING_LOG", tmp_path / "logs" / "timings.jsonl")

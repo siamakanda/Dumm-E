@@ -128,6 +128,10 @@ document.addEventListener("submit", function (event) {
     event.preventDefault();
     return;
   }
+  if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
+    event.preventDefault();
+    return;
+  }
   form.dataset.submitting = "1";
   delete form.dataset.dirty;
   startProgress();
@@ -208,6 +212,95 @@ document.addEventListener("taskContentChanged", function () {
   zone.addEventListener("drop", function (event) {
     if (event.dataTransfer && event.dataTransfer.files.length) {
       input.files = event.dataTransfer.files;
+      input.dispatchEvent(new Event("change"));
+    }
+  });
+})();
+
+// Upload form conveniences: prefill billing cycle from the chosen trunk's active deck and
+// prefill a date hinted by the filename (recorded as filename_hint provenance).
+function dateFromFilename(name) {
+  var base = String(name || "").split(/[\\/]/).pop();
+  var patterns = [
+    [/(?:^|[^0-9])(20\d{2})[-_.](\d{1,2})[-_.](\d{1,2})(?![0-9])/g, "ymd"],
+    [/(?:^|[^0-9])(\d{1,2})[-_.](\d{1,2})[-_.](20\d{2})(?![0-9])/g, "mdy"]
+  ];
+  function pad(value) {
+    return (value < 10 ? "0" : "") + value;
+  }
+  function valid(year, month, day) {
+    if (month < 1 || month > 12 || day < 1 || day > 31) {
+      return "";
+    }
+    var probe = new Date(year, month - 1, day);
+    if (probe.getFullYear() !== year || probe.getMonth() !== month - 1 ||
+        probe.getDate() !== day) {
+      return "";
+    }
+    return year + "-" + pad(month) + "-" + pad(day);
+  }
+  for (var p = 0; p < patterns.length; p++) {
+    var regex = patterns[p][0];
+    var order = patterns[p][1];
+    var match;
+    while ((match = regex.exec(base)) !== null) {
+      var year = parseInt(order === "ymd" ? match[1] : match[3], 10);
+      var month = parseInt(order === "ymd" ? match[2] : match[1], 10);
+      var day = parseInt(order === "ymd" ? match[3] : match[2], 10);
+      var iso = valid(year, month, day);
+      if (iso) {
+        return iso;
+      }
+    }
+  }
+  return "";
+}
+
+(function () {
+  var cycle = document.getElementById("billing_cycle");
+  var trunk = document.getElementById("trunk_id");
+  if (cycle && trunk) {
+    var fallback = cycle.dataset.default || cycle.value || "";
+    cycle.addEventListener("input", function () {
+      cycle.dataset.manual = "1";
+    });
+    trunk.addEventListener("change", function () {
+      if (cycle.dataset.manual === "1") {
+        return;
+      }
+      var option = trunk.options[trunk.selectedIndex];
+      var hint = option && option.dataset ? option.dataset.billingCycle : "";
+      cycle.value = hint || fallback;
+    });
+  }
+})();
+
+(function () {
+  var files = document.getElementById("files");
+  var effective = document.getElementById("effective_date");
+  var source = document.getElementById("effective_date_source");
+  if (!files || !effective) {
+    return;
+  }
+  function prefillFromFiles() {
+    var list = files.files || [];
+    var hinted = "";
+    for (var i = 0; i < list.length && !hinted; i++) {
+      hinted = dateFromFilename(list[i].name);
+    }
+    if (hinted && (!effective.value || effective.dataset.auto === "1")) {
+      effective.value = hinted;
+      effective.dataset.auto = "1";
+      if (source) {
+        source.value = "filename_hint";
+      }
+    }
+  }
+  files.addEventListener("change", prefillFromFiles);
+  effective.addEventListener("input", function () {
+    effective.dataset.auto = "0";
+    if (source) {
+      source.value = effective.value ? "operator" : "";
     }
   });
 })();

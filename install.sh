@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Dumm-E CLI installer (Linux/macOS). Mirrors install.bat:
-#   ./install.sh           -> install the hourly worker
+#   ./install.sh           -> install the continuous worker service (scheduler.py)
 #   ./install.sh remove    -> remove it
 set -euo pipefail
 cd "$(dirname "$0")"

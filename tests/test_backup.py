@@ -23,7 +23,7 @@ def _seed_job(status="received"):
 
 
 def test_backup_writes_a_verified_snapshot_and_validates(tmp_path):
-    job_id = _seed_job()
+    _seed_job()
 
     path = backup.backup_database(now=dt.datetime(2026, 12, 15, 3, 0, tzinfo=UTC))
 
@@ -141,6 +141,54 @@ def test_invalid_or_missing_backups_are_refused(tmp_path):
         backup.validate_backup(tmp_path / "missing.db")
     with pytest.raises(FileNotFoundError):
         backup.backup_database(source=tmp_path / "missing.db")
+
+
+def test_latest_backup_returns_newest_snapshot_and_missing_raises(tmp_path):
+    _seed_job()
+    directory = tmp_path / "latest"
+    backup.backup_database(now=dt.datetime(2026, 12, 15, 3, 0, tzinfo=UTC),
+                            target_dir=directory)
+    second = backup.backup_database(now=dt.datetime(2026, 12, 15, 3, 1, tzinfo=UTC),
+                                     target_dir=directory)
+
+    assert backup.latest_backup(target_dir=directory) == second
+    with pytest.raises(FileNotFoundError):
+        backup.latest_backup(target_dir=tmp_path / "empty")
+
+
+def test_cli_verify_latest_backup_and_failure_notifies(tmp_path, capsys, monkeypatch):
+    import notify
+
+    calls = []
+    monkeypatch.setattr(notify, "send",
+                        lambda event, message, **kw: calls.append((event, message)) or {})
+    _seed_job()
+    assert dumm_e.main(["--backup-db"]) == 0
+    assert "backup written:" in capsys.readouterr().out
+
+    assert dumm_e.main(["--verify-latest-backup"]) == 0
+    assert "backup ok:" in capsys.readouterr().out
+    assert calls == []
+
+    newest = backup.latest_backup()
+    newest.write_text("corrupt", encoding="utf-8")
+    assert dumm_e.main(["--verify-latest-backup"]) == 2
+    assert "not a valid" in capsys.readouterr().err
+    assert calls and calls[-1][0] == "backup_failed"
+
+
+def test_cli_backup_failure_notifies(monkeypatch):
+    import notify
+
+    calls = []
+    monkeypatch.setattr(notify, "send",
+                        lambda event, message, **kw: calls.append((event, message)) or {})
+    monkeypatch.setattr(backup, "backup_database",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+
+    assert dumm_e.main(["--backup-db"]) == 2
+    assert calls and calls[-1][0] == "backup_failed"
+    assert "disk full" in calls[-1][1]
 
 
 def test_cli_backup_verify_restore_roundtrip(tmp_path, capsys, monkeypatch):

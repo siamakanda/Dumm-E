@@ -191,6 +191,52 @@ def commit(staged: StagedFile, *, when: dt.datetime | None = None) -> Path:
     return final
 
 
+def remove_unreferenced(paths, *, conn=None) -> list[Path]:
+    """Delete archived files no ``job_files`` row points at (failed upload-job cleanup).
+
+    ``commit`` can reuse a file already referenced by another job, so anything still referenced
+    is left alone; only newly orphaned archive copies are removed.
+    """
+    targets = sorted({Path(p) for p in (paths or []) if p is not None})
+    if not targets:
+        return []
+    owned = conn is None
+    active = conn or db.connect()
+    removed: list[Path] = []
+    try:
+        for path in targets:
+            row = active.execute(
+                "SELECT 1 FROM job_files WHERE path=? LIMIT 1", (str(path),)).fetchone()
+            if row is not None:
+                continue
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            removed.append(path)
+        return removed
+    finally:
+        if owned:
+            active.close()
+
+
+def cleanup_archived_files(paths, *, archive_root=None) -> list[Path]:
+    """Remove archive copies that no ``job_files`` row references (never touches outside paths)."""
+    root = Path(archive_root if archive_root is not None else config.ARCHIVE_DIR).resolve()
+    safe: list[Path] = []
+    for raw in paths or []:
+        if raw is None:
+            continue
+        path = Path(str(raw))
+        try:
+            path.resolve().relative_to(root)
+        except (OSError, ValueError):
+            continue
+        if path not in safe:
+            safe.append(path)
+    return remove_unreferenced(safe)
+
+
 def find_duplicates(hashes, *, conn=None) -> dict[str, int]:
     """``{sha256: job_id}`` for files already attached to a non-failed job."""
     values = sorted({h for h in hashes if h})

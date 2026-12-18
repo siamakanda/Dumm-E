@@ -18,6 +18,13 @@ STATUSES = (
     "scheduled", "active", "failed", "rolled_back",
 )
 
+# Delete is a local cleanup only (never touches the switch deck). It is allowed for safe states
+# where no worker action is in flight and no switch deck/assignment depends on the row.
+DELETABLE_STATUSES = frozenset({"draft", "needs_input", "ready_for_review", "failed",
+                                "rolled_back"})
+# Discard also removes the uploaded (not activated) switch deck through a worker command.
+DISCARDABLE_STATUSES = frozenset({"uploaded", "scheduled"})
+
 ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
     "draft": frozenset({"received", "failed"}),
     "received": frozenset({"needs_input", "ready_for_review", "failed"}),
@@ -55,6 +62,7 @@ def create_job(
     carrier_id: int | None = None,
     trunk_id: int | None = None,
     effective_date: str | None = None,
+    effective_date_source: str | None = None,
     extracted: dict | None = None,
     actor: str = "system",
     conn: sqlite3.Connection | None = None,
@@ -66,9 +74,10 @@ def create_job(
     with _conn(conn) as active, active:
         cur = active.execute(
             "INSERT INTO jobs (status, source, carrier_id, trunk_id, effective_date,"
-            " extracted_json, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " effective_date_source, extracted_json, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (status, source, carrier_id, trunk_id, effective_date,
+             effective_date_source,
              json.dumps(extracted) if extracted is not None else None, stamp, stamp),
         )
         job_id = int(cur.lastrowid)
@@ -168,6 +177,28 @@ def transition(
         return dict(updated)
 
 
+def delete_job_rows(job_id: int, *,
+                    conn: sqlite3.Connection | None = None) -> list[dict]:
+    """Delete a job and its dependent rows; return its attached job_files rows for cleanup.
+
+    Commands that referenced the job are detached (``job_id=NULL``) so worker command history
+    survives; the caller removes unreferenced archive files and writes the admin audit entry.
+    """
+    with _conn(conn) as active, active:
+        files = [dict(row) for row in active.execute(
+            "SELECT * FROM job_files WHERE job_id=?", (job_id,)).fetchall()]
+        active.execute("DELETE FROM job_validation_findings WHERE job_id=?", (job_id,))
+        active.execute("DELETE FROM job_diff_rows WHERE job_id=?", (job_id,))
+        active.execute("DELETE FROM job_diff_summary WHERE job_id=?", (job_id,))
+        active.execute("DELETE FROM job_files WHERE job_id=?", (job_id,))
+        active.execute("DELETE FROM job_events WHERE job_id=?", (job_id,))
+        active.execute("UPDATE commands SET job_id=NULL WHERE job_id=?", (job_id,))
+        active.execute("DELETE FROM settings WHERE key IN (?, ?)",
+                       (f"job_progress:{job_id}", f"diff_progress:{job_id}"))
+        active.execute("DELETE FROM jobs WHERE id=?", (job_id,))
+        return files
+
+
 def add_file(
     job_id: int,
     *,
@@ -204,11 +235,12 @@ def events_for(job_id: int, *, conn: sqlite3.Connection | None = None) -> list[d
 
 
 _MUTABLE_FIELDS = {
-    "trunk_id", "effective_date", "billing_cycle", "billing_cycle_confirmed",
-    "extracted_json", "deck_type", "requested_deck_name", "switch_deck_id",
+    "trunk_id", "effective_date", "effective_date_source", "billing_cycle",
+    "billing_cycle_confirmed", "extracted_json", "deck_type", "requested_deck_name",
+    "switch_deck_id",
     "previous_deck_id", "converted_row_count", "approved_by", "approved_at",
     "ai_used", "failure_reason", "column_map_json", "transforms_json",
-    "processed_inputs_hash", "merge_files",
+    "processed_inputs_hash", "merge_files", "activate_now",
 }
 
 

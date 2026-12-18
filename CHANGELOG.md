@@ -1,5 +1,175 @@
 # Changelog
 
+## 3.12.0 — 2026-12-18
+
+### Discard failure UX, durable deck ownership, audit/backup durability
+
+- **Discard failure visibility:** failed `discard_task` commands now show “Discard failed: …” on
+  the Inputs/Schedule task pages with the Discard action retryable; pending discard polling sends
+  `HX-Refresh` when the command ends without deleting the task, and the job's latest
+  discard event drives the message.
+- **DB-backed deck ownership (migration `008_deck_ownership.sql`):** `owned_decks` ledger records
+  decks created by CLI/dashboard publish (and recovered/resumed decks); rollback/discard check the
+  DB first, fall back to `operations.owns_deck` and backfill old records (including worker startup
+  backfill from `operations.jsonl`); deleted decks are forgotten.
+- **Audit durability/visibility:** `admin_audit.records()` includes the rotated `.1` segment (so
+  `/audit?view=admin` and CSV retain history); new `/audit?view=security` view filters/exports
+  `web_log` events (including rotated history, `/audit/security.csv`); `/system` links to Audit,
+  Admin audit and Security events.
+- **Backup verification/notifications:** new `--verify-latest-backup` verifies the newest snapshot;
+  backup/verify failures notify via `notify.send("backup_failed", ...)`; backup service template
+  uses `/root/Dumm-E`, `UMask=0077`, logs to `logs/backup.log`, and runs
+  `--backup-db` followed by `--verify-latest-backup`. README paths updated to `/root/Dumm-E`.
+- **Tests (+10: 1370 → 1380):** deck-ownership ledger/backfill, discard-failure refresh/UI,
+  security audit view/filter/CSV, backup latest/verify/notify, rotated admin audit, deploy backup
+  template.
+
+## 3.11.0 — 2026-12-18
+
+### Operations, audit visibility and workflow safety
+
+- **Deploy reliability:** new `deploy.sh` restarts `dumm-e-web` + `dumm-e-worker`, waits for
+  `/healthz` and runs `dumm_e.py --status`; deploy templates now point at `/root/Dumm-E`, include
+  `UMask=0077` and a worker unit, and the nginx template sets HSTS.
+- **Audit/security visibility:** `/audit?view=admin` shows filtered, paginated append-only admin
+  audit records with CSV export (`/audit/admin.csv`); `/system` shows the latest 20 web/security
+  events; `admin_audit.jsonl` rotates at `ADMIN_AUDIT_MAX_BYTES` (default 5 MB); error pages link
+  back to Dashboard.
+- **Filename-date safety:** a `filename_hint` effective date used because the file has no date
+  column now adds a `filename_date_unconfirmed` warning requiring Review acknowledgement (or an
+  Inputs correction/reprocess).
+- **Discard polling:** while a `discard_task` is pending, uploaded/scheduled task pages poll and
+  redirect to the dashboard with a "Task discarded." notice once the worker removes the task.
+- **Tests (+8: 1362 → 1370):** admin audit rotation/view/filter/export, system security tail,
+  filename-hint warning cases, discard polling/redirect, and deploy asset checks.
+
+## 3.10.0 — 2026-12-18
+
+### Discard uploaded/scheduled deck tasks
+
+- **Discard task action** for `uploaded` and `scheduled` tasks on the task header, Inputs page and
+  Schedule page (with deduplicated confirmation page `/jobs/{id}/delete`; scheduled tasks cancel
+  their pending activation schedule first). The action queues a worker `discard_task` command and
+  shows a pending note/notice until the worker finishes.
+- **Worker safe deck cleanup:** reuses the rollback deck-ownership/reference checks, deleting the
+  unactivated switch deck only when Dumm-E created it and no outbound/inbound trunk references it;
+  if the switch delete fails the task is kept, a `discard_failed` event is recorded and
+  `task_discard_failed` is notified so Discard can be retried. Skipped-deck discards proceed with a
+  warning (`task_discard_warning`).
+- **Cleanup/audit:** shared `jobs.delete_job_rows` + `uploads.cleanup_archived_files`; admin audit
+  records `task_discard_requested` and `task_discarded`.
+- **Tests (+4: 1358 → 1362):** uploaded/scheduled discard UI/confirmation/queueing, pending state,
+  worker deck deletion + local cleanup, and switch-delete failure rollback.
+
+## 3.9.0 — 2026-12-18
+
+### Task workflow and activation options
+
+- **Breadcrumb stays horizontal:** task breadcrumb is now locked to a single horizontal row
+  (`flex-direction: row`, `flex-wrap: nowrap`, horizontal scroll on narrow screens); CSS/JS links
+  carry `?v=<app version>` so a stale cached `app.css` cannot make the trail render vertically.
+- **Approve & publish + activate immediately:** second button on the Review approval form. The
+  worker creates/uploads/verifies the deck and immediately schedules, activates and read-back
+  confirms it on the trunk (same rollback snapshot/assignment audit). For this path every uploaded
+  rate row keeps the `effective_date` column header but its value is blank; the job's effective
+  date is still kept for the deck name. Immediate approval is blocked if another activation is
+  pending/running on the trunk; a race falls back to uploaded with a recorded event/notification.
+- **Rollback deletes the rolled-back deck safely:** after restoring and read-back confirming the
+  previous deck, the worker deletes the rolled-back deck only when Dumm-E created it (per
+  `operations.jsonl`) and no trunk (outbound `rate_deck_id` or inbound `inbound_rate_deck_id`) still
+  references it. If still referenced or deletion fails, rollback still succeeds and records a
+  warning (`deck_deleted` / `deck_delete_skipped` / `deck_delete_error`) in the audit, job event,
+  notification, CLI output and rolled-back task page.
+- **Migration `007_immediate_activation.sql`:** adds `jobs.activate_now`.
+- **Tests (+11: 1347 → 1358):** immediate activation flow/blanking/pending block, rollback deck
+  deletion safety cases, operations ownership helper, breadcrumb cache-busting/CSS assertions.
+
+## 3.8.0 — 2026-12-18
+
+### Security/web logging and audit hardening
+
+- **Structured web log (`logs/web.jsonl`, `web_log.py`):** rotating JSONL for login success/
+  failure/throttle/logout events, CSRF rejections, mutation requests (POST/PUT/PATCH/DELETE) and
+  every 4xx/5xx response, carrying `request_id`, actor, trusted client IP, method/path, status and
+  latency. Unhandled server errors log a redacted, bounded traceback; error pages and responses
+  carry the matching `X-Request-ID`.
+- **Append-only admin audit (`data/admin_audit.jsonl`, `admin_audit.py`):** records task deletions
+  (before `job_events` is removed), source-file removal, mapping remembers and learning profile/
+  alias create/toggle/keep mutations.
+- **File permissions / rotation:** `config.append_jsonl` forces JSONL log/audit files to `0600`;
+  the example logrotate template now points at `/root/Dumm-E`; `.env.example` documents `WEB_LOG`,
+  `WEB_LOG_MAX_BYTES` and `ADMIN_AUDIT`.
+- **Tests (+15: 1332 → 1347):** `test_web_log.py`, `test_admin_audit.py`, `test_web_hardening.py`
+  (auth/CSRF/500/mutation request-id correlation, redaction, owner-only permissions, admin audit
+  deletion/learning events).
+
+## 3.7.0 — 2026-12-18
+
+### Dashboard UI and task workflow
+
+- **Topbar/nav refresh:** the logout control is a styled account button matching the theme;
+  Queue → **Dashboard** (canonical `/dashboard`, `/queue` still resolves), Upload → **Upload a
+  Deck**, Jobs → **Rate Activation Tasks** in the dashboard table and task headings.
+- **Breadcrumb + dedicated pages:** task pages share
+  **Dashboard › Task #N › Inputs › Mapping › Review › Schedule**, with every workflow step always
+  visible and its own page (locked explanation when not applicable); the 10-step progress pills
+  were removed and Preview/Diff/Files/History became secondary reference tabs.
+- **Upload prefills:** billing cycle defaults to `12/6` and follows the chosen trunk's active-deck
+  `billing_cycle` (stored locally by `directory.sync_trunks`); a filename date is prefilled as a
+  `filename_hint` and a different/unparseable date inside the file stops processing as
+  `needs_input` until the operator confirms it on Inputs.
+- **Delete/discard:** local-only deletion for safe states (`draft`, `needs_input`,
+  `ready_for_review`, `failed`, `rolled_back`) via a dashboard action, a `/jobs/{id}/delete`
+  confirmation page and the Inputs card; `received`/`approved`/`uploaded`/`scheduled`/`active` and
+  tasks with active work are blocked. Switch decks are never deleted from this action. Source files
+  can be removed individually from editable tasks on Inputs.
+
+### Global learning engine
+
+- **Migration `006_global_learning.sql`:** adds `global_column_alias` (backfilled from active
+  carrier profiles) and `jobs.effective_date_source`.
+- **Global column aliases:** remembered column names are searched across all trunks/carriers, with
+  fallback job mapping → carrier profile → global profile/aliases → built-in aliases. Rate-scale
+  and currency transformations remain carrier-scoped in `header_profile` and are never reused
+  globally. Remember works for carrier-less trunks too; the Learning page manages global aliases.
+
+### Tests (+28: 1304 → 1332)
+
+- New `test_directory.py`; filename-date, provenance/mismatch, upload prefill, delete/remove-file,
+  breadcrumb/nav and global learning tests across the existing suites.
+
+## 3.6.0 — 2026-12-18
+
+### Security and live-data safety
+
+- **Login throttle identity:** `_client_ip` now trusts nginx's `X-Real-IP` and the right-most
+  `X-Forwarded-For` entry (never the client-supplied left-most entry), so rotating the forwarded
+  header can no longer reset the throttle bucket.
+- **Fail-closed dashboard secret:** `create_app()` raises when `WEB_SECRET_KEY` is blank instead of
+  falling back to a known development key that could forge an admin session cookie.
+- **Partial-resume guard:** when a dashboard publish resumes an existing deck, a non-empty deck
+  whose row count differs from the converted rows (or cannot be read) moves to `needs_input`
+  instead of re-uploading into it and duplicating prefixes.
+- **Single-instance worker:** new `worker_lock.py` holds `data/worker.lock` (OS-released advisory
+  lock) so a second `--worker` exits 2 instead of racing the first over commands/assignments.
+
+### Robustness, tooling and docs
+
+- `portal.get_deck_rows` records an `export_deck_rows_fallback` timing event with the reason when
+  the async export path falls back to paced pagination.
+- Failed upload-job creation removes archive files that no `job_files` row references.
+- `requirements.txt` pins the tested versions (numpy per Python version); CI adds Python 3.14;
+  ruff now checks the full Pyflakes `F` set and unused imports/variables were cleaned up.
+- Docs: `AGENTS.md` records the dashboard/continuous-worker owner decision and the portal base-URL
+  rule; `install.sh` wording fixed; `IMPLEMENTATION_STATUS.md` "what's next" trimmed to open items.
+
+### Tests (+39: 1265 → 1304)
+
+- New `test_worker_lock.py`, `test_csvsafe.py`, `test_approvals.py`, `test_panel.py`,
+  `test_scheduling.py`; security/resume/fallback/cleanup regressions added to
+  `test_web_security`, `test_web_shell`, `test_job_publisher`, `test_daemon`, `test_portal`,
+  `test_uploads`, `test_web_d1`.
+
 ## 3.5.0 — 2026-12-16
 
 ### ZIP extraction and dashboard merge

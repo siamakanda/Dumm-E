@@ -65,6 +65,19 @@ def test_resume_does_nothing_when_the_switch_has_no_such_deck():
     assert publish._resume_interrupted_create(portal, "BTCL TNT 11/14/2026") is None
 
 
+def test_owns_deck_matches_only_done_create_intents_with_that_id():
+    operations.record("create_deck", "Pending", status="pending", response={"id": 40})
+    operations.record("create_deck", "Done", status="done", response={"id": 42})
+    operations.record("create_deck", "Text id", status="done", response={"id": "43"})
+
+    assert operations.owns_deck(42) is True
+    assert operations.owns_deck("42") is True
+    assert operations.owns_deck(43) is True
+    assert operations.owns_deck(40) is False
+    assert operations.owns_deck(44) is False
+    assert operations.owns_deck("not-an-id") is False
+
+
 def test_reuse_or_create_skips_the_prompt_on_resume(monkeypatch):
     operations.record("create_deck", "BTCL TNT 11/14/2026", status="pending")
     portal = FakePortal(existing=42)

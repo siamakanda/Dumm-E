@@ -10,11 +10,68 @@
 {% endif %}
 
 <section class="card">
+  <h2>Global column aliases</h2>
+  <p class="muted">
+    Learned column names are searched across all trunks and carriers. Rate-scale and currency
+    transformations stay scoped to the carrier profile below.
+  </p>
+  {% if global_aliases %}
+    <div class="table-wrap">
+      <table class="data">
+        <caption>Learned column aliases (global &mdash; all trunks)</caption>
+        <thead>
+          <tr>
+            <th scope="col">Source header</th>
+            <th scope="col">Target</th>
+            <th scope="col">Source carrier</th>
+            <th scope="col">Confirmed</th>
+            <th scope="col">Source job</th>
+            <th scope="col">State</th>
+            <th scope="col">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for g in global_aliases %}
+            <tr>
+              <td class="mono">{{ g.source_header or g.source_norm }}</td>
+              <td class="mono">{{ g.target }}</td>
+              <td>{{ g.carrier_name or "—" }}</td>
+              <td>{{ g.confirmed_by }} &mdash; {{ g.confirmed_at | utc }}</td>
+              <td class="mono">
+                {% if g.source_job_id %}<a href="/jobs/{{ g.source_job_id }}">#{{ g.source_job_id }}</a>{% else %}—{% endif %}
+              </td>
+              <td>
+                {{ "active" if g.active else "disabled" }}
+                {% if g.review_needed %}<span class="badge severity-warn">review needed</span>{% elif g.reviewed_by %}kept by {{ g.reviewed_by }}{% endif %}
+              </td>
+              <td>
+                <form method="post" action="/learning/global-alias/{{ g.id }}/toggle" class="inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit">{{ "Disable" if g.active else "Enable" }}</button>
+                </form>
+                {% if g.review_needed %}
+                  <form method="post" action="/learning/global-alias/{{ g.id }}/keep" class="inline">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit">Keep</button>
+                  </form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">No learned global column aliases yet. Save a mapping with "Remember" to learn one.</p>
+  {% endif %}
+</section>
+
+<section class="card">
   <h2>Header profiles</h2>
   {% if profiles %}
     <div class="table-wrap">
       <table class="data">
-        <caption>Learned column mappings (scoped to a carrier)</caption>
+        <caption>Learned column mappings with carrier-scoped transforms</caption>
         <thead>
           <tr>
             <th scope="col">Carrier</th>

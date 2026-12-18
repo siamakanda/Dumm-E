@@ -4,6 +4,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
+import assignments
 import config
 import db
 import job_publisher
@@ -32,6 +33,9 @@ class FakePortal:
         self.uploads = []
         self.rows = {}
         self.next_id = 501
+        self.trunk = {"id": 87, "name": "BTCL TNT TRUNK", "rate_deck_id": 203}
+        self.assigned = []
+        self.deleted = []
 
     def find_deck_id(self, name):
         return self.existing
@@ -63,7 +67,23 @@ class FakePortal:
         return self.rows.get(deck_id, 0)
 
     def get_deck(self, deck_id):
-        return {"id": deck_id, "enabled": True, "rate_count": self.get_deck_row_count(deck_id)}
+        return {"id": deck_id, "enabled": True, "assigned_count": 0,
+                "rate_count": self.get_deck_row_count(deck_id)}
+
+    def get_trunk(self, trunk_id):
+        return dict(self.trunk)
+
+    def assign_rate_deck(self, trunk_id, deck_id, *, inbound=False):
+        self.assigned.append((trunk_id, deck_id))
+        self.trunk["rate_deck_id"] = deck_id
+        return {"id": trunk_id, "rate_deck_id": deck_id}
+
+    def list_trunks(self):
+        return [dict(self.trunk)]
+
+    def delete_rate_deck(self, deck_id):
+        self.deleted.append(deck_id)
+        return True
 
 
 def _seed(db_path=None):
@@ -223,6 +243,108 @@ def test_resume_from_pending_intent_with_empty_deck_uploads_into_it(tmp_path):
     assert status == "uploaded"
     assert portal.created == []
     assert len(portal.uploads) == 1 and portal.uploads[0][0] == 501
+
+
+def test_resume_with_a_partial_deck_blocks_instead_of_duplicating_rows(tmp_path):
+    job_id = _approved_job(tmp_path)
+    jobs.update_job_fields(job_id, switch_deck_id=501)
+    portal = FakePortal(existing=501, row_count_override=1)
+
+    status = job_publisher.publish_job(portal, job_id)
+
+    assert status == "needs_input"
+    assert portal.created == [] and portal.uploads == []
+    job = jobs.get_job(job_id)
+    assert job["status"] == "needs_input"
+    assert "1 rate(s)" in job["failure_reason"]
+    assert "2 were expected" in job["failure_reason"]
+    assert "duplicate" in job["failure_reason"]
+
+
+def test_resume_from_pending_intent_with_partial_deck_blocks_the_retry(tmp_path):
+    """The first upload landed one file, the retry must not re-import the other on top."""
+    job_id = _approved_job(tmp_path)
+    operations.record("create_deck", "BTCL TNT 2027-01-01", status="pending",
+                      request={"name": "BTCL TNT 2027-01-01", "lrn_billing": True,
+                               "job_id": job_id})
+    portal = FakePortal(existing=501, row_count_override=1)
+
+    status = job_publisher.publish_job(portal, job_id)
+
+    assert status == "needs_input"
+    assert portal.created == [] and portal.uploads == []
+
+
+def test_resume_with_unreadable_row_count_blocks(tmp_path):
+    job_id = _approved_job(tmp_path)
+    jobs.update_job_fields(job_id, switch_deck_id=501)
+
+    class NoRowCountPortal(FakePortal):
+        get_deck_row_count = None
+        get_deck = None
+
+    portal = NoRowCountPortal(existing=501)
+
+    status = job_publisher.publish_job(portal, job_id)
+
+    assert status == "needs_input"
+    assert portal.uploads == []
+    assert "row count cannot be read" in jobs.get_job(job_id)["failure_reason"]
+
+
+def test_immediate_activation_blanks_rows_and_activates_in_one_step(tmp_path):
+    job_id = _approved_job(tmp_path)
+    jobs.update_job_fields(job_id, activate_now=1)
+    portal = FakePortal()
+
+    status = job_publisher.publish_job(portal, job_id, now="2026-12-15T12:00:00Z")
+
+    assert status == "active"
+    job = jobs.get_job(job_id)
+    assert job["status"] == "active"
+    assert job["switch_deck_id"] == 501
+    assert job["previous_deck_id"] == 203
+    assert portal.trunk["rate_deck_id"] == 501
+    assert portal.assigned == [(87, 501)]
+    converted = next(f for f in jobs.list_files(job_id) if f["role"] == "converted")
+    lines = pathlib.Path(converted["path"]).read_text(encoding="utf-8").splitlines()
+    assert lines[0].endswith("effective_date")
+    assert len(lines) == 3
+    assert all(line.endswith(",") for line in lines[1:])
+    assert "2027-01-01" not in "\n".join(lines)
+    rows = [row for row in assignments.list_all() if row.get("job_id") == job_id]
+    assert rows and rows[-1]["status"] == assignments.DONE
+    actions = [event["action"] for event in jobs.events_for(job_id)]
+    assert "activation_immediate" in actions and "activated" in actions
+
+
+def test_normal_approval_keeps_effective_dates_and_does_not_activate(tmp_path):
+    job_id = _approved_job(tmp_path)
+    portal = FakePortal()
+
+    status = job_publisher.publish_job(portal, job_id, now="2026-12-15T12:00:00Z")
+
+    assert status == "uploaded"
+    assert jobs.get_job(job_id)["status"] == "uploaded"
+    assert portal.assigned == []
+    converted = next(f for f in jobs.list_files(job_id) if f["role"] == "converted")
+    assert "2027-01-01" in pathlib.Path(converted["path"]).read_text(encoding="utf-8")
+
+
+def test_immediate_activation_is_blocked_if_another_schedule_is_pending(tmp_path):
+    job_id = _approved_job(tmp_path)
+    jobs.update_job_fields(job_id, activate_now=1)
+    assignments.schedule(deck_id=999, deck_name="Other", trunk_id=87,
+                         trunk_name="BTCL TNT TRUNK", run_at="2026-12-16T00:00:00Z")
+    portal = FakePortal()
+
+    status = job_publisher.publish_job(portal, job_id, now="2026-12-15T12:00:00Z")
+
+    assert status == "uploaded"
+    assert jobs.get_job(job_id)["status"] == "uploaded"
+    assert portal.assigned == []
+    actions = [event["action"] for event in jobs.events_for(job_id)]
+    assert "activation_immediate_blocked" in actions
 
 
 def test_non_approved_jobs_are_left_alone(tmp_path):

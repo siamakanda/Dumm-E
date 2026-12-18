@@ -9,8 +9,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import config
 import datetime as dt
 
-from dates import (DATE_FORMATS, display_local, display_utc, format_carrier_date,
-                   local_now_text, require_time, to_date, to_iso, to_local_instant)
+from dates import (DATE_FORMATS, date_from_filename, display_local, display_utc,
+                   format_carrier_date, local_now_text, require_time, to_date, to_iso,
+                   to_local_instant)
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -152,3 +153,20 @@ def test_display_utc_labels_the_zone():
 
 def test_local_now_text_looks_like_a_clock_time():
     assert len(local_now_text()) == 5 and ":" in local_now_text()
+
+
+# --- filename date hints ----------------------------------------------------
+
+@pytest.mark.parametrize("name,expected", [
+    ("Fractel-2026-11-01-CVDeluxe-Domestic.csv", "2026-11-01"),
+    ("BLC_Platinum_Plus_Q3_2026_11_02.csv", "2026-11-02"),
+    ("RATES-CONVO_2020_NPANXX_12_6-2026-11-01.csv", "2026-11-01"),
+    ("ANI_10_28_2026_rates.csv", "2026-10-28"),
+    ("/tmp/uploads/rates_11-1-2026.csv", "2026-11-01"),
+    ("deck.csv", None),
+    ("rates_13_40_2026.csv", None),
+    ("rates_2026-02-30.csv", None),
+    ("Custom_122326.csv", None),
+])
+def test_date_from_filename_only_trusts_clear_valid_dates(name, expected):
+    assert date_from_filename(name) == expected

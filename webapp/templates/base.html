@@ -7,9 +7,9 @@
   <meta name="csrf-token" content="{{ csrf_token }}">
   <meta name="htmx-config" content='{"includeIndicatorStyles": false}'>
   <title>{% block title %}Dumm-E{% endblock %}</title>
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
   <script src="/static/htmx.min.js" defer></script>
-  <script src="/static/app.js" defer></script>
+  <script src="/static/app.js?v={{ asset_version }}" defer></script>
 </head>
 <body hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
   <div id="top-progress" class="top-progress" role="progressbar" aria-label="Loading" aria-hidden="true"></div>
@@ -19,8 +19,8 @@
     <a class="brand" href="/system">Dumm-E</a>
     {% if user %}
       <nav class="nav" aria-label="Main">
-        <a href="/queue" {% if request.url.path.startswith('/queue') %}aria-current="page"{% endif %}>Queue</a>
-        <a href="/upload" {% if request.url.path.startswith('/upload') %}aria-current="page"{% endif %}>Upload</a>
+        <a href="/dashboard" {% if request.url.path.startswith('/dashboard') or request.url.path.startswith('/queue') %}aria-current="page"{% endif %}>Dashboard</a>
+        <a href="/upload" {% if request.url.path.startswith('/upload') %}aria-current="page"{% endif %}>Upload a Deck</a>
         <a href="/trunks" {% if request.url.path.startswith('/trunks') %}aria-current="page"{% endif %}>Trunks</a>
         <a href="/learning" {% if request.url.path.startswith('/learning') %}aria-current="page"{% endif %}>Learning</a>
         <a href="/audit" {% if request.url.path.startswith('/audit') %}aria-current="page"{% endif %}>Audit</a>
@@ -34,7 +34,9 @@
         {% endif %}
         <form method="post" action="/logout" class="logout">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit" class="linklike">Log out ({{ user }})</button>
+          <button type="submit" class="account-button" aria-label="Log out {{ user }}">
+            Log out <span class="account-user">{{ user }}</span>
+          </button>
         </form>
       </div>
     {% endif %}

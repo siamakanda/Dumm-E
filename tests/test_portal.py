@@ -7,6 +7,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import config
+import timing
 from portal import Portal
 
 
@@ -671,6 +672,32 @@ def test_get_deck_rows_falls_back_to_pagination_when_export_fails(monkeypatch):
     assert calls[0][1].endswith("/rates/export")
     assert len(rows) == size + 1
     assert any(path == "rate-decks/203/rates" for _, path, _ in calls)
+
+
+def test_get_deck_rows_records_why_export_fell_back_to_pagination(monkeypatch):
+    monkeypatch.setattr(config, "RATES_EXPORT_ENABLED", True)
+    recorded = []
+    monkeypatch.setattr(
+        timing, "record", lambda name, ms, **kw: recorded.append((name, kw)))
+    portal = Portal()
+
+    def fake_request(method, path, **kwargs):
+        if path.endswith("/rates/export"):
+            return _ExportResponse(404, {"detail": "not found"})
+        return _Response({"rates": [], "money": True})
+
+    monkeypatch.setattr(portal, "_request", fake_request)
+    try:
+        rows = portal.get_deck_rows(203)
+    finally:
+        portal.session.close()
+
+    assert rows == []
+    fallbacks = [kw for name, kw in recorded if name == "export_deck_rows_fallback"]
+    assert len(fallbacks) == 1
+    assert fallbacks[0]["deck_id"] == 203
+    assert fallbacks[0]["scope"] == "portal"
+    assert "404" in fallbacks[0]["error"]
 
 
 def test_get_deck_rows_uses_the_raised_diff_cap(monkeypatch):

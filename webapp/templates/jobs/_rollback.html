@@ -4,7 +4,10 @@
     This will restore deck
     <strong>{{ ("#" ~ job.previous_deck_id) if job.previous_deck_id is not none else "none" }}</strong>
     on trunk <strong>{{ trunk.name if trunk else job.trunk_id }}</strong>
-    and move the job to <span class="mono">rolled_back</span>.
+    and move the job to <span class="mono">rolled_back</span>. After the trunk read-back confirms
+    the restore, the worker deletes the rolled-back deck only when Dumm-E created it and no other
+    trunk (outbound or inbound) still references it; otherwise it keeps the deck and records a
+    warning.
   </p>
   {% if rollback_pending %}
     <p class="muted">

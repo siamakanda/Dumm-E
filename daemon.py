@@ -12,10 +12,12 @@ import signal
 import threading
 import time
 
+import admin_audit
 import assignments
 import commands
 import config
 import db
+import deck_ownership
 import diff_runner
 import directory
 import health
@@ -24,10 +26,12 @@ import job_runner
 import jobs
 import notify
 import timing
+import uploads
 import worker
 import worker_log
 from portal import Portal
 from ui import console
+from worker_lock import WorkerLock
 
 
 class PortalSession:
@@ -60,7 +64,7 @@ class PortalSession:
 
     def close(self) -> None:
         with self._lock:
-            cm, portal = self._cm, self._portal
+            cm = self._cm
             self._cm = None
             self._portal = None
         if cm is not None:
@@ -252,6 +256,10 @@ def cleanup_stale_worker_state(now: str | None = None) -> dict:
     """Clear progress marks left by a killed worker and reclaim its running commands."""
     stamp = now or db.now_utc()
     cleared = jobs.clear_in_progress_marks()
+    try:
+        deck_ownership.backfill_from_operations()
+    except Exception:  # noqa: BLE001 - ownership backfill must never block worker startup
+        pass
     conn = db.connect()
     try:
         reclaimed = commands.reclaim_stale(stamp, stale_after_minutes=0, conn=conn)
@@ -426,6 +434,20 @@ def _execute_command(portal, cmd: dict, now: str) -> dict:
             commands.finish(cmd["id"], commands.DONE, result=result, now=now)
             return {"id": cmd["id"], "kind": kind, "status": commands.DONE,
                     "result": result}
+        if kind == "discard_task":
+            try:
+                result = _discard_task(portal, payload, cmd, now)
+            except Exception as exc:
+                notify.send(
+                    "task_discard_failed",
+                    f"Discard failed for task #{payload.get('job_id') or cmd.get('job_id')}: "
+                    f"{exc}",
+                    job_id=payload.get("job_id") or cmd.get("job_id"),
+                    details={"error": str(exc)})
+                raise
+            commands.finish(cmd["id"], commands.DONE, result=result, now=now)
+            return {"id": cmd["id"], "kind": kind, "job_id": payload.get("job_id"),
+                    "status": commands.DONE, "result": result}
         if kind == "rollback":
             if payload.get("job_id") is not None:
                 job_id = int(payload["job_id"])
@@ -444,7 +466,11 @@ def _execute_command(portal, cmd: dict, now: str) -> dict:
                         job_id, "rolled_back", action="rolled_back",
                         actor=cmd.get("requested_by") or "operator",
                         details={"reason": payload.get("reason"),
-                                 "restored_deck_id": outcome.get("restored_deck_id")})
+                                 "deck_id": outcome.get("deck_id"),
+                                 "restored_deck_id": outcome.get("restored_deck_id"),
+                                 "deck_deleted": outcome.get("deck_deleted"),
+                                 "deck_delete_skipped": outcome.get("deck_delete_skipped"),
+                                 "deck_delete_error": outcome.get("deck_delete_error")})
                     outcome["job_status"] = "rolled_back"
                 commands.finish(cmd["id"], commands.DONE if ok else commands.FAILED,
                                 result=outcome, now=now)
@@ -469,6 +495,69 @@ def _execute_command(portal, cmd: dict, now: str) -> dict:
             pass
         return {"id": cmd["id"], "kind": kind, "status": commands.FAILED,
                 "result": failure}
+
+
+def _discard_task(portal, payload: dict, cmd: dict, now: str) -> dict:
+    """Worker side of Discard task: remove unactivated deck safely then delete local task."""
+    job_id = payload.get("job_id") or cmd.get("job_id")
+    if job_id is None:
+        raise ValueError("discard_task needs job_id")
+    job_id = int(job_id)
+    job = jobs.get_job(job_id)
+    if job is None:
+        return {"job_id": job_id, "already_deleted": True}
+    if job["status"] not in jobs.DISCARDABLE_STATUSES:
+        raise ValueError(f"task {job_id} is {job['status']} and cannot be discarded")
+    running = [row for row in assignments.list_all()
+               if row.get("job_id") == job_id and row["status"] == assignments.RUNNING]
+    if running:
+        raise ValueError("an activation is running for this task - wait for it to finish or "
+                         "roll back first")
+    pending = [row for row in assignments.list_all()
+               if row.get("job_id") == job_id and row["status"] == assignments.PENDING]
+    for row in pending:
+        if not assignments.cancel(int(row["id"])):
+            raise ValueError("could not cancel the pending schedule for this task")
+    deck_id = job.get("switch_deck_id")
+    if deck_id is None:
+        deck_id = payload.get("deck_id")
+    if deck_id is not None:
+        deletion = worker._delete_rolled_back_deck(portal, int(deck_id))
+    else:
+        deletion = {"deck_deleted": False,
+                    "deck_delete_skipped": "no deck id recorded",
+                    "deck_delete_error": None}
+    if deletion.get("deck_delete_error"):
+        try:
+            jobs.log_event(job_id, "discard_failed", actor="system",
+                           details={"deck_id": deck_id,
+                                    "error": deletion["deck_delete_error"]},
+                           from_status=job["status"], to_status=job["status"])
+        except Exception:  # noqa: BLE001 - the failure is reported by the command
+            pass
+        raise RuntimeError(f"could not delete switch deck #{deck_id}: "
+                           f"{deletion['deck_delete_error']}")
+    files = jobs.delete_job_rows(job_id)
+    removed = uploads.cleanup_archived_files([item.get("path") for item in files])
+    actor = cmd.get("requested_by") or "operator"
+    admin_audit.emit(
+        "task_discarded", actor=actor, target_type="job", target_id=job_id,
+        job_id=job_id, from_status=job["status"], deck_id=deck_id,
+        deck_deleted=deletion.get("deck_deleted"),
+        deck_delete_skipped=deletion.get("deck_delete_skipped"),
+        archived_files=len(removed), files=len(files))
+    if deletion.get("deck_delete_skipped"):
+        notify.send(
+            "task_discard_warning",
+            f"Task #{job_id} discarded, but deck #{deck_id} was kept: "
+            f"{deletion['deck_delete_skipped']}",
+            job_id=job_id,
+            details={"deck_id": deck_id,
+                     "reason": deletion["deck_delete_skipped"]})
+    return {"job_id": job_id, "discarded": True, "deck_id": deck_id,
+            "deck_deleted": deletion.get("deck_deleted"),
+            "deck_delete_skipped": deletion.get("deck_delete_skipped"),
+            "deck_delete_error": deletion.get("deck_delete_error")}
 
 
 def _assignment_for_job(job: dict) -> int | None:
@@ -496,6 +585,10 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
                 stop=None, now_fn=None) -> int:
     """Tick until ``stop`` is set (default: SIGTERM/SIGINT). Logs only activity and errors."""
     seconds = config.WORKER_TICK_SECONDS if interval is None else interval
+    lock = WorkerLock(config.WORKER_LOCK)
+    if not lock.acquire():
+        console.error("another Dumm-E worker is already running (worker.lock is held)")
+        return 2
     stop_event = stop or threading.Event()
     restore = _install_signal_handlers(stop_event)
     main_session = PortalSession(portal_factory=portal_factory)
@@ -533,6 +626,7 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
         diff_session.close()
         if restore is not None:
             restore()
+        lock.release()
     return 0
 
 

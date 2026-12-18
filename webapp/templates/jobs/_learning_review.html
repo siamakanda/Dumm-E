@@ -1,6 +1,7 @@
 {% set profiles = learning_review.profiles %}
 {% set aliases = learning_review.aliases %}
-{% if profiles or aliases %}
+{% set global_aliases = learning_review.global_aliases or [] %}
+{% if profiles or aliases or global_aliases %}
 <section class="card" id="learning-review">
   <h2>Learned mapping review</h2>
   <p class="muted">
@@ -37,6 +38,31 @@
                 </form>
               {% endif %}
               <form method="post" action="/learning/profile/{{ p.id }}/toggle" class="inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="next" value="/jobs/{{ job.id }}">
+                <button type="submit" class="danger-button">Disable</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        {% for g in global_aliases %}
+          <tr>
+            <td>Global column alias</td>
+            <td class="mono">{{ g.summary or "—" }}</td>
+            <td>
+              {% if g.review_needed %}<span class="badge severity-warn">review needed</span>
+              {% elif g.reviewed_by %}kept by {{ g.reviewed_by }}
+              {% else %}active{% endif %}
+            </td>
+            <td>
+              {% if g.review_needed %}
+                <form method="post" action="/learning/global-alias/{{ g.id }}/keep" class="inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="/jobs/{{ job.id }}">
+                  <button type="submit">Keep</button>
+                </form>
+              {% endif %}
+              <form method="post" action="/learning/global-alias/{{ g.id }}/toggle" class="inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="next" value="/jobs/{{ job.id }}">
                 <button type="submit" class="danger-button">Disable</button>

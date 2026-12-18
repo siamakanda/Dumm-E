@@ -116,7 +116,7 @@ def test_wrong_credentials_are_rejected(client):
 def test_login_post_requires_a_csrf_token(client):
     assert client.post("/login", data={"username": "admin", "password": "s3cret"}).status_code == 403
 
-    page = client.get("/login")
+    client.get("/login")
     bad = client.post("/login", data={"username": "admin", "password": "s3cret",
                                       "csrf_token": "wrong"})
     assert bad.status_code == 403
@@ -149,6 +149,22 @@ def test_sixth_failed_login_is_throttled_and_the_window_expires(app, monkeypatch
     now[0] += 15 * 60 + 1
     good = {"username": "admin", "password": "s3cret", "csrf_token": token}
     assert client.post("/login", data=good).status_code == 303
+
+
+def test_rotating_the_client_forwarded_prefix_does_not_evade_the_throttle(app, monkeypatch):
+    """nginx appends the real peer, so only the right-most X-Forwarded-For entry is trusted."""
+    now = [1000.0]
+    monkeypatch.setattr(security.time, "monotonic", lambda: now[0])
+    client = TestClient(app, follow_redirects=False)
+    token = _token(client.get("/login").text)
+    bad = {"username": "admin", "password": "wrong", "csrf_token": token}
+
+    for index in range(5):
+        headers = {"X-Forwarded-For": f"10.0.0.{index}, 198.51.100.7"}
+        assert client.post("/login", data=bad, headers=headers).status_code == 401
+    spoofed = client.post(
+        "/login", data=bad, headers={"X-Forwarded-For": "10.0.0.99, 198.51.100.7"})
+    assert spoofed.status_code == 429
 
 
 # --- headers and escaping ---------------------------------------------------
@@ -222,6 +238,7 @@ def test_unknown_page_renders_an_error_page(client):
     assert response.status_code == 404
     assert "404" in response.text
     assert "Request ID" in response.text
+    assert "Back to Dashboard" in response.text
 
 
 def test_bad_csrf_renders_a_403_error_page(client):
@@ -232,3 +249,30 @@ def test_bad_csrf_renders_a_403_error_page(client):
     assert response.status_code == 403
     assert "403" in response.text
     assert "CSRF validation failed" in response.text
+
+
+def test_topbar_uses_styled_account_button_and_renamed_nav(client):
+    _login(client)
+
+    html = client.get("/dashboard").text
+
+    assert 'class="account-button"' in html
+    assert 'class="account-user">admin</span>' in html
+    assert '>Dashboard</a>' in html and '>Upload a Deck</a>' in html
+    assert '>Queue</a>' not in html and '>Upload</a>' not in html
+
+
+def test_login_throttle_tracks_x_real_ip_when_the_proxy_sets_it(app, monkeypatch):
+    now = [2000.0]
+    monkeypatch.setattr(security.time, "monotonic", lambda: now[0])
+    client = TestClient(app, follow_redirects=False)
+    token = _token(client.get("/login").text)
+    bad = {"username": "admin", "password": "wrong", "csrf_token": token}
+
+    for _ in range(5):
+        assert client.post("/login", data=bad,
+                           headers={"X-Real-IP": "203.0.113.5"}).status_code == 401
+    blocked = client.post("/login", data=bad, headers={"X-Real-IP": "203.0.113.5"})
+    other = client.post("/login", data=bad, headers={"X-Real-IP": "203.0.113.6"})
+    assert blocked.status_code == 429
+    assert other.status_code == 401

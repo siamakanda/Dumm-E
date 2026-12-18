@@ -6,5 +6,9 @@ Description=Dumm-E nightly SQLite backup
 
 [Service]
 Type=oneshot
-WorkingDirectory=/opt/Dumm-E
-ExecStart=/opt/Dumm-E/.venv/bin/python /opt/Dumm-E/dumm_e.py --backup-db
+WorkingDirectory=/root/Dumm-E
+UMask=0077
+ExecStart=/root/Dumm-E/.venv/bin/python /root/Dumm-E/dumm_e.py --backup-db
+ExecStart=/root/Dumm-E/.venv/bin/python /root/Dumm-E/dumm_e.py --verify-latest-backup
+StandardOutput=append:/root/Dumm-E/logs/backup.log
+StandardError=append:/root/Dumm-E/logs/backup.log

@@ -11,11 +11,18 @@
     <td>{{ job.effective_date or "—" }}</td>
     <td>{{ status_badge(job.status) }}</td>
     <td><a href="{{ next_action_href(job.id, job.status) }}">{{ next_action(job.status) }}</a></td>
+    <td>
+      {% if job.status in deletable_statuses %}
+        <a class="button-link danger-link" href="/jobs/{{ job.id }}/delete">Delete</a>
+      {% else %}
+        <span class="muted">&mdash;</span>
+      {% endif %}
+    </td>
   </tr>
 {% else %}
   <tr>
-    <td colspan="8" class="muted">
-      No jobs match. <a href="/upload">Upload a deck</a> or clear the filters.
+    <td colspan="9" class="muted">
+      No tasks match. <a href="/upload">Upload a Deck</a> or clear the filters.
     </td>
   </tr>
 {% endfor %}
