@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.13.0 — 2026-12-18
+
+### Self-test, retention ledger integration and durable backups
+
+- **`--self-test` (`self_test.py`):** end-to-end scratch deck round trip restricted to exactly one
+  `BTCL TNT TRUNK` trunk: creates a uniquely named scratch deck, uploads/verifies two template
+  rows, activates and reads the trunk back, restores the previous deck with verification, and
+  deletes the scratch deck. Failure cleanup restores the trunk and deletes the deck where safe,
+  reporting any kept deck/cleanup issue; cli dispatch is non-interactive.
+- **Deck retention uses the ownership ledger:** `deck_retention.load_created_decks` merges
+  `owned_decks` (plus job trunk hints); successful `apply_deck_prune` deletion calls
+  `deck_ownership.forget`.
+- **Backup durability:** `backup.backup_audit_files` archives existing JSONL audit/operations logs
+  (including rotated segments) into `dumm_e-audit-*.tar.gz` with owner-only mode and rotation;
+  `--backup-db` writes it beside the DB snapshot and reports it.
+- **Log retention:** `WEB_LOG_ROTATIONS` and `ADMIN_AUDIT_ROTATIONS` (default 3) keep multiple
+  numbered rotated segments; `records()`/`tail()` and the audit pages read all segments.
+- **Tests (+11: 1380 → 1391):** self-test happy/refusal/cleanup/CLI cases, retention ownership
+  integration, audit-file backup archive/rotation/CLI, multi-segment admin audit rotation.
+
 ## 3.12.0 — 2026-12-18
 
 ### Discard failure UX, durable deck ownership, audit/backup durability

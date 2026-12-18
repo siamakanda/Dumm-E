@@ -15,6 +15,7 @@ from pathlib import Path
 
 import config
 import db
+import deck_ownership
 import directory
 
 _NON_TERMINAL_JOB_STATUSES = (
@@ -53,15 +54,39 @@ def load_created_decks(*, path: str | Path | None = None,
         rows = active.execute(
             "SELECT id, trunk_id, switch_deck_id, requested_deck_name, created_at"
             " FROM jobs WHERE switch_deck_id IS NOT NULL").fetchall()
+        try:
+            owned_rows = active.execute(
+                "SELECT deck_id, name, job_id, created_at FROM owned_decks").fetchall()
+        except sqlite3.OperationalError:
+            owned_rows = []
     finally:
         if owned:
             active.close()
+    job_trunk = {int(row[0]): row[1] for row in rows}
     for row in rows:
         deck_id = int(row[2])
         entry = entries.setdefault(deck_id, {"id": deck_id})
         entry.setdefault("trunk_id", row[1])
         entry.setdefault("name", row[3] or "")
         entry.setdefault("created_at", row[4])
+    for row in owned_rows:
+        try:
+            deck_id = int(row[0])
+        except (TypeError, ValueError):
+            continue
+        entry = entries.setdefault(deck_id, {"id": deck_id})
+        if row[1] is not None:
+            entry.setdefault("name", row[1])
+        entry.setdefault("name", "")
+        if row[3]:
+            entry.setdefault("created_at", row[3])
+        try:
+            job_id = int(row[2]) if row[2] is not None else None
+        except (TypeError, ValueError):
+            job_id = None
+        if (job_id is not None and job_id in job_trunk
+                and entry.get("trunk_id") is None):
+            entry["trunk_id"] = job_trunk[job_id]
     return entries
 
 
@@ -229,6 +254,7 @@ def apply_deck_prune(portal, plan: dict) -> dict:
                            "error": str(exc)})
             continue
         if ok:
+            deck_ownership.forget(deck_id)
             deleted.append(item)
         else:
             errors.append({"deck_id": deck_id, "name": item.get("name"),

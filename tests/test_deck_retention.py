@@ -9,6 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import assignments
 import config
 import db
+import deck_ownership
 import deck_retention
 import jobs
 import retention
@@ -113,6 +114,31 @@ def test_apply_refuses_a_deck_that_became_assigned_after_plan():
     assert result["deleted"] == []
     assert result["refused"][0]["deck_id"] == 11
     assert portal.deleted == []
+
+
+def test_plan_uses_owned_deck_ledger_and_forgets_deleted_decks():
+    _seed_trunks()
+    conn = db.connect()
+    try:
+        with conn:
+            for index, deck_id in enumerate(range(40, 46)):
+                conn.execute(
+                    "INSERT INTO owned_decks (deck_id, name, job_id, source, created_at)"
+                    " VALUES (?, ?, NULL, 'dashboard', ?)",
+                    (deck_id, f"BTCL TNT 12/{10 + index:02d}/2026",
+                     f"2026-12-15T1{index}:00:00Z"))
+    finally:
+        conn.close()
+    portal = FakePortal(list(range(40, 46)))
+
+    plan = deck_retention.plan_deck_prune(portal)
+
+    assert [item["deck_id"] for item in plan["delete"]] == [40, 41]
+    result = deck_retention.apply_deck_prune(portal, plan)
+    assert [item["deck_id"] for item in result["deleted"]] == [40, 41]
+    assert portal.deleted == [40, 41]
+    assert deck_ownership.is_owned(40) is False
+    assert deck_ownership.is_owned(45) is True
 
 
 def test_local_deck_cleanup_keeps_newest_four_and_active_jobs():

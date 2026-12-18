@@ -438,3 +438,11 @@ answers to `DASHBOARD_PLAN.md` §12.
 - `--verify-latest-backup` plus `backup_failed` notifications; backup service runs backfill/verify
   with production paths and `UMask=0077`.
 - **Tests:** 1380 passing.
+
+## 3.13.0 — self-test, retention/ownership and backup durability (2026-12-18)
+- `--self-test` scratch-deck create/upload/activate/restore/delete cycle restricted to
+  `BTCL TNT TRUNK`, with safe cleanup reporting.
+- `deck_retention` merges the `owned_decks` ledger and forgets deleted decks; `--backup-db` also
+  archives JSONL audit/operations logs (including rotated segments) and log rotation keeps
+  multiple numbered segments (`WEB_LOG_ROTATIONS`/`ADMIN_AUDIT_ROTATIONS`).
+- **Tests:** 1391 passing.

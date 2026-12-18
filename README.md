@@ -79,7 +79,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.12.0 ─────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.13.0 ─────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -194,6 +194,8 @@ Run with no arguments (or with only flags) and it uses the `inbox\` drop folder.
 | `--timing-report` | summarize `logs/timings.jsonl` (count/avg/p95/max/total per operation) |
 | `--check-portal` | read-only portal API contract probe (metadata/deck reads; optional `--trunk` filter) |
 | `--check-portal-export` | with `--check-portal`, also verify active-deck rows via the export path |
+| `--self-test` | end-to-end scratch deck round trip on **BTCL TNT TRUNK only**, restores the previous deck and deletes the scratch deck |
+| `--verify-latest-backup` | verify the newest snapshot in `data/backups/` |
 | `--test-worker` | self-check the worker (scheduler, schedule, queue, login) and exit |
 | `--list-assignments` | show scheduled assignments and exit |
 | `--cancel-assignment ID` | cancel a pending assignment by id and exit |
@@ -544,7 +546,11 @@ pages poll and return to the dashboard with a discarded notice once the worker r
 It runs as its own process on `127.0.0.1` behind nginx/TLS. Deploy/restart with `./deploy.sh`
 (restarts `dumm-e-web` and `dumm-e-worker`, waits for `/healthz`, and runs `--status`); the example
 systemd units in `deploy/` target `/root/Dumm-E` with `UMask=0077`, and the nginx template sets
-HSTS.
+HSTS. After deployment, `python dumm_e.py --self-test` runs a scratch deck create → upload → verify →
+activate → restore previous deck → delete cycle on **BTCL TNT TRUNK only** (refusing any other
+trunk) and cleans up after itself; nightly backup writes the DB snapshot plus a
+`dumm_e-audit-*.tar.gz` archive of the JSONL audit/operations logs (rotated `.1..N` segments) and
+verifies the newest backup.
 
 #### Operator guide (upload → approve → schedule → rollback)
 
@@ -772,6 +778,7 @@ worker_log.py   structured JSONL worker events (logs/worker.jsonl) + system-page
 web_log.py      structured web/security events (logs/web.jsonl), request IDs, redacted errors
 admin_audit.py  append-only admin audit JSONL (task deletions, learning changes)
 timing.py       JSONL timing telemetry + summarize() for /system and --timing-report
+self_test.py    --self-test end-to-end scratch deck round trip on BTCL TNT TRUNK only
 deck_retention.py  Dumm-E-owned switch deck retention (assigned + newest 4/trunk, dry-run safe)
 retention.py    archive cleanup (unreferenced old files + local per-trunk deck pruning)
 jobs.py         job state machine + audit events

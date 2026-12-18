@@ -145,6 +145,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.check_portal:
         return _check_portal(trunk=args.trunk, include_export=args.check_portal_export)
 
+    if args.self_test:
+        return _self_test()
+
     if args.tray:
         from tray import run as run_tray
 
@@ -194,12 +197,15 @@ def _backup_db() -> int:
 
     try:
         path = backup.backup_database()
+        audit_path = backup.backup_audit_files()
     except (OSError, ValueError, sqlite3.Error) as exc:
         notify.send("backup_failed", f"Database backup failed: {exc}",
                     details={"error": str(exc)})
         console.error(str(exc))
         return 2
     print(f"backup written: {path}")
+    if audit_path is not None:
+        print(f"audit backup written: {audit_path}")
     return 0
 
 
@@ -325,6 +331,26 @@ def _prune_decks(*, apply: bool) -> int:
     return 1 if (switch_result.get("errors") or local_result.get("errors")) else 0
 
 
+def _self_test() -> int:
+    """End-to-end scratch-deck round trip on the test trunk only; cleans up after itself."""
+    import self_test
+
+    try:
+        with Portal() as portal:
+            steps = self_test.run_self_test(portal)
+    except (self_test.SelfTestError, ValueError, RuntimeError, OSError,
+            sqlite3.Error, requests.RequestException) as exc:
+        console.error(f"self-test failed: {console.reason(exc)}")
+        return 2
+    console.section("Self-test")
+    console.field("Trunk", self_test.TEST_TRUNK_NAME)
+    for item in steps:
+        detail = f" {console.dim(item['detail'])}" if item.get("detail") else ""
+        console.ok(f"{item['step']}{detail}")
+    console.field("Result", console.green("done - scratch deck deleted and previous deck restored"))
+    return 0
+
+
 def _check_portal(*, trunk: str | None = None, include_export: bool = False) -> int:
     """Read-only portal API contract probe (optionally verify deck row export)."""
     import portal_contract
@@ -384,7 +410,7 @@ def _is_interactive_conversion(args: argparse.Namespace) -> bool:
                     args.backup_db, args.verify_backup, args.verify_latest_backup,
                     args.restore_db, args.cleanup_archive,
                     args.prune_decks, args.timing_report, args.check_portal,
-                    args.check_portal_export, args.yes, args.force))
+                    args.check_portal_export, args.self_test, args.yes, args.force))
 
 
 def _paint_setup() -> None:
@@ -1412,6 +1438,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="read-only portal API contract probe (metadata/deck; no writes)")
     parser.add_argument("--check-portal-export", action="store_true",
                         help="with --check-portal, also fetch active-deck rows via the export path")
+    parser.add_argument("--self-test", action="store_true",
+                        help="end-to-end scratch deck round trip on BTCL TNT TRUNK only, then cleanup")
     parser.add_argument("--menu", action="store_true",
                         help="show the interactive control panel")
     parser.add_argument("--install-scheduler", action="store_true",

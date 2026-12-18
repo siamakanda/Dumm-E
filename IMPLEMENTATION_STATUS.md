@@ -4,9 +4,9 @@ Living record of what is built, what is verified, what is left, and what could c
 Companion to `AGENTS.md` (the product spec) and `ARCHITECTURE.md` (how the modules fit).
 
 > Release-by-release entries are kept for history; where older ones conflict with a later release,
-> the latest section (currently §2.39, 3.12.0) is authoritative.
+> the latest section (currently §2.40, 3.13.0) is authoritative.
 
-**Last updated:** 2026-12-18 · branch `main` · version `3.12.0` · **1380 tests passing**
+**Last updated:** 2026-12-18 · branch `main` · version `3.13.0` · **1391 tests passing**
 
 ---
 
@@ -18,8 +18,8 @@ headless Linux server, with the same code and the same commands.
 
 | | |
 |---|---|
-| Application | 16,374 lines across 71 Python files (+ webapp/ templates & static) |
-| Tests | 18,904 lines, 1380 tests, ~110 s |
+| Application | 16,679 lines across 72 Python files (+ webapp/ templates & static) |
+| Tests | 19,166 lines, 1391 tests, ~110 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -242,8 +242,9 @@ and 3.5.0 ZIP extraction/merge adds 3 more (→ 1265), 3.6.0 security/data-safet
 39 more (→ 1304), 3.7.0 dashboard UI/global learning adds 28 more (→ 1332), 3.8.0
 web/security logging adds 15 more (→ 1347), 3.9.0 immediate activation/rollback deck
 deletion adds 11 more (→ 1358), 3.10.0 uploaded/scheduled discard adds 4 more (→ 1362), and
-3.11.0 deploy/audit/polling hardening adds 8 more (→ 1370), and 3.12.0 discard failure/ownership/
-backup durability adds 10 more (→ 1380).
+3.11.0 deploy/audit/polling hardening adds 8 more (→ 1370), 3.12.0 discard failure/ownership/
+backup durability adds 10 more (→ 1380), and 3.13.0 self-test/retention/backup durability adds
+11 more (→ 1391).
 
 **Live verification (2026-12-14, read-only):** against **BTCL TNT TRUNK** (id 87), active deck #250
 `BTCL TNT 12/13/2026` (29,479 rates). `get_deck_rows` returned all 29,479 rows in ~43 s with money
@@ -863,6 +864,22 @@ Notes: `docs/DASHBOARD_NOTES.md`.
 - **Tests (+10: 1370 → 1380):** ownership ledger/backfill, discard failure refresh/UI, security
   audit view/CSV, backup verify/notifications, rotated audit, backup deploy template.
 
+### 2.40 Self-test, retention ledger integration and backup durability 3.13.0 (2026-12-18)
+
+- **`--self-test`:** `self_test.py` refuses any trunk except exactly `BTCL TNT TRUNK`; scratch
+  deck create → upload/verify 2 rows → activate/read-back → restore previous/read-back → delete;
+  failure cleanup restores/deletes where safe and reports any kept deck; `dumm_e._self_test`
+  prints steps and returns 2 on failure.
+- **Retention:** `deck_retention.load_created_decks` merges `owned_decks`; applied deletions call
+  `deck_ownership.forget`.
+- **Audit-artifact backups:** `backup.backup_audit_files` archives JSONL audit/operations files
+  and rotated segments to `dumm_e-audit-*.tar.gz` (0600, rotated); `--backup-db` writes it and
+  prints the path.
+- **Multi-segment log rotation:** `WEB_LOG_ROTATIONS` / `ADMIN_AUDIT_ROTATIONS` (default 3);
+  `records()`/`tail()` include all numbered segments.
+- **Tests (+11: 1380 → 1391):** self-test happy/refusal/failure cleanup/CLI, retention ledger
+  ownership, audit archive backup/CLI, multi-segment admin audit rotation.
+
 ## 3. What is left
 
 ### 3.1 Known gaps, in priority order
@@ -951,8 +968,8 @@ partial-resume, worker-lock, dependency-pinning and lint hardening. Remaining id
 ## 5. How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 1380 passed
-python dumm_e.py --version           # Dumm-E CLI 3.12.0
+python -m pytest -q                  # 1391 passed
+python dumm_e.py --version           # Dumm-E CLI 3.13.0
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
 python dumm_e.py --backup-db         # verified SQLite snapshot in data/backups/

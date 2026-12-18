@@ -177,6 +177,56 @@ def test_cli_verify_latest_backup_and_failure_notifies(tmp_path, capsys, monkeyp
     assert calls and calls[-1][0] == "backup_failed"
 
 
+def test_backup_audit_files_archives_jsonl_segments_and_rotates(tmp_path):
+    import tarfile
+
+    admin_audit_file = pathlib.Path(config.ADMIN_AUDIT)
+    admin_audit_file.parent.mkdir(parents=True, exist_ok=True)
+    admin_audit_file.write_text('{"event": "a"}\n', encoding="utf-8")
+    admin_audit_file.with_name(admin_audit_file.name + ".1").write_text(
+        '{"event": "old"}\n', encoding="utf-8")
+    operations = pathlib.Path(config.OPERATIONS_LOG)
+    operations.parent.mkdir(parents=True, exist_ok=True)
+    operations.write_text('{"kind": "x"}\n', encoding="utf-8")
+    directory = tmp_path / "audits"
+
+    first = backup.backup_audit_files(
+        now=dt.datetime(2026, 12, 18, 3, 0, tzinfo=UTC),
+        target_dir=directory, keep=2)
+    second = backup.backup_audit_files(
+        now=dt.datetime(2026, 12, 18, 3, 1, tzinfo=UTC),
+        target_dir=directory, keep=2)
+    third = backup.backup_audit_files(
+        now=dt.datetime(2026, 12, 18, 3, 2, tzinfo=UTC),
+        target_dir=directory, keep=2)
+
+    assert not first.exists()                          # rotated out (keep=2)
+    assert second.is_file() and third.is_file()
+    assert second.suffix == ".gz" and "dumm_e-audit-" in second.name
+    with tarfile.open(third) as archive:
+        names = set(archive.getnames())
+    assert "admin_audit.jsonl" in names
+    assert "admin_audit.jsonl.1" in names
+    assert "operations.jsonl" in names
+
+
+def test_backup_audit_files_returns_none_without_artifacts(tmp_path):
+    assert backup.backup_audit_files(target_dir=tmp_path / "none",
+                                     sources=[]) is None
+
+
+def test_cli_backup_writes_audit_archive(capsys):
+    import admin_audit
+
+    _seed_job()
+    admin_audit.emit("check", actor="admin")
+    assert dumm_e.main(["--backup-db"]) == 0
+    out = capsys.readouterr().out
+    assert "audit backup written:" in out
+    archives = list(pathlib.Path(config.BACKUP_DIR).glob("dumm_e-audit-*.tar.gz"))
+    assert archives
+
+
 def test_cli_backup_failure_notifies(monkeypatch):
     import notify
 

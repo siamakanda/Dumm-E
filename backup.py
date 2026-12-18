@@ -10,12 +10,16 @@ import datetime as dt
 import os
 import socket
 import sqlite3
+import tarfile
 from pathlib import Path
 
 import config
 
 _REQUIRED_TABLES = ("jobs", "job_events", "job_files", "settings")
 _BACKUP_GLOB = "dumm_e-*.db"
+_AUDIT_BACKUP_GLOB = "dumm_e-audit-*.tar.gz"
+_AUDIT_ARTIFACT_ATTRS = ("ADMIN_AUDIT", "OPERATIONS_LOG", "DECK_RESPONSES",
+                          "ASSIGNMENTS_AUDIT")
 
 
 def backup_database(now: dt.datetime | None = None, *, target_dir: str | Path | None = None,
@@ -33,6 +37,59 @@ def backup_database(now: dt.datetime | None = None, *, target_dir: str | Path | 
     _copy_online(source_path, destination)
     validate_backup(destination)
     _rotate(directory, config.BACKUP_KEEP if keep is None else int(keep))
+    return destination
+
+
+def backup_audit_files(now: dt.datetime | None = None, *,
+                        target_dir: str | Path | None = None, keep: int | None = None,
+                        sources: list[str | Path] | None = None) -> Path | None:
+    """Archive the local JSONL audit/operations logs next to the DB snapshots (best effort).
+
+    Includes rotated ``.1``/``.2`` segments when present. Returns ``None`` when no artifact exists.
+    """
+    moment = now or dt.datetime.now(dt.timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=dt.timezone.utc)
+    directory = Path(target_dir or config.BACKUP_DIR)
+    directory.mkdir(parents=True, exist_ok=True)
+    candidates = (
+        [Path(source) for source in sources]
+        if sources is not None
+        else [Path(getattr(config, attr)) for attr in _AUDIT_ARTIFACT_ATTRS]
+    )
+    files: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        paths = []
+        if candidate.is_file():
+            paths.append(candidate)
+        try:
+            paths.extend(sorted(p for p in candidate.parent.glob(candidate.name + ".*")
+                                if p.is_file()))
+        except OSError:
+            pass
+        for path in paths:
+            if path.name in seen:
+                continue
+            seen.add(path.name)
+            files.append(path)
+    if not files:
+        return None
+    destination = _unique_path(
+        directory, f"dumm_e-audit-{moment.strftime('%Y%m%d-%H%M%S')}.tar.gz")
+    try:
+        with tarfile.open(destination, "w:gz") as archive:
+            for path in files:
+                archive.add(str(path), arcname=path.name)
+    except (OSError, tarfile.TarError) as exc:
+        destination.unlink(missing_ok=True)
+        raise OSError(f"could not write audit backup: {exc}") from exc
+    try:
+        os.chmod(destination, 0o600)
+    except OSError:
+        pass
+    _rotate_pattern(directory, _AUDIT_BACKUP_GLOB,
+                    config.BACKUP_KEEP if keep is None else int(keep))
     return destination
 
 

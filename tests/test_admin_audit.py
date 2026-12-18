@@ -46,6 +46,18 @@ def test_admin_audit_rotates_when_reaching_the_size_limit(monkeypatch):
     assert [item["event"] for item in previous] == ["first"]
 
 
+def test_admin_audit_keeps_multiple_rotated_segments(monkeypatch):
+    monkeypatch.setattr(config, "ADMIN_AUDIT_MAX_BYTES", 40)
+    monkeypatch.setattr(config, "ADMIN_AUDIT_ROTATIONS", 3)
+    for name in ("one", "two", "three", "four"):
+        admin_audit.emit(name, actor="system")
+
+    path = pathlib.Path(config.ADMIN_AUDIT)
+    assert path.with_name(path.name + ".3").is_file()
+    assert [item["event"] for item in admin_audit.records()] == [
+        "one", "two", "three", "four"]
+
+
 def test_records_skips_corrupt_lines_and_missing_file(tmp_path, monkeypatch):
     path = tmp_path / "admin.jsonl"
     path.write_text('{"event": "a"}\nnot json\n{"event": "b"}\n', encoding="utf-8")

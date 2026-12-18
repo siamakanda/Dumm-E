@@ -150,10 +150,12 @@ WORKER_LOG_MAX_BYTES = int(os.getenv("WORKER_LOG_MAX_BYTES", "5242880"))
 # Structured web/security events (logins, CSRF rejections, mutations, request errors).
 WEB_LOG = Path(os.getenv("WEB_LOG", str(ROOT / "logs" / "web.jsonl")))
 WEB_LOG_MAX_BYTES = int(os.getenv("WEB_LOG_MAX_BYTES", "5242880"))
+WEB_LOG_ROTATIONS = int(os.getenv("WEB_LOG_ROTATIONS", "3"))
 # Append-only administrative audit (task deletions, learning changes); survives row deletion.
 ADMIN_AUDIT = Path(os.getenv("ADMIN_AUDIT", str(DATA_DIR / "admin_audit.jsonl")))
 # Rotate admin_audit.jsonl to admin_audit.jsonl.1 once it reaches this size (0 disables).
 ADMIN_AUDIT_MAX_BYTES = int(os.getenv("ADMIN_AUDIT_MAX_BYTES", "5242880"))
+ADMIN_AUDIT_ROTATIONS = int(os.getenv("ADMIN_AUDIT_ROTATIONS", "3"))
 
 # ---- timing telemetry (performance profiling) ----------------------------
 TIMING_ENABLED = os.getenv("TIMING_ENABLED", "1").strip().lower() not in (

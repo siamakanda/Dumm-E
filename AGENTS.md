@@ -131,6 +131,7 @@ worker_lock.py  single-instance lock held by --worker (data/worker.lock)
 web_log.py    structured web/security JSONL events (logs/web.jsonl) + request metadata/redaction
 admin_audit.py  append-only admin audit JSONL (task deletes, learning changes)
 deck_ownership.py  SQLite ledger of Dumm-E-created decks (rollback/discard safety)
+self_test.py  --self-test end-to-end scratch deck round trip on BTCL TNT TRUNK only
 portal.py     switch portal JSON API client (ONLY place with endpoints)
 dumm_e.py     terminal CLI: argument parsing, wiring, exit code
 tests/ + tests/fixtures/   one test file per module

@@ -97,6 +97,18 @@ def emit_request(event: str, request, *, level: str = "info", **fields) -> dict:
     return emit(event, level=level, **data)
 
 
+def _rotation_count() -> int:
+    try:
+        return max(1, int(getattr(config, "WEB_LOG_ROTATIONS", 3) or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _segment_paths(target: Path) -> list[Path]:
+    count = _rotation_count()
+    return [Path(f"{target}.{index}") for index in range(count, 0, -1)] + [target]
+
+
 def _rotate_if_needed(path: Path) -> None:
     limit = int(config.WEB_LOG_MAX_BYTES)
     if limit <= 0:
@@ -107,18 +119,27 @@ def _rotate_if_needed(path: Path) -> None:
         return
     if size < limit:
         return
-    backup = path.with_name(path.name + ".1")
+    count = _rotation_count()
     try:
-        backup.unlink(missing_ok=True)
-        path.rename(backup)
+        if count <= 1:
+            backup = path.with_name(path.name + ".1")
+            backup.unlink(missing_ok=True)
+            path.rename(backup)
+            return
+        path.with_name(f"{path.name}.{count}").unlink(missing_ok=True)
+        for index in range(count - 1, 0, -1):
+            source = path.with_name(f"{path.name}.{index}")
+            if source.exists():
+                source.replace(path.with_name(f"{path.name}.{index + 1}"))
+        path.replace(path.with_name(path.name + ".1"))
     except OSError:
         pass
 
 
 def records(*, path: str | Path | None = None, include_rotated: bool = True) -> list[dict]:
-    """All parsed records in chronological order (old ``.1`` segment then current)."""
+    """All parsed records in chronological order (rotated segments then current)."""
     target = Path(path or config.WEB_LOG)
-    sources = [Path(str(target) + ".1"), target] if include_rotated else [target]
+    sources = _segment_paths(target) if include_rotated else [target]
     out: list[dict] = []
     for source in sources:
         if not source.is_file():
