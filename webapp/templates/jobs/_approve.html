@@ -54,14 +54,46 @@
     {% endif %}
     <p class="confirm-line"><span class="inline-check" aria-hidden="true">✓</span> Confirm {{ job.billing_cycle or "billing cycle" }} billing · LRN billing on.</p>
     <p class="approve-summary">Create deck <strong>{{ deck_name or "—" }}</strong> for trunk <strong>{{ trunk.name if trunk else "—" }}</strong> with {{ job.converted_row_count or 0 }} rows, LRN billing ON.</p>
+    <fieldset class="choice activation-choice">
+      <legend>After approval</legend>
+      <label class="radio-row">
+        <input type="radio" name="activation" value="scheduled"
+               {% if review_activation not in ('later', 'immediate') %}checked{% endif %}>
+        <span><strong>Schedule activation</strong><small>Publish the deck, then activate at the time below (UTC).</small></span>
+      </label>
+      <div class="schedule-input-row schedule-input-row-inline">
+        <div class="field-group">
+          <label for="approve_activate_date">Date (UTC)</label>
+          <input id="approve_activate_date" name="activate_date" value="{{ review_activate_date }}" placeholder="YYYY-MM-DD">
+        </div>
+        <div class="field-group">
+          <label for="approve_activate_time">Time (UTC)</label>
+          <input id="approve_activate_time" name="activate_time" value="{{ review_activate_time }}" placeholder="HH:MM">
+        </div>
+      </div>
+      {% if pending_for_trunk %}
+        <label class="check">
+          <input type="checkbox" name="replace_existing" value="1" {% if review_replace %}checked{% endif %}>
+          Replace existing schedule ({{ pending_for_trunk[0].deck_name }} at <span class="mono">{{ pending_for_trunk[0].run_at }}</span>)
+        </label>
+      {% endif %}
+      <label class="radio-row">
+        <input type="radio" name="activation" value="later"
+               {% if review_activation == 'later' %}checked{% endif %}>
+        <span><strong>Publish only</strong><small>Upload and verify now; choose the activation time later on the Schedule step.</small></span>
+      </label>
+    </fieldset>
     <div class="approve-actions">
-      <button type="submit" name="activation" value="scheduled"
-              class="button primary wide"
+      <button type="submit" class="button primary wide"
               {% if approve_blockers %}disabled{% endif %}>Approve &amp; Publish</button>
       <details class="immediate-confirm">
         <summary class="button secondary wide">Approve, Publish &amp; Activate Immediately</summary>
         <div class="confirm-panel">
-          <strong>Publish and activate now?</strong>
+          <label class="check">
+            <input type="radio" name="activation" value="immediate"
+                   {% if review_activation == 'immediate' %}checked{% endif %}>
+            <strong>Activate immediately</strong> &mdash; select this option, then press Approve &amp; Publish below.
+          </label>
           <p class="muted">{{ trunk.name if trunk else job.trunk_id }} will switch as soon as publication succeeds.</p>
           <div class="deck-compare compact">
             <div class="deck-compare-box current">
@@ -77,12 +109,9 @@
             </div>
           </div>
           <p class="callout warning">This changes live rates now. No schedule will be created. Every row's <span class="mono">effective_date</span> will be left blank. Dumm-E will verify the live deck in the switch portal.</p>
-          <button type="submit" name="activation" value="immediate"
-                  class="button primary wide"
-                  {% if approve_blockers %}disabled{% endif %}>Approve, Publish &amp; Activate Immediately</button>
         </div>
       </details>
-      <p class="helper-text">Activate immediately: publishes right away and leaves <span class="mono">effective_date</span> blank in every row.</p>
+      <p class="helper-text">Activate immediately leaves <span class="mono">effective_date</span> blank in every row. The default choice schedules activation for the date and time above.</p>
     </div>
   </form>
   <details class="reject-box">

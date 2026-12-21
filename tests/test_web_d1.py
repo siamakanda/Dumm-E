@@ -13,6 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import commands
 import config
 import directory
+import job_runner
 import jobs
 from webapp import security
 from webapp.app import create_app
@@ -187,11 +188,11 @@ def test_upload_creates_job_and_archives_the_file(client):
     assert response.status_code == 303
     location = response.headers["location"]
     assert location.startswith("/jobs/")
-    assert location.endswith("?notice=inputs_collected")
+    assert location.endswith("?notice=processing_started")
     job_id = int(location.split("?", 1)[0].rsplit("/", 1)[1])
 
     job = jobs.get_job(job_id)
-    assert job["status"] == "draft"
+    assert job["status"] == "received"
     assert job["source"] == "upload"
     assert job["trunk_id"] == 87
     files = jobs.list_files(job_id)
@@ -207,8 +208,7 @@ def test_upload_creates_job_and_archives_the_file(client):
     assert f"#{job_id}" in queue_page.text
     detail = client.get(f"/jobs/{job_id}")
     assert detail.status_code == 200
-    assert "draft" in detail.text
-    assert "nothing has been processed" in detail.text.lower()
+    assert "Preparing deck" in detail.text
     files_page = client.get(f"/jobs/{job_id}/files")
     assert "deck.csv" in files_page.text
 
@@ -422,6 +422,7 @@ def test_remove_one_source_file_from_a_task(client):
     originals = [f for f in jobs.list_files(job_id) if f["role"] == "original"]
     assert len(originals) == 2
     first = originals[0]
+    assert job_runner.process_job(job_id) == "ready_for_review"
     page = client.get(f"/jobs/{job_id}/understood").text
     assert "Remove file" in page
     removed = client.post(

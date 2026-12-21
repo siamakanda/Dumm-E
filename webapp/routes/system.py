@@ -4,20 +4,27 @@ from __future__ import annotations
 import datetime as dt
 import json
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+import admin_audit
 import backup
 import commands as commands_queue
 import directory
 import health
 import learning
+import notify
 import timing
 import web_log
 import worker_log
-from webapp.deps import render
+from webapp import security
+from webapp.deps import csrf_protect, render
 
 router = APIRouter()
+
+_PASSWORD_NOTICES = {
+    "password_changed": "Dashboard password updated. Use the new password the next time you sign in.",
+}
 
 
 @router.get("/healthz")
@@ -62,6 +69,14 @@ def _backup_summary() -> dict:
 
 @router.get("/system", response_class=HTMLResponse)
 def system_page(request: Request) -> HTMLResponse:
+    context = _system_context()
+    notice = _PASSWORD_NOTICES.get(str(request.query_params.get("notice") or ""))
+    if notice:
+        context["notice"] = notice
+    return render(request, "system.html", context)
+
+
+def _system_context() -> dict:
     try:
         recent_commands = list(reversed(commands_queue.list_all()[-20:]))
     except Exception:  # noqa: BLE001 - the System page must still render
@@ -90,7 +105,7 @@ def system_page(request: Request) -> HTMLResponse:
             profile["map_summary"] = ", ".join(f"{key}<-{value}" for key, value in mapped.items())
     except Exception:  # noqa: BLE001
         profiles = []
-    return render(request, "system.html", {
+    return {
         "info": health.system_info(),
         "recent_commands": recent_commands,
         "recent_events": recent_events,
@@ -100,4 +115,58 @@ def system_page(request: Request) -> HTMLResponse:
         "latest_sync": _latest_sync(),
         "profiles": profiles,
         "backup_summary": _backup_summary(),
-    })
+        "notifications": notify.queue_summary(),
+        "password_errors": [],
+    }
+
+
+@router.post("/system/password", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+async def change_password(request: Request, current_password: str = Form(""),
+                           new_password: str = Form(""),
+                           confirm_password: str = Form("")):
+    """Change the dashboard password after verifying the current one.
+
+    Persists the new scrypt hash in SQLite; ``.env`` is never rewritten and stays the fallback.
+    """
+    from webapp.routes.auth import _client_ip
+
+    actor = request.session.get("user") or "operator"
+    ip = _client_ip(request)
+    if security.password_throttle.is_blocked(ip):
+        web_log.emit_request("password_change_throttled", request, level="warn",
+                             status=429, reason="too many failed attempts")
+        context = _system_context()
+        context["password_errors"] = ["Too many failed attempts. Try again later."]
+        return render(request, "system.html", context, status_code=429)
+    current_hash = security.active_password_hash()
+    errors: list[str] = []
+    if not current_password or not security.verify_password(current_password, current_hash):
+        security.password_throttle.record_failure(ip)
+        web_log.emit_request("password_change_failed", request, level="warn", status=400,
+                             reason="current password incorrect")
+        errors.append("Current password is incorrect.")
+    else:
+        problem = security.validate_new_password(
+            new_password, confirm_password, current_hash=current_hash)
+        if problem:
+            errors.append(problem)
+    if errors:
+        context = _system_context()
+        context["password_errors"] = errors
+        return render(request, "system.html", context, status_code=400)
+    try:
+        new_epoch = security.save_password_hash(security.hash_password(new_password))
+    except Exception:  # noqa: BLE001 - report without leaking the password or hash
+        web_log.emit_request("password_change_failed", request, level="error", status=500,
+                             reason="could not persist new password")
+        context = _system_context()
+        context["password_errors"] = ["Could not save the new password. Try again."]
+        return render(request, "system.html", context, status_code=500)
+    security.password_throttle.reset(ip)
+    request.session["pw_epoch"] = new_epoch
+    request.session["csrf_token"] = security.new_csrf_token()
+    web_log.emit_request("password_changed", request, status=303)
+    admin_audit.emit("dashboard_password_changed", actor=actor,
+                     target_type="settings", target_id="dashboard_password")
+    return RedirectResponse("/system?notice=password_changed", status_code=303)

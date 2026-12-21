@@ -11,6 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import config
 import db
 import health
+import jobs
 from webapp import security
 from webapp.app import create_app
 
@@ -219,6 +220,22 @@ def test_system_page_shows_a_fresh_worker(client):
     assert "Worker not responding" not in page.text
 
 
+def test_system_page_shows_system_health_card(client):
+    _login(client)
+
+    page = client.get("/system")
+
+    assert page.status_code == 200
+    html = page.text
+    assert "System Health" in html
+    assert "CPU load" in html
+    assert "Memory (RAM)" in html
+    assert "Disk (data directory)" in html
+    assert "Host" in html
+    assert "Uptime" in html
+    assert "Notifications" in html
+
+
 def test_system_page_shows_the_worker_down_banner_when_stale(client):
     health.write_heartbeat("2020-01-01T00:00:00Z")
     _login(client)
@@ -277,3 +294,35 @@ def test_login_throttle_tracks_x_real_ip_when_the_proxy_sets_it(app, monkeypatch
     other = client.post("/login", data=bad, headers={"X-Real-IP": "203.0.113.6"})
     assert blocked.status_code == 429
     assert other.status_code == 401
+
+
+def test_dashboard_is_trimmed_of_redundant_chrome(client):
+    _login(client)
+    jobs.create_job(status="needs_input")
+
+    html = client.get("/dashboard").text
+
+    assert "Operations / Rate decks" not in html
+    assert "Review rate changes and manage what goes live" not in html
+    assert "Last updated" not in html
+    assert "Carrier rate deck" not in html
+    assert "Page 1 of 1" not in html
+    assert 'class="summary-grid"' in html
+    assert "More filters" in html
+    assert 'name="sort"' in html
+    assert 'id="trunk"' not in html  # single/no-trunk selector is hidden
+    assert 'class="topbar-avatar"' not in html
+
+
+def test_system_page_removes_duplicate_diagnostics_and_collapses_forms(client):
+    _login(client)
+
+    html = client.get("/system").text
+
+    assert html.count("System &amp; Diagnostics") == 1
+    assert html.count("Notifications") == 1
+    assert "advanced-details" not in html
+    assert "Host health" in html
+    assert html.index("Host health") < html.index("CPU load")
+    assert 'class="advanced-panel password-details"' in html
+    assert "<summary>Change password</summary>" in html

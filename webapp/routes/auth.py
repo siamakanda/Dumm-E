@@ -73,6 +73,7 @@ async def login_submit(request: Request, username: str = Form(""),
     request.session.clear()
     request.session["user"] = str(username)
     request.session["csrf_token"] = security.new_csrf_token()
+    request.session["pw_epoch"] = security.password_epoch()
     web_log.emit_request("login_success", request, status=303)
     return RedirectResponse("/", status_code=303)
 

@@ -39,6 +39,7 @@ def run(portal_factory=None) -> list[Check]:
     checks.append(_session_check())
     checks.extend(_queue_checks())
     checks.extend(_portal_checks(portal_factory))
+    checks.append(_portal_health_check())
     return checks
 
 
@@ -233,3 +234,24 @@ def _portal_checks(portal_factory) -> list[Check]:
 def _short(exc: Exception) -> str:
     text = " ".join(str(exc).split())
     return text if len(text) <= 90 else text[:87].rstrip() + "..."
+
+
+def _portal_health_check() -> Check:
+    """Show the persisted portal API canary state; broken is a failure, degraded a warning."""
+    try:
+        import portal_health
+        state = portal_health.summary()
+    except Exception as exc:  # noqa: BLE001 - an unreadable state must not crash the check
+        return Check("Portal API", INFO, f"health state unavailable: {exc}")
+    status = str(state.get("status") or "unknown")
+    level = {"ok": OK, "degraded": WARN, "broken": FAIL}.get(status, INFO)
+    detail = str(state.get("label") or status)
+    failing = state.get("failing") or []
+    if failing:
+        first = failing[0]
+        target = (" ".join(str(part) for part in (first.get("method"), first.get("endpoint"))
+                           if part) or first.get("name"))
+        detail += f" - {target}: {first.get('kind_label') or first.get('detail')}"
+    elif state.get("last_checked_at"):
+        detail += f" (last checked {state.get('last_checked_at')})"
+    return Check("Portal API", level, detail)

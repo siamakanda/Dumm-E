@@ -64,12 +64,37 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "NOTIFY_WEBHOOK_URL", "")
     monkeypatch.setattr(config, "NOTIFY_TELEGRAM_TOKEN", "")
     monkeypatch.setattr(config, "NOTIFY_TELEGRAM_CHAT_ID", "")
+    monkeypatch.setattr(config, "NOTIFY_SMTP_HOST", "")
+    monkeypatch.setattr(config, "NOTIFY_SMTP_PORT", 587)
+    monkeypatch.setattr(config, "NOTIFY_SMTP_SECURITY", "starttls")
+    monkeypatch.setattr(config, "NOTIFY_SMTP_USER", "")
+    monkeypatch.setattr(config, "NOTIFY_SMTP_PASSWORD", "")
+    monkeypatch.setattr(config, "NOTIFY_EMAIL_FROM", "")
+    monkeypatch.setattr(config, "NOTIFY_EMAIL_TO", "")
+    monkeypatch.setattr(config, "NOTIFY_EMAIL_SUBJECT_PREFIX", "[Dumm-E]")
+    monkeypatch.setattr(config, "NOTIFY_MAX_ATTEMPTS", 6)
+    monkeypatch.setattr(config, "NOTIFY_RETRY_BASE_SECONDS", 60)
+    monkeypatch.setattr(config, "NOTIFY_RETRY_MAX_SECONDS", 3600)
+    monkeypatch.setattr(config, "NOTIFY_FLUSH_LIMIT", 10)
+    monkeypatch.setattr(config, "NOTIFY_STALE_SENDING_SECONDS", 300)
+    monkeypatch.setattr(config, "NOTIFY_DISPATCH_INTERVAL_SECONDS", 15)
+    monkeypatch.setattr(config, "NOTIFY_RETENTION_DAYS", 30)
     monkeypatch.setattr(config, "WEB_PORT", 0)          # never probe the live web port in tests
     # Keep pagination pacing off in unit tests; export is tested explicitly.
     monkeypatch.setattr(config, "RATES_MIN_INTERVAL_SECONDS", 0.0)
     monkeypatch.setattr(config, "RATES_EXPORT_ENABLED", False)
     # Tests must never spawn a real Windows tray process.
     monkeypatch.setenv("DUMME_NO_TRAY", "1")
+    # Portal canary is off by default in existing tests; health tests opt in explicitly.
+    monkeypatch.setattr(config, "PORTAL_HEALTH_ENABLED", False)
+    monkeypatch.setattr(config, "PORTAL_HEALTH_INTERVAL_SECONDS", 600)
+    monkeypatch.setattr(config, "PORTAL_HEALTH_FAILURE_THRESHOLD", 2)
+    monkeypatch.setattr(config, "PORTAL_HEALTH_REMINDER_SECONDS", 3600)
+    monkeypatch.setattr(config, "PORTAL_HEALTH_URGENT_HOURS", 4)
+    monkeypatch.setattr(config, "PORTAL_HEALTH_TRUNK_NAME", "BTCL TNT TRUNK")
+    monkeypatch.setattr(config, "PORTAL_HEALTH_PAUSE_ON_BROKEN", True)
+    monkeypatch.setattr(config, "PORTAL_HEALTH_OPERATION_TTL_SECONDS", 3600)
+    monkeypatch.setattr(config, "PORTAL_PRECHECK_MINUTES", (30, 10))
     # The worker tests exercise due assignment logic; let them behave as if a UI is alive.
     # test_session_lock tests the real function through its direct import.
     monkeypatch.setattr("session_lock.is_held", lambda _path: True)

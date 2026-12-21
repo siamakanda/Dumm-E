@@ -8,7 +8,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import config
 import timing
-from portal import Portal
+from portal import Portal, PortalContractError
 
 
 class _Response:
@@ -743,4 +743,149 @@ def test_upload_reports_an_errors_file(monkeypatch, tmp_path):
 
     assert result["ok"] is False
     assert result["has_errors_file"] is True
+
+
+# --------------------------------------------------------------------------- #
+# response contract validation                                                #
+# --------------------------------------------------------------------------- #
+
+def test_list_decks_missing_wrapper_raises_contract_error(monkeypatch):
+    portal = Portal()
+    monkeypatch.setattr(portal, "_request",
+                        lambda *a, **k: _JsonResponse({"unexpected": []}))
+    try:
+        with pytest.raises(PortalContractError) as excinfo:
+            portal.list_decks()
+    finally:
+        portal.session.close()
+
+    error = excinfo.value
+    assert error.kind == "schema"
+    assert error.method == "GET" and error.path == "rate-decks"
+
+
+def test_http_404_is_classified_as_endpoint_moved(monkeypatch):
+    portal = Portal()
+    monkeypatch.setattr(
+        portal, "_request",
+        lambda *a, **k: _JsonResponse({"detail": "not found"}, status=404))
+    try:
+        with pytest.raises(PortalContractError) as excinfo:
+            portal.list_trunks()
+    finally:
+        portal.session.close()
+
+    error = excinfo.value
+    assert error.kind == "endpoint_moved"
+    assert error.status == 404
+    assert error.path == "carrier-trunks"
+
+
+def test_get_trunk_missing_rate_deck_id_is_a_schema_violation(monkeypatch):
+    portal = Portal()
+    monkeypatch.setattr(portal, "_request",
+                        lambda *a, **k: _JsonResponse({"id": 87, "name": "Trunk"}))
+    try:
+        with pytest.raises(PortalContractError) as excinfo:
+            portal.get_trunk(87)
+    finally:
+        portal.session.close()
+
+    assert excinfo.value.kind == "schema"
+    assert "rate_deck_id" in str(excinfo.value)
+
+
+def test_create_deck_requires_id_and_name(monkeypatch):
+    for body, expected in (({"name": "deck", "reload_pushed": True}, "id"),
+                           ({"id": 5, "reload_pushed": True}, "name")):
+        portal = Portal()
+
+        def fake_request(*args, _body=body, **kwargs):
+            return _JsonResponse(_body, status=201)
+
+        monkeypatch.setattr(portal, "_request", fake_request)
+        try:
+            with pytest.raises(PortalContractError) as excinfo:
+                portal.create_rate_deck("deck")
+        finally:
+            portal.session.close()
+        assert excinfo.value.kind == "schema"
+        assert expected in str(excinfo.value)
+
+
+def test_get_deck_requires_enabled_and_rate_count(monkeypatch):
+    portal = Portal()
+    monkeypatch.setattr(portal, "_request",
+                        lambda *a, **k: _JsonResponse({"id": 199, "name": "deck",
+                                                       "rate_count": 5}))
+    try:
+        with pytest.raises(PortalContractError) as excinfo:
+            portal.get_deck(199)
+    finally:
+        portal.session.close()
+
+    assert excinfo.value.kind == "schema"
+    assert "enabled" in str(excinfo.value)
+
+
+def test_probe_rates_validates_rates_shape(monkeypatch):
+    portal = Portal()
+    monkeypatch.setattr(portal, "_request",
+                        lambda *a, **k: _JsonResponse({"rates": [{"prefix": "1"}]}))
+    try:
+        with pytest.raises(PortalContractError) as excinfo:
+            portal.probe_rates(199)
+    finally:
+        portal.session.close()
+
+    assert excinfo.value.kind == "schema"
+    assert excinfo.value.path == "rate-decks/199/rates"
+
+
+def test_login_html_page_is_classified_as_login_html(monkeypatch):
+    portal = Portal()
+    html = _LoginResponse(200, text="<html><body>Sign in</body></html>",
+                          headers={"content-type": "text/html"})
+    monkeypatch.setattr(portal, "_request", lambda *a, **k: html)
+    try:
+        with pytest.raises(PortalContractError) as excinfo:
+            portal.login()
+    finally:
+        portal.session.close()
+
+    assert excinfo.value.kind == "login_html"
+
+
+def test_upload_schema_violations_return_typed_failures(monkeypatch, tmp_path):
+    csv_file = tmp_path / "rates.csv"
+    csv_file.write_text("prefix\n1201200\n", encoding="utf-8")
+
+    portal = Portal()
+    monkeypatch.setattr(portal.session, "post",
+                        lambda *a, **k: _JsonResponse({"id": "job1"}, status=202))
+    monkeypatch.setattr(
+        portal, "_request",
+        lambda *a, **k: _JsonResponse({"result": {"imported": 1, "errors": 0}}))
+    try:
+        missing_state = portal.upload_rate_deck(199, csv_file)
+    finally:
+        portal.session.close()
+    assert missing_state["ok"] is False
+    assert missing_state["kind"] == "schema"
+    assert "state" in missing_state["error"]
+
+    portal2 = Portal()
+    monkeypatch.setattr(portal2.session, "post",
+                        lambda *a, **k: _JsonResponse({"id": "job2"}, status=202))
+    monkeypatch.setattr(
+        portal2, "_request",
+        lambda *a, **k: _JsonResponse({"state": "done",
+                                       "result": {"imported": 1}}))
+    try:
+        missing_errors = portal2.upload_rate_deck(199, csv_file)
+    finally:
+        portal2.session.close()
+    assert missing_errors["ok"] is False
+    assert missing_errors["kind"] == "schema"
+    assert "errors" in missing_errors["error"]
 

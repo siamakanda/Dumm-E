@@ -82,6 +82,7 @@
           for draft, needs-input, ready-for-review and failed jobs.
         </p>
       {% endif %}
+      {% if show_mapping %}<p class="settings-meta"><a class="text-link" href="/jobs/{{ job.id }}/mapping">Open column mapping</a></p>{% endif %}
     </section>
 
     {% if job.status in ('draft', 'needs_input') or reprocess_needed %}
@@ -101,6 +102,26 @@
     {% endif %}
 
     {% if job.status == 'failed' %}
+      {% if job.failure_stage == 'publish' %}
+    <section class="card action-card" id="retry-publish-action">
+      <div>
+        <h2>Retry publish</h2>
+        <p class="muted">The deck was converted and approved already. Retry publish resumes creating/uploading the deck without converting or approving again.</p>
+      </div>
+      <form method="post" action="/jobs/{{ job.id }}/retry-publish" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">Retry publish</button>
+      </form>
+    </section>
+      {% elif job.failure_stage == 'activation' %}
+    <section class="card action-card" id="reschedule-action">
+      <div>
+        <h2>Reschedule activation</h2>
+        <p class="muted">The deck is uploaded and verified; only the activation failed. Choose a new activation time without reconverting.</p>
+      </div>
+      <a class="button primary" href="/jobs/{{ job.id }}/schedule">Reschedule activation</a>
+    </section>
+      {% else %}
     <section class="card action-card" id="retry-action">
       <div>
         <h2>Retry</h2>
@@ -111,6 +132,7 @@
         <button type="submit">Retry</button>
       </form>
     </section>
+      {% endif %}
     {% endif %}
   </div>
 

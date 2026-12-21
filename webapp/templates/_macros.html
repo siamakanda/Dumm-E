@@ -1,10 +1,10 @@
 {% macro status_label(status) -%}
-{%- if status == 'draft' -%}Draft
-{%- elif status == 'received' -%}Processing
+{%- if status == 'draft' -%}Not started
+{%- elif status == 'received' -%}Preparing deck
 {%- elif status == 'needs_input' -%}Needs input
 {%- elif status == 'ready_for_review' -%}Ready for review
-{%- elif status == 'approved' -%}Approved
-{%- elif status == 'uploaded' -%}Uploaded
+{%- elif status == 'approved' -%}Publishing…
+{%- elif status == 'uploaded' -%}Awaiting schedule
 {%- elif status == 'scheduled' -%}Scheduled
 {%- elif status == 'active' -%}Active
 {%- elif status == 'failed' -%}Failed
@@ -15,7 +15,8 @@
 {% macro status_icon(status) -%}
 {%- if status == 'needs_input' or status == 'draft' -%}⚠
 {%- elif status == 'ready_for_review' -%}◉
-{%- elif status in ('received', 'approved', 'uploaded') -%}↻
+{%- elif status in ('received', 'approved') -%}↻
+{%- elif status == 'uploaded' -%}◷
 {%- elif status == 'scheduled' -%}▦
 {%- elif status == 'active' -%}≈
 {%- elif status == 'failed' -%}✕
@@ -27,27 +28,31 @@
 <span class="badge status-{{ status }}" data-status="{{ status }}"><span class="badge-icon" aria-hidden="true">{{ status_icon(status) }}</span><span>{{ status_label(status) }}</span></span>
 {%- endmacro %}
 
-{% macro next_action(status) -%}
-{%- if status == 'draft' -%}Complete inputs
+{% macro next_action(status, failure_stage=None) -%}
+{%- if status == 'draft' -%}Start processing
 {%- elif status == 'received' -%}View progress
-{%- elif status == 'needs_input' -%}Complete inputs
-{%- elif status == 'ready_for_review' -%}Review deck
+{%- elif status == 'needs_input' -%}Fix inputs
+{%- elif status == 'ready_for_review' -%}Review & approve
 {%- elif status == 'approved' -%}View progress
-{%- elif status == 'uploaded' -%}Set activation
+{%- elif status == 'uploaded' -%}Set activation time
 {%- elif status == 'scheduled' -%}View schedule
 {%- elif status == 'active' -%}View live deck
-{%- elif status == 'failed' -%}Resolve issue
+{%- elif status == 'failed' -%}
+  {%- if failure_stage == 'publish' -%}Retry publish
+  {%- elif failure_stage == 'activation' -%}Reschedule activation
+  {%- else -%}Fix & retry
+  {%- endif -%}
 {%- elif status == 'rolled_back' -%}View restore
 {%- else -%}View{%- endif -%}
 {%- endmacro %}
 
-{% macro next_action_href(job_id, status) -%}
-{%- if status in ('draft', 'needs_input', 'failed') -%}/jobs/{{ job_id }}/understood
-{%- elif status == 'ready_for_review' -%}/jobs/{{ job_id }}/review
-{%- elif status in ('uploaded', 'scheduled') -%}/jobs/{{ job_id }}/schedule
-{%- elif status == 'active' -%}/jobs/{{ job_id }}/rollback
+{% macro next_action_href(job_id, status, failure_stage=None) -%}
+{%- if status == 'ready_for_review' -%}/jobs/{{ job_id }}/review
+{%- elif status in ('approved', 'uploaded', 'scheduled') -%}/jobs/{{ job_id }}/schedule
+{%- elif status == 'active' -%}/jobs/{{ job_id }}/understood
 {%- elif status == 'rolled_back' -%}/jobs/{{ job_id }}/history
-{%- else -%}/jobs/{{ job_id }}{%- endif -%}
+{%- elif status == 'failed' and failure_stage == 'activation' -%}/jobs/{{ job_id }}/schedule
+{%- else -%}/jobs/{{ job_id }}/understood{%- endif -%}
 {%- endmacro %}
 
 {% macro pager(page, pages, base_query) -%}

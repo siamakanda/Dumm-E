@@ -4,6 +4,8 @@ import json
 import pathlib
 import sys
 
+import pytest
+
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import assignments
@@ -204,3 +206,125 @@ def test_prune_decks_flag_is_not_a_conversion_run():
     import dumm_e
     assert dumm_e._is_interactive_conversion(
         dumm_e._parse_args(["--prune-decks"])) is False
+
+
+def test_apply_refuses_a_deck_that_became_scheduled_after_plan():
+    _seed_trunks()
+    _write_ledger([
+        {"id": 10, "name": "BTCL TNT 12/10/2026", "created_at": "2026-12-15T10:00:00Z"},
+        {"id": 11, "name": "BTCL TNT 12/11/2026", "created_at": "2026-12-15T11:00:00Z"},
+        {"id": 12, "name": "BTCL TNT 12/12/2026", "created_at": "2026-12-15T12:00:00Z"},
+        {"id": 13, "name": "BTCL TNT 12/13/2026", "created_at": "2026-12-15T13:00:00Z"},
+        {"id": 14, "name": "BTCL TNT 12/14/2026", "created_at": "2026-12-15T14:00:00Z"},
+        {"id": 15, "name": "BTCL TNT 12/15/2026", "created_at": "2026-12-15T15:00:00Z"},
+    ])
+    portal = FakePortal(list(range(10, 16)))
+    plan = deck_retention.plan_deck_prune(portal)
+    assert [item["deck_id"] for item in plan["delete"]] == [11]
+
+    assignments.schedule(deck_id=11, deck_name="BTCL TNT 12/11/2026",
+                         trunk_id=87, trunk_name="BTCL TNT TRUNK",
+                         run_at="2026-12-21T00:00:00Z")
+    result = deck_retention.apply_deck_prune(portal, plan)
+
+    assert result["deleted"] == []
+    assert result["refused"][0]["deck_id"] == 11
+    assert portal.deleted == []
+
+
+def _archive_job(status, path, sha):
+    job_id = jobs.create_job(status=status, trunk_id=87)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x", encoding="utf-8")
+    jobs.add_file(job_id, role="original", path=str(path), sha256=sha,
+                  size_bytes=1, original_name=path.name)
+    return job_id
+
+
+def test_local_cleanup_keeps_a_file_shared_with_another_job():
+    _seed_trunks()
+    archive = pathlib.Path(config.ARCHIVE_DIR) / "2026" / "12"
+    shared = archive / "shared.csv"
+    old_only = archive / "old.csv"
+    old = _archive_job("uploaded", shared, "a" * 64)
+    jobs.add_file(old, role="original", path=str(old_only), sha256="b" * 64,
+                  size_bytes=1, original_name=old_only.name)
+    old_only.write_text("x", encoding="utf-8")
+    newer = _archive_job("uploaded", shared, "a" * 64)
+    for index in range(3):
+        _archive_job("uploaded", archive / f"kept-{index}.csv", str(index + 1) * 64)
+
+    plan = retention.plan_local_deck_cleanup(keep=4)
+    assert [item["job_id"] for item in plan["jobs"]] == [old]
+    assert plan["jobs"][0]["files"] == [str(old_only)]
+
+    applied = retention.cleanup_local_decks(keep=4, dry_run=False)
+    assert applied["deleted_files"] == [str(old_only)]
+    assert not old_only.exists()
+    assert shared.exists()
+    assert str(shared) in {item["path"] for item in jobs.list_files(old)}
+    assert str(shared) in {item["path"] for item in jobs.list_files(newer)}
+
+
+def test_local_cleanup_with_a_stale_plan_skips_a_newly_protected_job():
+    _seed_trunks()
+    archive = pathlib.Path(config.ARCHIVE_DIR) / "2026" / "12"
+    candidate = _archive_job("uploaded", archive / "candidate.csv", "c" * 64)
+    for index in range(4):
+        _archive_job("uploaded", archive / f"kept-{index}.csv", str(index + 1) * 64)
+    plan = retention.plan_local_deck_cleanup(keep=4)
+    assert [item["job_id"] for item in plan["jobs"]] == [candidate]
+
+    conn = db.connect()
+    try:
+        with conn:
+            conn.execute("UPDATE jobs SET status='active' WHERE id=?", (candidate,))
+    finally:
+        conn.close()
+
+    applied = retention.cleanup_local_decks(keep=4, dry_run=False, plan=plan)
+    assert applied["deleted_files"] == []
+    assert (archive / "candidate.csv").exists()
+
+
+def test_local_cleanup_with_a_stale_plan_keeps_a_newly_shared_file():
+    _seed_trunks()
+    archive = pathlib.Path(config.ARCHIVE_DIR) / "2026" / "12"
+    candidate = _archive_job("uploaded", archive / "candidate.csv", "c" * 64)
+    for index in range(4):
+        _archive_job("uploaded", archive / f"kept-{index}.csv", str(index + 1) * 64)
+    plan = retention.plan_local_deck_cleanup(keep=4)
+    assert [item["job_id"] for item in plan["jobs"]] == [candidate]
+
+    late = jobs.create_job(status="uploaded", trunk_id=87)
+    jobs.add_file(late, role="original", path=str(archive / "candidate.csv"),
+                  sha256="c" * 64, size_bytes=1, original_name="candidate.csv")
+
+    applied = retention.cleanup_local_decks(keep=4, dry_run=False, plan=plan)
+    assert applied["deleted_files"] == []
+    assert (archive / "candidate.csv").exists()
+    assert str(archive / "candidate.csv") in {
+        item["path"] for item in jobs.list_files(candidate)}
+
+
+def test_local_cleanup_stale_plan_keeps_a_file_shared_through_a_symlink(tmp_path):
+    _seed_trunks()
+    archive = pathlib.Path(config.ARCHIVE_DIR) / "2026" / "12"
+    candidate = _archive_job("uploaded", archive / "candidate.csv", "d" * 64)
+    for index in range(4):
+        _archive_job("uploaded", archive / f"kept-{index}.csv", str(index + 1) * 64)
+    plan = retention.plan_local_deck_cleanup(keep=4)
+    assert [item["job_id"] for item in plan["jobs"]] == [candidate]
+
+    alias = tmp_path / "alias.csv"
+    try:
+        alias.symlink_to(archive / "candidate.csv")
+    except OSError:
+        pytest.skip("symlinks are not supported on this host")
+    late = jobs.create_job(status="uploaded", trunk_id=87)
+    jobs.add_file(late, role="original", path=str(alias),
+                  sha256="d" * 64, size_bytes=1, original_name="alias.csv")
+
+    applied = retention.cleanup_local_decks(keep=4, dry_run=False, plan=plan)
+    assert applied["deleted_files"] == []
+    assert (archive / "candidate.csv").exists()

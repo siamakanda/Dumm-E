@@ -18,10 +18,12 @@ import directory
 import jobs
 import notify
 import operations
+import portal_health
 import publish
 import timing
 import worker
 from domain import build_deck_name
+from portal import PortalContractError, kind_label
 
 
 def publish_job(portal, job_id: int, *, conn=None, now: str | None = None) -> str:
@@ -37,7 +39,15 @@ def publish_job(portal, job_id: int, *, conn=None, now: str | None = None) -> st
             with timing.timed("publish_job", scope="publish", job_id=job_id):
                 return _publish(portal, job, active, now=now)
         except Exception as exc:  # noqa: BLE001 - report the failure, never crash the tick
-            return _fail(job_id, str(exc), active)
+            reason = str(exc)
+            if portal_health.is_recordable_failure(exc):
+                try:
+                    portal_health.note_operation_failure(exc, now=now)
+                except Exception:  # noqa: BLE001 - health reporting is best-effort
+                    pass
+                if isinstance(exc, PortalContractError):
+                    reason = f"{reason} [{kind_label(exc.kind)}]"
+            return _fail(job_id, reason, active)
     finally:
         if owned:
             active.close()
@@ -147,10 +157,25 @@ def _publish(portal, job: dict, conn, *, now: str | None = None) -> str:
                        details={"file": converted_file["original_name"],
                                 "result": result}, conn=conn)
         if not result.get("ok"):
-            return _fail(
-                job_id,
-                f"upload failed for {converted_file['original_name']}: "
-                f"{result.get('error') or result.get('state') or 'unknown error'}", conn)
+            reason = (f"upload failed for {converted_file['original_name']}: "
+                      f"{result.get('error') or result.get('state') or 'unknown error'}")
+            kind = result.get("kind")
+            if kind:
+                try:
+                    portal_health.note_operation_failure(
+                        kind=kind, method="POST",
+                        path=f"rate-decks/{deck_id}/rates/import",
+                        status=result.get("status"),
+                        detail=str(result.get("error") or ""), now=now)
+                except Exception:  # noqa: BLE001 - health reporting is best-effort
+                    pass
+                reason = f"{reason} [{kind_label(kind)}]"
+            return _fail(job_id, reason, conn)
+        try:
+            portal_health.clear_operation_failure(
+                method="POST", path=f"rate-decks/{deck_id}/rates/import", now=now)
+        except Exception:  # noqa: BLE001 - health reporting is best-effort
+            pass
         errors = int(result.get("errors") or 0)
         if errors:
             return _fail(
@@ -207,10 +232,67 @@ def _finish_uploaded(portal, job: dict, job_id: int, deck_id: int, deck_name: st
         details["files"] = files
     jobs.transition(job_id, "uploaded", action="uploaded", actor="system",
                     details=details, conn=conn)
-    if not int(job.get("activate_now") or 0):
+    if int(job.get("activate_now") or 0):
+        return _activate_immediately(portal, job_id, deck_id, deck_name, trunk, conn,
+                                     now=now)
+    mode = str(job.get("activation_mode") or "").lower()
+    planned = job.get("planned_run_at")
+    if mode == "scheduled" and planned:
+        return _schedule_after_publish(job_id, deck_id, deck_name, trunk, conn,
+                                       str(planned), replace=bool(
+                                           job.get("activation_replace")),
+                                       now=now)
+    return "uploaded"
+
+
+def _schedule_after_publish(job_id: int, deck_id: int, deck_name: str, trunk: dict,
+                            conn, planned_run_at: str, *, replace: bool,
+                            now: str | None = None) -> str:
+    """Create the approved pending activation once the deck is verified on the switch."""
+    stamp = now or db.now_utc()
+    if str(planned_run_at) <= stamp:
+        # Publishing finished after the planned moment: never fire a late activation silently.
+        message = ("planned activation time passed while publishing - choose a new time on "
+                   "the Schedule step")
+        jobs.log_event(job_id, "planned_time_passed", actor="system",
+                       details={"planned_run_at": planned_run_at, "deck_id": deck_id},
+                       from_status="uploaded", to_status="uploaded", conn=conn)
+        notify.send("job_activation_blocked",
+                    f"Job #{job_id} uploaded to deck #{deck_id}, but its planned activation "
+                    f"time {planned_run_at} passed while publishing. Choose a new time.",
+                    job_id=job_id, details={"deck_id": deck_id,
+                                            "planned_run_at": planned_run_at,
+                                            "reason": message})
         return "uploaded"
-    return _activate_immediately(portal, job_id, deck_id, deck_name, trunk, conn,
-                                 now=now)
+    try:
+        assignment_id, cancelled = assignments.schedule_job(
+            job_id=job_id, deck_id=int(deck_id), deck_name=str(deck_name or ""),
+            trunk_id=int(trunk["id"]), trunk_name=str(trunk.get("name") or ""),
+            run_at=str(planned_run_at), replace=replace, now=stamp)
+    except Exception as exc:  # noqa: BLE001 - the deck is uploaded; leave it schedulable
+        jobs.log_event(job_id, "activation_schedule_blocked", actor="system",
+                       details={"deck_id": deck_id, "planned_run_at": planned_run_at,
+                                "error": str(exc)},
+                       from_status="uploaded", to_status="uploaded", conn=conn)
+        notify.send(
+            "job_activation_blocked",
+            f"Job #{job_id} uploaded to deck #{deck_id} but could not be scheduled for "
+            f"{planned_run_at}: {exc}", job_id=job_id,
+            details={"deck_id": deck_id, "planned_run_at": planned_run_at,
+                     "error": str(exc)})
+        return "uploaded"
+    for row in cancelled:
+        old_job_id = row.get("job_id")
+        if old_job_id and int(old_job_id) != job_id:
+            old = jobs.get_job(int(old_job_id), conn=conn)
+            if old and old["status"] == "scheduled":
+                jobs.transition(int(old_job_id), "uploaded",
+                                action="schedule_replaced", actor="system",
+                                details={"replaced_by_job": job_id}, conn=conn)
+    jobs.transition(job_id, "scheduled", action="scheduled", actor="system",
+                    details={"assignment_id": assignment_id, "run_at": planned_run_at,
+                             "source": "approval"}, conn=conn)
+    return "scheduled"
 
 
 def _activate_immediately(portal, job_id: int, deck_id: int, deck_name: str,
@@ -283,7 +365,7 @@ def _deck_rows(portal, deck_id: int) -> int | None:
 def _fail(job_id: int, reason: str, conn) -> str:
     try:
         jobs.transition(job_id, "failed", action="publish_failed", actor="system",
-                        failure_reason=reason, conn=conn)
+                        failure_reason=reason, failure_stage="publish", conn=conn)
     except Exception:  # noqa: BLE001 - the failure is already being recorded
         pass
     notify.send("job_failed", f"Job #{job_id} failed while publishing: {reason}",
@@ -295,7 +377,8 @@ def _needs_input(job_id: int, reason: str, conn, *, action: str = "publish_block
                  details: dict | None = None) -> str:
     try:
         jobs.transition(job_id, "needs_input", action=action, actor="system",
-                        failure_reason=reason, details=details, conn=conn)
+                        failure_reason=reason, failure_stage="publish", details=details,
+                        conn=conn)
     except Exception:  # noqa: BLE001 - the reason is reported either way
         pass
     notify.send("job_needs_input",

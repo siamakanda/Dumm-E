@@ -11,7 +11,8 @@ import jobs
 from webapp.deps import render
 
 router = APIRouter()
-UPCOMING_STATUSES = ("approved", "uploaded", "scheduled")
+UPCOMING_STATUSES = ("scheduled",)
+AWAITING_STATUSES = ("uploaded",)
 HISTORY_STATUSES = ("active", "rolled_back", "failed")
 SORT_OPTIONS = (
     ("soonest", "Soonest first"),
@@ -44,9 +45,22 @@ def _job_assignments() -> dict[int, dict]:
     return latest
 
 
+def _event_time(job_id: int, actions: tuple[str, ...]) -> str | None:
+    try:
+        events = jobs.events_for(int(job_id))
+    except Exception:  # noqa: BLE001 - history must render even if events are locked
+        return None
+    for event in reversed(events):
+        if event.get("action") in actions:
+            return event.get("ts")
+    return None
+
+
 def _context(request: Request) -> dict:
     tab = request.query_params.get("tab", "upcoming").strip().lower()
-    if tab not in ("upcoming", "history"):
+    if tab == "scheduled":
+        tab = "upcoming"
+    if tab not in ("upcoming", "awaiting", "history"):
         tab = "upcoming"
     q = request.query_params.get("q", "").strip()
     trunk_raw = request.query_params.get("trunk", "").strip()
@@ -54,7 +68,12 @@ def _context(request: Request) -> dict:
     sort = request.query_params.get("sort", "soonest").strip().lower()
     if sort not in {key for key, _ in SORT_OPTIONS}:
         sort = "soonest"
-    allowed = UPCOMING_STATUSES if tab == "upcoming" else HISTORY_STATUSES
+    if tab == "upcoming":
+        allowed = UPCOMING_STATUSES
+    elif tab == "awaiting":
+        allowed = AWAITING_STATUSES
+    else:
+        allowed = HISTORY_STATUSES
     all_jobs = jobs.list_jobs()
     assignment_map = _job_assignments()
     trunks = directory.list_trunks()
@@ -63,6 +82,9 @@ def _context(request: Request) -> dict:
     needle = q.lower()
     for job in all_jobs:
         if job.get("status") not in allowed:
+            continue
+        if (tab == "history" and job.get("status") == "failed"
+                and job.get("failure_stage") != "activation"):
             continue
         if trunk_id is not None and job.get("trunk_id") != trunk_id:
             continue
@@ -84,6 +106,10 @@ def _context(request: Request) -> dict:
             "display_name": display_name,
             "trunk_name": trunk_name,
             "scheduled_at": scheduled_at,
+            "event_at": (_event_time(int(job["id"]),
+                                     ("activated", "rolled_back", "activation_failed",
+                                      "missed_schedule", "activation_rescheduled"))
+                         if tab == "history" else None),
         })
         rows.append(row)
 

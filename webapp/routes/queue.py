@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
+import assignments
 import directory
 import domain
 import jobs
@@ -49,6 +50,31 @@ SORT_OPTIONS = (("newest", "Newest first"), ("oldest", "Oldest first"),
                 ("attention", "Needs attention first"))
 
 
+def _assignment_times() -> dict[int, dict]:
+    """Latest/active activation assignment per linked dashboard job."""
+    try:
+        rows = assignments.list_all()
+    except Exception:  # noqa: BLE001 - the queue must render even if assignments are locked
+        rows = []
+    chosen: dict[int, dict] = {}
+    for row in rows:
+        job_id = row.get("job_id")
+        if job_id is None:
+            continue
+        key = int(job_id)
+        existing = chosen.get(key)
+        if existing is None:
+            chosen[key] = row
+            continue
+        row_active = row.get("status") in (assignments.PENDING, assignments.RUNNING)
+        existing_active = existing.get("status") in (assignments.PENDING, assignments.RUNNING)
+        if (row_active and not existing_active) or (
+                row_active == existing_active
+                and int(row.get("id") or 0) > int(existing.get("id") or 0)):
+            chosen[key] = row
+    return chosen
+
+
 def _context(request: Request) -> dict:
     statuses, trunk_id, q = _filters(request)
     page = _parse_page(request)
@@ -69,15 +95,12 @@ def _context(request: Request) -> dict:
                                       row.get("effective_date"))
             or f"Task #{row['id']}")
     counts = jobs.status_counts()
-    attention = (counts.get("draft", 0) + counts.get("needs_input", 0)
-                 + counts.get("failed", 0))
+    attention = counts.get("needs_input", 0) + counts.get("failed", 0)
     attention_parts = []
     if counts.get("needs_input"):
         attention_parts.append(f"{counts['needs_input']} needs input")
     if counts.get("failed"):
         attention_parts.append(f"{counts['failed']} failed")
-    if counts.get("draft"):
-        attention_parts.append(f"{counts['draft']} draft")
     ready = counts.get("ready_for_review", 0)
     scheduled = counts.get("scheduled", 0)
     active = counts.get("active", 0)
@@ -94,6 +117,15 @@ def _context(request: Request) -> dict:
         "scheduled_active": scheduled + active,
         "scheduled_detail": " · ".join(scheduled_parts) or "No upcoming activations",
     }
+    assignment_map = _assignment_times()
+    for row in rows:
+        assignment = assignment_map.get(int(row["id"]))
+        scheduled_at = None
+        if (assignment
+                and assignment.get("status") in (assignments.PENDING, assignments.RUNNING)):
+            scheduled_at = assignment.get("run_at")
+        row["scheduled_at"] = scheduled_at
+        row["failure_stage"] = row.get("failure_stage")
     start_index = (page - 1) * PAGE_SIZE + 1 if total else 0
     end_index = min(page * PAGE_SIZE, total) if total else 0
     return {

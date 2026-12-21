@@ -3,7 +3,7 @@
     <div>
       <div class="eyebrow">Activation</div>
       <h2>{{ "Scheduled activation" if job.status == 'scheduled' else "Schedule activation" }}</h2>
-      <p class="card-sub">The deck is published. The live trunk will switch at the time below.</p>
+      <p class="card-sub">The deck is published and verified. The live trunk will switch at the time below.</p>
     </div>
     <span class="muted small-note">All times are UTC. Current UTC: {{ now_utc }}</span>
   </div>
@@ -12,7 +12,7 @@
     <div class="activation-time-panel">
       <span class="diagnostic-label">Activation time</span>
       <strong class="mono activation-big">{{ job_assignment.run_at }}</strong>
-      <span class="muted">{{ job_assignment.status | capitalize }}</span>
+      <span class="muted">{{ job_assignment.status | capitalize }} <span class="local-time-hint" data-local-utc="{{ job_assignment.run_at }}"></span></span>
     </div>
     <p class="current-schedule">
       Current schedule: <strong class="mono">{{ job_assignment.run_at }}</strong> ({{ job_assignment.status }})
@@ -87,7 +87,7 @@
                {% if form_replace %}checked{% endif %}> Replace existing schedule
       </label>
     {% endif %}
-    <button type="submit" class="button primary">{{ "Change Schedule" if job.status == 'scheduled' and job_assignment else "Schedule activation" }}</button>
+    <button type="submit" class="button primary">{{ "Change Schedule" if job.status == 'scheduled' and job_assignment else ("Reschedule activation" if job.status == 'failed' else "Schedule activation") }}</button>
   </form>
   {% if job.status == 'scheduled' and job_assignment and job_assignment.status == 'pending' %}
     <!-- Cancel schedule is also available as the secondary button above. -->

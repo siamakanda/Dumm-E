@@ -90,39 +90,25 @@ def _ready_job(tmp_path, *, csv_text=CSV, compute_diff=True):
     return job_id
 
 
-def test_upload_collects_inputs_and_creates_draft(client):
+def test_upload_collects_inputs_and_auto_starts_processing(client):
     _login(client)
     directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
     token = _token(client.get("/upload").text)
     response = client.post("/upload", data={
         "csrf_token": token, "trunk_id": "87",
         "effective_date": "2026-12-16", "billing_cycle": "12/6",
-        "confirm_billing_cycle": "1",
     }, files={"files": ("deck.csv", CSV.encode(), "text/csv")})
     assert response.status_code == 303
-    assert response.headers["location"].endswith("?notice=inputs_collected")
+    assert response.headers["location"].endswith("?notice=processing_started")
     job_id = int(response.headers["location"].split("?")[0].rsplit("/", 1)[1])
     job = jobs.get_job(job_id)
-    assert job["status"] == "draft"
+    assert job["status"] == "received"
     assert job["effective_date"] == "2026-12-16"
     assert job["billing_cycle"] == "12/6"
     assert job["billing_cycle_confirmed"] == 1
     assert jobs.list_files(job_id)[0]["original_name"] == "deck.csv"
 
-    # The worker ignores draft jobs; no conversion starts.
-    def no_portal():
-        raise AssertionError("portal should not be used")
-
-    daemon.tick(portal_factory=no_portal)
-    assert jobs.get_job(job_id)["status"] == "draft"
-    assert not [f for f in jobs.list_files(job_id) if f["role"] == "converted"]
-
-    process_token = _token(client.get(f"/jobs/{job_id}").text)
-    started = client.post(f"/jobs/{job_id}/process",
-                          data={"csrf_token": process_token})
-    assert started.status_code == 303
-    assert started.headers["location"].endswith("?notice=processing_started")
-    assert jobs.get_job(job_id)["status"] == "received"
+    # Processing starts without a second click and only converts once.
     assert job_runner.process_job(job_id) == "ready_for_review"
     converted = [f for f in jobs.list_files(job_id) if f["role"] == "converted"]
     assert len(converted) == 1
@@ -436,10 +422,7 @@ def test_dashboard_upload_accepts_zip_and_converts(client, tmp_path):
     }, files={"files": ("deck.zip", buffer.getvalue(), "application/zip")})
     assert response.status_code == 303
     job_id = int(response.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
-    assert jobs.get_job(job_id)["status"] == "draft"
-    process_token = _token(client.get(f"/jobs/{job_id}").text)
-    assert client.post(f"/jobs/{job_id}/process",
-                       data={"csrf_token": process_token}).status_code == 303
+    assert jobs.get_job(job_id)["status"] == "received"
     assert job_runner.process_job(job_id) == "ready_for_review"
 
 
@@ -480,7 +463,7 @@ def test_zip_extracts_nested_files_and_merges(client):
     assert response.status_code == 303
     job_id = int(response.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
     job = jobs.get_job(job_id)
-    assert job["status"] == "draft" and job["merge_files"] == 1
+    assert job["status"] == "received" and job["merge_files"] == 1
     originals = [f for f in jobs.list_files(job_id) if f["role"] == "original"]
     assert [f["original_name"] for f in originals] == [
         "bundle.zip/rates/a/north.csv",
@@ -490,11 +473,7 @@ def test_zip_extracts_nested_files_and_merges(client):
     page = client.get(f"/jobs/{job_id}").text
     assert "bundle.zip/rates/a/north.csv" in page
     assert "Merge into one converted deck" in page
-    assert "checked" in page
 
-    process_token = _token(page)
-    assert client.post(f"/jobs/{job_id}/process",
-                       data={"csrf_token": process_token}).status_code == 303
     assert job_runner.process_job(job_id) == "ready_for_review"
     converted = [f for f in jobs.list_files(job_id) if f["role"] == "converted"]
     assert len(converted) == 1
@@ -520,9 +499,6 @@ def test_zip_extracted_files_convert_separately_without_merge(client):
     assert response.status_code == 303
     job_id = int(response.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
     assert jobs.get_job(job_id)["merge_files"] == 0
-    token = _token(client.get(f"/jobs/{job_id}").text)
-    assert client.post(f"/jobs/{job_id}/process",
-                       data={"csrf_token": token}).status_code == 303
     assert job_runner.process_job(job_id) == "ready_for_review"
     converted = [f for f in jobs.list_files(job_id) if f["role"] == "converted"]
     assert len(converted) == 2

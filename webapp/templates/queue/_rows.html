@@ -4,15 +4,23 @@
 {% for job in rows %}
   <tr class="task-row status-row-{{ job.status }}">
     <td class="task-cell">
-      <a class="task-name" href="{{ next_action_href(job.id, job.status) }}">{{ job.display_name }}</a>
-      <span class="task-sub"><span class="mono">#{{ job.id }}</span> · {{ job.carrier_name or job.source or "Carrier" }} · Carrier rate deck</span>
+      <a class="task-name" href="{{ next_action_href(job.id, job.status, job.failure_stage) }}">{{ job.display_name }}</a>
+      <span class="task-sub"><span class="mono">#{{ job.id }}</span> · {{ job.carrier_name or job.source or "Carrier" }}</span>
     </td>
     <td class="trunk-cell">{{ job.trunk_name or "—" }}</td>
     <td class="date-cell">{{ job.effective_date | short_date }}</td>
     <td>{{ status_badge(job.status) }}</td>
-    <td class="updated-cell">{{ job.updated_at | short_datetime }}</td>
     <td class="action-cell">
-      <a class="next-action" href="{{ next_action_href(job.id, job.status) }}">{{ next_action(job.status) }} <span aria-hidden="true">→</span></a>
+      <a class="next-action" href="{{ next_action_href(job.id, job.status, job.failure_stage) }}">{{ next_action(job.status, job.failure_stage) }} <span aria-hidden="true">→</span></a>
+      {% if job.status == 'scheduled' and job.scheduled_at %}
+        <span class="next-action-meta">Activates {{ job.scheduled_at | short_datetime }} UTC</span>
+      {% elif job.status == 'active' %}
+        <span class="next-action-meta">Live since {{ job.updated_at | short_datetime }} UTC</span>
+      {% elif job.status == 'failed' and job.failure_reason %}
+        <span class="next-action-meta error">{{ job.failure_reason | truncate(70, true, '…') }}</span>
+      {% elif job.status == 'approved' and job.planned_run_at %}
+        <span class="next-action-meta">Planned {{ job.planned_run_at | short_datetime }} UTC</span>
+      {% endif %}
       {% if job.status in deletable_statuses %}
         <a class="row-delete-link" href="/jobs/{{ job.id }}/delete" aria-label="Delete task #{{ job.id }}" title="Delete task">⋯</a>
       {% endif %}
@@ -20,7 +28,7 @@
   </tr>
 {% else %}
   <tr>
-    <td colspan="6" class="empty-cell">
+    <td colspan="5" class="empty-cell">
       <div class="empty-state">
         <span class="empty-icon" aria-hidden="true">☰</span>
         {% if has_filters %}

@@ -59,7 +59,8 @@ def _process(job: dict, conn, *, now: str | None = None, progress=None) -> str:
     originals = [f for f in jobs.list_files(job_id, conn=conn) if f["role"] == "original"]
     if not originals:
         jobs.transition(job_id, "needs_input", action="needs_input",
-                        failure_reason="no source files", conn=conn)
+                        failure_reason="no source files", failure_stage="processing",
+                        conn=conn)
         return "needs_input"
 
     jobs.clear_diff(job_id, conn=conn)
@@ -148,12 +149,12 @@ def _process(job: dict, conn, *, now: str | None = None, progress=None) -> str:
     except NeedsInput as exc:
         _cleanup_partial(job_id, conn)
         jobs.transition(job_id, "needs_input", action="needs_input",
-                        failure_reason=str(exc), conn=conn)
+                        failure_reason=str(exc), failure_stage="processing", conn=conn)
         return "needs_input"
     except (UnknownLayout, ValueError, OSError, KeyError) as exc:
         _cleanup_partial(job_id, conn)
         jobs.transition(job_id, "needs_input", action="needs_input",
-                        failure_reason=str(exc), conn=conn)
+                        failure_reason=str(exc), failure_stage="processing", conn=conn)
         return "needs_input"
 
 

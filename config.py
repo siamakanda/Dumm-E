@@ -104,6 +104,44 @@ WORKER_TICK_SECONDS = int(os.getenv("WORKER_TICK_SECONDS", "15"))
 HEARTBEAT_OK_SECONDS = int(os.getenv("HEARTBEAT_OK_SECONDS", "120"))
 HEARTBEAT_WARN_SECONDS = int(os.getenv("HEARTBEAT_WARN_SECONDS", "300"))
 
+# ---- portal API contract health (canary + fail-safe gate) ----------------
+PORTAL_HEALTH_ENABLED = os.getenv("PORTAL_HEALTH_ENABLED", "1").strip().lower() not in (
+    "0", "false", "no", "off")
+# How often the worker runs the read-only contract canary (seconds).
+PORTAL_HEALTH_INTERVAL_SECONDS = int(os.getenv("PORTAL_HEALTH_INTERVAL_SECONDS", "600"))
+# Transient failures (timeout/5xx/429) need this many consecutive probes before "broken".
+PORTAL_HEALTH_FAILURE_THRESHOLD = int(os.getenv("PORTAL_HEALTH_FAILURE_THRESHOLD", "2"))
+# Repeat a still-broken alert on this cadence (seconds).
+PORTAL_HEALTH_REMINDER_SECONDS = int(os.getenv("PORTAL_HEALTH_REMINDER_SECONDS", "3600"))
+# Pending activations due within this many hours trigger the louder urgent alert.
+PORTAL_HEALTH_URGENT_HOURS = int(os.getenv("PORTAL_HEALTH_URGENT_HOURS", "4"))
+# Trunk used by the canary (empty means the first trunk the portal returns).
+PORTAL_HEALTH_TRUNK_NAME = os.getenv("PORTAL_HEALTH_TRUNK_NAME", "BTCL TNT TRUNK").strip()
+# Skip mutating worker operations while the contract is definitively broken.
+PORTAL_HEALTH_PAUSE_ON_BROKEN = os.getenv(
+    "PORTAL_HEALTH_PAUSE_ON_BROKEN", "1").strip().lower() not in ("0", "false", "no", "off")
+# Live-operation failures (import/export/assign) expire after this long without repetition;
+# a successful operation on the same endpoint clears them sooner.
+PORTAL_HEALTH_OPERATION_TTL_SECONDS = int(os.getenv(
+    "PORTAL_HEALTH_OPERATION_TTL_SECONDS", "3600"))
+
+
+def _precheck_minutes(raw: str) -> tuple[int, ...]:
+    values: set[int] = set()
+    for part in str(raw or "").split(","):
+        try:
+            minutes = int(part.strip())
+        except ValueError:
+            continue
+        if minutes > 0:
+            values.add(minutes)
+    return tuple(sorted(values, reverse=True))
+
+
+# Pre-activation canary windows (minutes before a scheduled activation).
+# Set to "0" or leave empty to disable pre-activation probes.
+PORTAL_PRECHECK_MINUTES = _precheck_minutes(os.getenv("PORTAL_PRECHECK_MINUTES", "30,10"))
+
 # ---- create-deck intent log (PROJECT_PLAN I5) ----------------------------
 # Written before and after a deck create, so a process crash cannot lead to a duplicate deck.
 OPERATIONS_LOG = Path(os.getenv("OPERATIONS_LOG", str(DATA_DIR / "operations.jsonl")))
@@ -135,12 +173,33 @@ ARCHIVE_RETENTION_DAYS = int(os.getenv("ARCHIVE_RETENTION_DAYS", "180"))
 DECK_KEEP_PER_TRUNK = int(os.getenv("DECK_KEEP_PER_TRUNK", "4"))
 
 # ---- notifications (M10 / D8) --------------------------------------------
-# none|slack|discord|webhook|telegram - failures and rollbacks only.
+# none|slack|discord|webhook|telegram|email - failures, rollbacks and portal API alerts.
 NOTIFY_CHANNEL = os.getenv("NOTIFY_CHANNEL", "none").strip().lower() or "none"
 NOTIFY_WEBHOOK_URL = os.getenv("NOTIFY_WEBHOOK_URL", "").strip()
 NOTIFY_TELEGRAM_TOKEN = os.getenv("NOTIFY_TELEGRAM_TOKEN", "").strip()
 NOTIFY_TELEGRAM_CHAT_ID = os.getenv("NOTIFY_TELEGRAM_CHAT_ID", "").strip()
 NOTIFY_TIMEOUT_SECONDS = int(os.getenv("NOTIFY_TIMEOUT_SECONDS", "10"))
+# SMTP email channel (NOTIFY_CHANNEL=email). stdlib smtplib; no extra dependency.
+NOTIFY_SMTP_HOST = os.getenv("NOTIFY_SMTP_HOST", "").strip()
+NOTIFY_SMTP_PORT = int(os.getenv("NOTIFY_SMTP_PORT", "587"))
+# starttls (587) | ssl (465) | none (plain relay)
+NOTIFY_SMTP_SECURITY = os.getenv("NOTIFY_SMTP_SECURITY", "starttls").strip().lower()
+NOTIFY_SMTP_USER = os.getenv("NOTIFY_SMTP_USER", "").strip()
+NOTIFY_SMTP_PASSWORD = os.getenv("NOTIFY_SMTP_PASSWORD", "")
+# From address defaults to NOTIFY_SMTP_USER; To is a comma-separated recipient list.
+NOTIFY_EMAIL_FROM = os.getenv("NOTIFY_EMAIL_FROM", "").strip()
+NOTIFY_EMAIL_TO = os.getenv("NOTIFY_EMAIL_TO", "").strip()
+NOTIFY_EMAIL_SUBJECT_PREFIX = os.getenv("NOTIFY_EMAIL_SUBJECT_PREFIX", "[Dumm-E]").strip() or "[Dumm-E]"
+# Durable notification outbox: retry transient failures with exponential backoff.
+NOTIFY_MAX_ATTEMPTS = int(os.getenv("NOTIFY_MAX_ATTEMPTS", "6"))
+NOTIFY_RETRY_BASE_SECONDS = int(os.getenv("NOTIFY_RETRY_BASE_SECONDS", "60"))
+NOTIFY_RETRY_MAX_SECONDS = int(os.getenv("NOTIFY_RETRY_MAX_SECONDS", "3600"))
+NOTIFY_FLUSH_LIMIT = int(os.getenv("NOTIFY_FLUSH_LIMIT", "10"))
+# A row stuck in 'sending' (crashed process) is reclaimed back to pending after this long.
+NOTIFY_STALE_SENDING_SECONDS = int(os.getenv("NOTIFY_STALE_SENDING_SECONDS", "300"))
+NOTIFY_DISPATCH_INTERVAL_SECONDS = int(os.getenv("NOTIFY_DISPATCH_INTERVAL_SECONDS", "15"))
+# Sent/failed outbox rows older than this many days are pruned (0 disables).
+NOTIFY_RETENTION_DAYS = int(os.getenv("NOTIFY_RETENTION_DAYS", "30"))
 
 # ---- structured worker logs (M10 / D8) ------------------------------------
 # JSONL records (one object per line) with job_id where relevant; shown on /system.

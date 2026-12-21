@@ -50,6 +50,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
             if request.headers.get("HX-Request") == "true":
                 return JSONResponse({"detail": "authentication required"}, status_code=401)
             return RedirectResponse("/login", status_code=303)
+        if str(request.session.get("pw_epoch") or "") != security.password_epoch():
+            request.session.clear()
+            if request.headers.get("HX-Request") == "true":
+                return JSONResponse({"detail": "authentication required"}, status_code=401)
+            return RedirectResponse("/login", status_code=303)
         return await call_next(request)
 
 
@@ -213,7 +218,14 @@ def create_app() -> FastAPI:
     templates.env.filters["short_datetime"] = _short_datetime_filter
     templates.env.filters["utc_short"] = _utc_short_filter
     templates.env.filters["bytesize"] = _bytesize_filter
-    templates.env.globals["asset_version"] = ui.APP_VERSION
+    static_dir = BASE_DIR / "static"
+    try:
+        static_stamp = max(int((static_dir / name).stat().st_mtime)
+                           for name in ("app.css", "app.js"))
+        asset_version = f"{ui.APP_VERSION}-{static_stamp}"
+    except OSError:
+        asset_version = ui.APP_VERSION
+    templates.env.globals["asset_version"] = asset_version
     app.state.templates = templates
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
     app.include_router(auth_routes.router)

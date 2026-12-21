@@ -31,13 +31,14 @@
           <li>{{ d.name }} &mdash; job <a href="/jobs/{{ d.job_id }}">#{{ d.job_id }}</a></li>
         {% endfor %}
       </ul>
-      <p>Tick &ldquo;Upload anyway&rdquo; and submit again to create another job.</p>
+      <p>Your files are held ready &mdash; tick &ldquo;Upload anyway&rdquo; and confirm to create another task without selecting them again.</p>
     </div>
   </div>
 {% endif %}
 
 <form method="post" action="/upload" enctype="multipart/form-data" class="upload-layout" id="upload-form">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if upload_token %}<input type="hidden" name="upload_token" value="{{ upload_token }}">{% endif %}
   <div class="upload-main">
     <section class="card carrier-files-card">
       <h2>Carrier files</h2>
@@ -50,12 +51,19 @@
         <span class="muted">or choose files from your device</span>
         <span class="button secondary dropzone-button">Browse files</span>
         <span class="sr-only">Choose carrier files</span>
-        <input id="files" name="files" type="file" multiple accept="{{ accepted }}" required>
+        <input id="files" name="files" type="file" multiple accept="{{ accepted }}"{% if not upload_token %} required{% endif %}>
       </label>
       <div class="upload-file-section">
         <div class="upload-section-label">Files added</div>
+        {% if pending_files %}
+          <ul class="side-file-list">
+            {% for name in pending_files %}
+              <li class="side-file-row"><span class="file-icon" aria-hidden="true">▤</span><span class="side-file-main"><strong class="mono">{{ name }}</strong><span class="muted">Ready to confirm</span></span></li>
+            {% endfor %}
+          </ul>
+        {% endif %}
         <div id="upload-file-list" class="upload-file-list" aria-live="polite"></div>
-        <p id="upload-file-empty" class="muted upload-file-empty">No files selected yet. Choose CSV, XLSX, or ZIP files above.</p>
+        <p id="upload-file-empty" class="muted upload-file-empty">{% if pending_files %}Files above are staged; leave the picker empty to reuse them, or choose files to replace them.{% else %}No files selected yet. Choose CSV, XLSX, or ZIP files above.{% endif %}</p>
       </div>
     </section>
   </div>
@@ -101,12 +109,7 @@
           <input id="billing_cycle" name="billing_cycle"
                  value="{{ billing_cycle or default_billing_cycle }}"
                  data-default="{{ default_billing_cycle }}" placeholder="{{ default_billing_cycle }}">
-          <p class="muted helper-text left">First 12 seconds, then 6-second increments.</p>
-          <label class="check subtle-check">
-            <input type="checkbox" name="confirm_billing_cycle" value="1"
-                   {% if confirm_billing_cycle %}checked{% endif %}>
-            Confirm the billing cycle I supplied above
-          </label>
+          <p class="muted helper-text left">First 12 seconds, then 6-second increments. The cycle you submit with the upload is treated as confirmed; leave blank to resolve it from the file instead.</p>
         </div>
 
         <details class="advanced-box" open>
@@ -116,7 +119,7 @@
                    {% if merge_files %}checked{% endif %}>
             Merge all files into one deck
           </label>
-          <p class="muted helper-text left">Collects trunk, date, cycle and files now; conversion starts when you click Start Processing on the task page. If the filename contains a date it is only a hint &mdash; a different date inside the file stops processing for confirmation.</p>
+          <p class="muted helper-text left">Conversion starts automatically once the upload is submitted. If the filename contains a date it is only a hint &mdash; a different date inside the file stops processing for confirmation.</p>
         </details>
       </div>
 

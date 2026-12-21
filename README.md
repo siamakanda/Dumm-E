@@ -13,7 +13,7 @@ The portal is live billing infrastructure, so a run stops before writing anythin
 deck fails validation, never creates a second deck with an existing name, and never lets an
 assignment run automatically on upload without an explicit operator decision.
 
-**Last updated:** 2026-12-21 · branch `main` · version `3.14.1` · **1398 tests passing** ·
+**Last updated:** 2026-12-21 · branch `main` · version `3.14.1` · **1481 tests passing** ·
 Linux VPS production target behind nginx/TLS.
 
 This is the single combined project document: it merges the former product spec, operator README,
@@ -266,10 +266,14 @@ names the exact file to edit:
   edit the file above, set both values, then run again
 ```
 
-Credentials live in `.env` and are edited by hand; there is **no in-app login**. That is deliberate:
-a mistyped password must never overwrite a working one. The check is only applied to interactive
-conversion runs: `--run-scheduled`, `--test-worker`, `--list-assignments`, `--status` and friends
-report their own errors and are never blocked behind a prompt.
+Portal credentials live in `.env` and are edited by hand; the interactive CLI has **no in-app
+login** prompt. The dashboard password can be changed after signing in at **Settings → Dashboard
+password** after verifying the current password (stored as a salted scrypt hash in SQLite;
+`.env`'s `WEB_PASSWORD_HASH` is never rewritten and remains the fallback; changing the password
+signs out every other dashboard session). The first-run check is
+only applied to interactive conversion runs: `--run-scheduled`, `--test-worker`,
+`--list-assignments`, `--status` and friends report their own errors and are never blocked behind
+a prompt.
 
 ### Usage
 
@@ -636,10 +640,22 @@ administrative audit records (task deletions/discards, learning-profile/alias ch
 downloads `admin-audit.csv`, `/system` shows the latest security events, and both JSONL logs
 rotate to `.1` at their configured max size. JSONL log/audit files are created owner-only
 (`0600`); rotate the systemd-appended `worker.log`/`web.log`/`backup.log` with
-`deploy/logrotate-dumm-e`. Every failure/rollback can
-also notify one configured channel (`NOTIFY_CHANNEL` = `slack` / `discord` / `webhook` / `telegram`
-or `none`; see `.env.example`). A pending assignment missed by more than
-`ASSIGN_MAX_LATENESS_HOURS` (default 24h) is marked failed for review instead of firing late.
+`deploy/logrotate-dumm-e`. Every failure/rollback and portal-health alert can notify one
+configured channel (`NOTIFY_CHANNEL` = `slack` / `discord` / `webhook` / `telegram` / `email` or
+`none`; see `.env.example`). The email channel uses stdlib SMTP: `NOTIFY_SMTP_HOST`,
+`NOTIFY_SMTP_PORT` (587), `NOTIFY_SMTP_SECURITY` (`starttls` default / `ssl` for 465 / `none`),
+optional `NOTIFY_SMTP_USER` + `NOTIFY_SMTP_PASSWORD`, `NOTIFY_EMAIL_FROM` (defaults to the SMTP
+user), comma-separated `NOTIFY_EMAIL_TO`, and `NOTIFY_EMAIL_SUBJECT_PREFIX`; configured secrets
+are redacted from subjects, bodies and errors. Notifications are recorded in the SQLite
+`notifications` outbox before sending: the first attempt is immediate, and transient failures retry
+with exponential backoff (`NOTIFY_MAX_ATTEMPTS` 6, `NOTIFY_RETRY_BASE_SECONDS` 60,
+`NOTIFY_RETRY_MAX_SECONDS` 3600, `NOTIFY_FLUSH_LIMIT` 10, `NOTIFY_STALE_SENDING_SECONDS` 300)
+through a background worker dispatcher; old sent/failed rows are pruned after
+`NOTIFY_RETENTION_DAYS` (default 30, 0 disables), stored message/detail text is redacted, repeated
+`worker_error` alerts are deduplicated for 15 minutes, and Settings shows pending/sent/failed
+counts plus the last error. A pending assignment
+missed by more than `ASSIGN_MAX_LATENESS_HOURS` (default 24h) is marked failed for review instead
+of firing late.
 Rate-diff reads prefer the switch's async CSV export (`POST rate-decks/{id}/rates/export`, poll
 `GET jobs/{id}`, download `GET jobs/{id}/file`) — one export instead of hundreds of paged GETs —
 and fall back to 500-row pages paced under the portal's 120 requests/min limit if export is
@@ -730,10 +746,21 @@ confirmation. Upload, Schedule (including a change-schedule dialog), Settings, I
 task Schedule/Rollback/Delete, and Login all use the shared design tokens, status chips, cards,
 dialogs and mobile breakpoints from `design/`.
 
-The dashboard serves `/login`, `/system` (Settings: Portal & Trunks, Remembered Mappings and
-System & Diagnostics with worker heartbeat, recent activity, backup status and collapsible advanced
-diagnostics), `/dashboard`
-(filterable, attention-ordered, HTMX-polled **Rate Activation Task** list; `/queue` still resolves),
+The colour theme is **Slate & Teal**: teal accent `#0f766e`, slate canvas `#f1f5f9`,
+white surfaces, `#e8eef5` sidebar, `#0f172a` text, `#64748b` muted text, `#d8e1eb` borders and
+soft slate shadows, with matching dark tokens (`#0b1220` canvas, `#111a2b` surfaces,
+`#1a2638` inset, `#0f1728` sidebar, `#243044` borders, `#e6edf7` text, `#94a3b8` muted,
+`#0c847b` accent and `#2dd4bf` info). Dark accent keeps white button text at AA contrast while
+staying visible on dark surfaces. Static CSS/JS URLs carry a file-mtime cache-buster so palette
+updates appear without stale browser caches.
+
+The dashboard serves `/login`, `/system` (Settings: Portal & Trunks; System Health with memory
+and disk; Portal API health showing failing checks first with a collapsible all-checks table;
+Remembered Mappings capped to the 3 most recent; a collapsible Dashboard password form; and
+collapsible System & Diagnostics tiles plus Advanced diagnostics with CPU/host health, runtime,
+logs and timing), `/dashboard` (compact summary chips, filterable, attention-ordered,
+HTMX-polled **Rate Activation Task** list with search/status visible and trunk/sort under
+"More filters"; `/queue` still resolves),
 `/upload` ("Upload a Deck": CSV/XLSX/ZIP, archived under `data/archive/`, duplicate SHA-256 prompt),
 `/trunks` (+ Sync now), and `/jobs/{id}` with a workflow breadcrumb
 **Dashboard › Task #N › Inputs › Mapping › Review › Schedule** (each step is its own always-visible
@@ -819,13 +846,24 @@ every subfolder becomes a separate source file on the Inputs page; non-deck file
 `__MACOSX` debris are ignored. Tick **Merge all source files** on Upload or Inputs to combine
 multiple files (across a ZIP, multiple ZIPs, or loose files) into one converted deck; leave it
 unticked to convert each file separately. Uploads are input-first: the Upload form collects
-trunk, optional effective date, optional billing cycle and files, then creates a `draft` task. The worker ignores drafts. Saving fields or mapping
-only stores inputs; it never starts conversion. Click **Start processing** on the Inputs page to
-queue conversion once; the rate diff runs once afterward. Later input edits mark the preview/diff
-stale and require an explicit **Reprocess deck** click before approval unlocks. The workflow uses
-dedicated task pages: **Inputs**, **Mapping**, **Review** (the approval form appears only when
-nothing blocks it), **Schedule** and **Rollback**. The Review page shows blockers with fix links
-instead of disabled approve controls when approval is not available. Tasks in safe local states
+trunk, optional effective date, optional billing cycle and files, then creates a `received` task
+and **conversion starts automatically** (the submitted billing cycle counts as confirmed). A
+duplicate-file warning stages the files under a short-lived token so **Upload anyway** confirms
+without re-selecting them. Processing is idempotent: a received job converts once, and later
+Inputs/Mapping saves only mark preview/diff stale without auto-replaying the same file — an
+explicit **Reprocess deck** click is required after input edits and approval stays locked until
+then. The workflow has four user-facing steps — **Upload → Review → Publish → Activate** — with
+Mapping available inline from Review when needed and Rollback on the active task. `/jobs/{id}`
+opens the current actionable step (Review, Publish/Schedule or Inputs). Review embeds an editable
+Deck details panel, conditional mapping link, findings, compact rate diff and the approval form
+(only when nothing blocks it) with the activation choice included: **Schedule activation** (UTC
+date/time, replacement warning for a pending trunk schedule), **Publish only**, or **Approve,
+Publish & Activate Immediately**. The publisher creates/uploads/verifies the deck and, for a
+scheduled approval, creates the pending assignment automatically once verified (a planned time
+that passes during publishing is never fired late — the task waits as Awaiting schedule).
+Failures are stage-aware: publish failures can **Retry publish** without reconverting or
+re-approving; permanent activation failures mark the task failed with a **Reschedule activation**
+action that reuses the verified uploaded deck. Tasks in safe local states
 (`draft`, `needs_input`, `ready_for_review`, `failed`, `rolled_back`) can be deleted from the
 dashboard/task page via a confirmation page — switch decks are never deleted there — and a source
 file can be removed from an editable task on its Inputs page. **Uploaded / scheduled tasks** have
@@ -863,6 +901,10 @@ Accessibility and page-weight checks are recorded in
    WEB_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
    WEB_COOKIE_SECURE="1"
    ```
+   Once signed in, the password can be changed from **Settings → Dashboard password** (current
+   password verified, minimum 12 characters; the new scrypt hash is stored in SQLite, `.env`
+   remains untouched as the fallback, and other signed-in sessions are invalidated).
+   `--hash-password` remains available for the `.env` fallback.
 2. Install the web unit (`deploy/dumm-e-web.service` is a template — adjust the path):
    ```bash
    systemctl --user daemon-reload
@@ -1001,13 +1043,13 @@ sitting and has its own test file.
 | `domain.py` | The vocabulary the rest shares: `Conversion`, `UnknownLayout`, `MissingInput`, `build_deck_name`, `parse_billing_cycle`, `needs_billing_cycle`. No I/O. |
 | `diff.py` | `compare_files` / `delta_warning` — the rate diff between the converted CSV(s) and the deck currently assigned to the trunk (invariant I4). Counts new/removed/changed prefixes and up/down rate cells, keeps the largest moves as `Decimal`, and warns (`delta_as_full`) when the new deck covers less than `PREFIX_COUNT_FULL_WARN` of the active one. Pure and offline; the caller supplies the active rows. |
 | `operations.py` | Append-only intent log (`data/operations.jsonl`). A `pending` `create_deck` line written before the create call, and read back by `publish`, is what stops a crashed run from creating a second deck (invariant I5). |
-| `db.py` | Dashboard SQLite store: connects to the shared `data/dumm_e.db` (WAL, FK on, busy_timeout first), applies numbered `migrations/*.sql` tracked in `schema_migrations` once per DB file per process, coexists with `assignments.py`'s PRAGMA user_version. |
+| `db.py` | Dashboard SQLite store: connects to the shared `data/dumm_e.db` (WAL, FK on, busy_timeout first), applies numbered `migrations/*.sql` tracked in `schema_migrations` once per DB file per process, coexists with `assignments.py`'s PRAGMA user_version. Pending migrations run atomically under one `BEGIN IMMEDIATE` transaction (concurrent web/worker startups serialize and re-read applied versions), and `ADD COLUMN` steps are skipped when the column already exists so a partially-migrated DB still starts. |
 | `jobs.py` | Job state machine: `ALLOWED_TRANSITIONS` table (including `draft`), `create_job`, `transition` (transactional update + `job_events` audit row), `inputs_hash`/`reprocess_needed`, files and event helpers. |
 | `commands.py` | Web→worker command queue (`pending`→`running`→`done`/`failed`): atomic `claim_next`, `finish`, `reclaim_stale`. |
-| `health.py` | Worker heartbeat in `settings` (`write_heartbeat`/`heartbeat`), `worker_state` thresholds (ok <120 s, warn <300 s, fail), `background_activity` for the header activity pill (also supplies worker badge state in one query), `system_info` for the System page. |
-| `daemon.py` | Continuous worker loop (`tick`, `run_forever`): heartbeat, received jobs (`job_runner`, background `ConversionDispatcher` with `job_progress`), rate diffs (`diff_runner`, background `DiffDispatcher` thread with `diff_progress`), approved jobs (`job_publisher`), due assignments via `worker.run_due`, command execution (`sync_trunks`, `rollback`), persistent `PortalSession` reuse (main loop + diff thread). |
-| `retention.py` | Conservative archive cleanup: plans/deletes old unreferenced files and older per-trunk local deck jobs under `ARCHIVE_DIR` (protected statuses + newest N kept), prunes empty dirs. |
-| `deck_retention.py` | Dumm-E-owned switch deck retention: ledger + job ownership mapping, assigned/scheduled/protected rules, newest N per trunk, dry-run plan and guarded apply. |
+| `health.py` | Worker heartbeat in `settings` (`write_heartbeat`/`heartbeat`), `worker_state` thresholds (ok <120 s, warn <300 s, fail), `background_activity` for the header activity pill (also supplies worker badge state in one query), and `system_info` for the Settings page: app diagnostics plus host CPU count/load average + load %, RAM/swap usage, data-directory disk usage, uptime, hostname, platform/architecture and Python version (Linux `/proc`; degrades to Unavailable elsewhere). |
+| `daemon.py` | Continuous worker loop (`tick`, `run_forever`): heartbeat, received jobs (`job_runner`, background `ConversionDispatcher` with `job_progress`), rate diffs (`diff_runner`, background `DiffDispatcher` thread with `diff_progress`), approved jobs (`job_publisher`), due assignments via `worker.run_due`, command execution (`sync_trunks`, `rollback`), persistent `PortalSession` reuse (main loop + diff thread). Also schedules the read-only portal contract canary on startup/interval and pre-activation windows, emits `portal_health` worker events, and pauses mutating portal work while health is `broken`. |
+| `retention.py` | Conservative archive cleanup: plans/deletes old unreferenced files and older per-trunk local deck jobs under `ARCHIVE_DIR` (protected statuses + newest N kept), prunes empty dirs. Files still referenced by any other job (e.g. deduplicated archive copies) are never pruned; applying a reviewed plan re-checks current job status and references before each unlink. |
+| `deck_retention.py` | Dumm-E-owned switch deck retention: ledger + job ownership mapping, assigned/scheduled/protected rules, newest N per trunk, dry-run plan and guarded apply that re-checks live assignments and pending/scheduled job references before each delete. |
 | `timing.py` | JSONL timing telemetry (size-rotated) + `timed()` context manager + `summarize()` for `/system` and `--timing-report`. |
 | `diff_runner.py` | Rate diff vs active deck (portal export-first fetch with paced 500-row fallback), gzip disk row cache (`data/diff_cache`, 24h, metadata-signature + rate-count validated), converted-deck cache pre-warm, progress callbacks, stale-result guard. |
 | `directory.py` | `sync_trunks(portal)` upserts carriers/trunks into the DB and records each trunk's active-deck `billing_cycle` as a local prefill hint; `list_trunks` reads them. |
@@ -1016,17 +1058,17 @@ sitting and has its own test file.
 | `learning.py` | Learned mappings (D6): normalized header fingerprint, carrier-scoped `header_profile` (keeps transforms), global `global_column_alias` shared across all trunks/carriers (column names only), global profile reuse across carriers, scoped `trunk_alias` save/find/toggle/list (never global), and "review needed" flags for failed/rolled-back source jobs. |
 | `deck_ownership.py` | Durable SQLite ledger (`owned_decks`) of switch decks created/resumed by Dumm-E, with operations-log fallback and startup backfill; rollback/discard/retention check it before deleting and forget deleted decks. |
 | `self_test.py` | `--self-test`: scratch deck create → upload/verify → activate/read-back → restore previous/read-back → delete, restricted to exactly one `BTCL TNT TRUNK`; cleanup restores the trunk and deletes the deck where safe. |
-| `migrations/001_init.sql` … `008_deck_ownership.sql` | Dashboard store, learning (`002`/`003`), input gate (`004`), merge choice (`005`), global aliases (`006`), immediate activation (`007`) and the durable `owned_decks` ledger (`008`). |
+| `migrations/001_init.sql` … `011_workflow.sql` | Dashboard store, learning (`002`/`003`), input gate (`004`), merge choice (`005`), global aliases (`006`), immediate activation (`007`), the durable `owned_decks` ledger (`008`), per-endpoint portal API contract health (`009`), the notification delivery outbox (`010`) and approval-time activation plans / failure stages (`011`). |
 | `backup.py` | SQLite online backup (single-file snapshot, integrity+schema validation, rotation), verified restore with pre-restore safety-copy rotation, live writer/web-port guard (`--force` override), and sidecar cleanup. |
-| `notify.py` | Best-effort failure/rollback notifications for Slack, Discord, generic webhook and Telegram; redacts secrets from errors. |
+| `notify.py` | Best-effort failure/rollback/portal-health notifications for Slack, Discord, generic webhook, Telegram and SMTP email (`NOTIFY_CHANNEL=email`; STARTTLS/SSL/plain, optional login, multiple recipients), backed by a durable SQLite outbox with exponential-backoff retries, stale-send reclaim, dedupe cooldowns and a background worker dispatcher; secrets are redacted from errors, subjects and bodies. |
 | `worker_log.py` | Structured JSONL worker event log (`logs/worker.jsonl`) with `job_id`, size-based rotation to `.1`, plus `tail()` used by `/system`. |
 | `web_log.py` | Structured web/security JSONL (`logs/web.jsonl`, rotate to `.1`): request-metadata helpers, secret redaction, bounded traceback formatting, login/CSRF/mutation/error events keyed by `request_id`. |
 | `admin_audit.py` | Append-only admin audit JSONL (`data/admin_audit.jsonl`): task deletions, source-file removal and learning-profile/alias mutations that must survive row deletion. |
 | `approvals.py` | Approval checklist shared by the Approve panel and POST handler (errors, warnings, deck type, billing confirmation, readable diff, Full-vs-Delta acknowledgement, date/trunk, converted rows) and deck-name helper. |
-| `job_publisher.py` | Worker-side publishing of `approved` jobs: job-scoped create-deck intent, reuse/collision/name checks, `lrn_billing=True`, upload converted CSV(s), verify imported + switch deck row counts, pre-warm new-deck diff cache, resume-safe; transitions to `uploaded`/`needs_input`/`failed` with audit. For `activate_now` jobs it blanks every uploaded row's `effective_date` value (header and deck-name date kept) and immediately schedules/activates the deck through the assignment worker. |
+| `job_publisher.py` | Worker-side publishing of `approved` jobs: job-scoped create-deck intent, reuse/collision/name checks, `lrn_billing=True`, upload converted CSV(s), verify imported + switch deck row counts, pre-warm new-deck diff cache, resume-safe; transitions to `scheduled` (approval-time planned activation), `uploaded` (publish only / planned time passed), `needs_input`/`failed` with audit and stage-aware retry. For `activate_now` jobs it blanks every uploaded row's `effective_date` value (header and deck-name date kept) and immediately schedules/activates the deck through the assignment worker. Classified contract failures are recorded on the portal health page and included in the failure reason. |
 | `preview.py` | Streamed CSV paging (`read_page`) with an optional total hint so large decks are never loaded whole. |
 | `csvsafe.py` | Shared formula-injection guard (`safe_cell`, `sanitize_csv_text`) used by exports, file downloads and `diff.csv`. |
-| `webapp/` | FastAPI dashboard shell: `app.py` (middleware order security→session→request-log→auth, request IDs, error pages, Jinja `utc`/`bytesize` filters), `security.py` (scrypt, throttle, CSRF, CSP), `deps.py` (CSRF dependency + rejection log, template render), routes: `auth` (`/login`, `/logout` + security events), `system` (`/healthz`, `/`, `/system`), `queue` (`/dashboard` + `/queue` alias, partial rows), `schedule` (`/schedule` upcoming/history and change-schedule dialog), `upload` (`/upload`), `trunks` (`/trunks`, `/trunks/sync`), `jobs` (`/jobs/{id}`, `/understood`, `/mapping`, preview/diff/files/history partials, `/delete` confirm page, `/discard`, file remove, retry/approve/reject/schedule/rollback), `learning` (`/learning`, profile/global-alias/alias toggle + keep, `/learning/aliases`), `audit` (`/audit`), Jinja templates (macros, dashboard, upload, trunks, jobs with breadcrumb + status partial) + vendored HTMX/CSS/JS. |
+| `webapp/` | FastAPI dashboard shell: `app.py` (middleware order security→session→request-log→auth, request IDs, error pages, Jinja `utc`/`bytesize` filters), `security.py` (scrypt, throttle, CSRF, CSP, DB-backed password override + change throttle), `deps.py` (CSRF dependency + rejection log, template render, worker + portal-health summary context), routes: `auth` (`/login`, `/logout` + security events), `system` (`/healthz`, `/`, `/system` with the System Health card, Portal API health card, Dashboard password card/banner and `POST /system/password`), `queue` (`/dashboard` + `/queue` alias, partial rows, contextual scheduled/active/failure hints), `schedule` (`/schedule` Scheduled / Awaiting schedule / History tabs and one change-schedule dialog), `upload` (`/upload` auto-start + duplicate-confirm token), `trunks` (`/trunks`, `/trunks/sync`), `jobs` (`/jobs/{id}` current-step dispatch, `/understood`, `/review`, `/mapping`, `/schedule`, preview/diff/files/history partials, `/delete` confirm page, `/discard`, file remove, retry/retry-publish/approve/reject/schedule/rollback), `learning` (`/learning`, profile/global-alias/alias toggle + keep, `/learning/aliases`), `audit` (`/audit`), Jinja templates (macros, dashboard, upload, trunks, jobs with breadcrumb + status partial) + vendored HTMX/CSS/JS. |
 | `export.py` | `export_run_log()` — writes `assignments.csv` + `deck_responses.csv` into `data/exports/`, prefixing any formula-like cell with `'`. Read-only on the data dir. |
 | `prompting.py` | `make_ask()`, `ask_required()`, `ask_confirm()`, `ask_choice()`, and `ask_prefilled()`. The selector is a boxed panel (notes right-aligned to the border, selected row filled edge-to-edge) with a footer advertising only bindings that work: arrows/j/k, Home/End, 1-9, Enter, `Q` (the Quit row when the menu has one, else abort), `H`/`?` for a help overlay, Ctrl-C. There is also a pre-filled line editor, a `_select_many`/`ask_many` picker for the inbox, and non-tty/EOF → `MissingInput`. ESC/Q raise `domain.Cancelled` (deliberately not a `ValueError`, so it is never confused with `MissingInput`). All prompts lead with `▸` (`console.lead`); none use `?`. |
 | `inputs.py` | `resolve_inputs(files)` — the named paths, or every deck in `inbox/` — and `scan_folder()`. |
@@ -1040,14 +1082,15 @@ sitting and has its own test file.
 | `worker.py` | `run_due()` / `run_job()` — verify the deck, PATCH `rate_deck_id`, **read the trunk back and require it to point at the deck** (invariant I6; a silent no-op fails the job), exponential retry (up to 3×), reclaim stale jobs, audit to `data/assignments.jsonl`, and report each job. For assignments linked to a dashboard job it records `previous_deck_id` and moves the job `scheduled → active` after a verified activation. `rollback_job()` reverses a completed assignment: restores the recorded `previous_deck_id` (or clears the field), reads the trunk back to confirm, stamps `rolled_back_at`, then deletes the rolled-back deck only when Dumm-E created it and no trunk (outbound/inbound) still references it (recording `deck_deleted` / `deck_delete_skipped` / `deck_delete_error`; rollback still succeeds if kept), and audits it. It refuses when the job never completed, when no prior deck was captured, when the trunk has been re-pointed since, or when the read-back does not match — overwriting newer state with history is worse than doing nothing. |
 | `scheduler.py` | One interface, two supervisors. `backend()` is the only place that branches: `schtasks` on Windows, a continuous systemd user service on Linux, `unsupported` otherwise. `task_status()` / `installed()` / `worker_health()` / `install(interval_minutes)` / `remove()` behave identically either way, so the control panel never checks the OS. The run interval (5/10/15/20/30/60/120 min) applies to the Windows Task Scheduler path and is saved in `state.json`; Linux runs a ~15 s tick service and reports health via the DB heartbeat. Reads back enabled state, last run and last exit code so the UI reports real worker health rather than mere registration. A non-US Windows date format is reported as a locale problem rather than “never ran”. Also usable as `python scheduler.py status` / `install --interval 15`, and `python dumm_e.py --status` prints the same health for scripts/SSH. |
 | `worker_schedule.py` | Pure translation between a chosen interval and each scheduler's language: `schtasks_args()` (`/SC MINUTE /MO 15`, `/SC HOURLY /MO 1`) and `on_calendar()` (`*-*-* *:00/15:00`, `hourly`). `normalise()` snaps any stray value to an allowed slot, so a hand-edited state file can never produce a schedule the backends cannot express. No I/O. |
-| `worker_check.py` | The read-only self-check (`--test-worker`, or Worker Settings → Test Worker). Returns `Check(name, level, detail)` rows for: scheduler present, installed, enabled, survives logout, next run/interval (Windows) or the DB heartbeat (Linux continuous service), active TUI/tray session (Windows), queue readable, and a real portal login. Nothing is created, claimed or assigned. Exit code is non-zero when any check fails, so it doubles as a health probe. |
-| `portal_contract.py` | Read-only portal API contract probe for `--check-portal`: validates carriers/trunks, selected trunk, active deck metadata/row count, and optionally active-deck rows via export. Never writes to the switch. |
+| `worker_check.py` | The read-only self-check (`--test-worker`, or Worker Settings → Test Worker). Returns `Check(name, level, detail)` rows for: scheduler present, installed, enabled, survives logout, next run/interval (Windows) or the DB heartbeat (Linux continuous service), active TUI/tray session (Windows), queue readable, a real portal login, and the persisted Portal API canary state (`ok`/`warn`/`fail`). Nothing is created, claimed or assigned. Exit code is non-zero when any check fails, so it doubles as a health probe. |
+| `portal_contract.py` | Read-only portal API contract probe for `--check-portal` and the worker canary: validates carriers/rate-decks/trunks list shapes, the selected trunk, trunk detail, active deck detail (`id/name/rate_count/enabled`), row count, a one-row `rates_sample` when available, and optionally active-deck rows via export. Each check records a structured failure `kind`, HTTP status, method and endpoint. Never writes to the switch. |
+| `portal_health.py` | Portal API contract health: persists per-check state in `portal_health` (`ok` / `degraded` / `broken`, failure kind, consecutive failures, first failure, last success), computes overall state, sends transition-only alerts (`portal_api_broken` / `portal_api_urgent` / `portal_api_recovered`) with at-risk work details and hourly reminders, tracks 30/10-minute pre-activation probe markers, records classified live-operation failures, and exposes `summary()` plus the fail-safe `blocks_mutations()` gate. Web/CLI only read it. |
 | `session_lock.py` | The cross-process “is a TUI or tray alive?” lock. The panel and tray hold it; on Windows `required()` is true so `--run-scheduled` skips when nobody holds it, stopping the worker when the app is shut down. On a headless Linux host `required()` is false — the continuous systemd service runs unattended. |
 | `worker_lock.py` | The single-instance advisory lock (`data/worker.lock`) held by `daemon.run_forever` (`--worker`). A second worker refuses to start (exit 2) instead of claiming the same commands and due assignments; the OS releases the lock automatically if the process dies. |
 | `tray.py` | Windows system-tray daemon: holds the session lock, offers Open Control Panel / Run Due Assignments / Quit, and disappears when Quit is chosen. |
 | `systemd_timer.py` | The Linux half: generates the continuous `dumm-e-worker.service` (`Type=simple`, `ExecStart=... dumm_e.py --worker`, `Restart=on-failure`, logs to `logs/worker.log`), retires the legacy hourly timer/oneshot, enables it with `systemctl --user`, reads back `ActiveState`/`SubState`/`ExecMainStartTimestamp`/`ExecMainStatus` + lingering; active=ok, failed=fail. An unreachable user D-Bus is an actionable error. |
 | `pipeline.py` | `convert_files()` — six named steps: read, billing cycle, convert, merge, validate, date, stamp, write. Returns a `Conversion`. No network. The billing cycle is **remembered per trunk** in `state.json` (`billing_cycle:<trunk>`, global as fallback; `_ask_billing_cycle` puts the last answer first and pre-selects it, so a repeat run is one Enter); `--billing-cycle` overrides without teaching. |
-| `portal.py` | The only module with portal URLs. Login, list carriers/trunks/decks, find a deck by name, get a deck/trunk, `get_trunk_active_deck_id`, `get_deck_rows` (the active deck's rates, for the diff — paginated past the 50k list guard), `assign_rate_deck` (PATCH `rate_deck_id`), create a deck (`lrn_billing=true`), upload a CSV via the async import job and poll it, delete a deck (orphan cleanup). |
+| `portal.py` | The only module with portal URLs. Login, list carriers/trunks/decks, find a deck by name, get a deck/trunk, `get_trunk_active_deck_id`, `get_deck_rows` (the active deck's rates, for the diff — paginated past the 50k list guard), `probe_rates` (one-row read-only sample for the canary), `assign_rate_deck` (PATCH `rate_deck_id`), create a deck (`lrn_billing=true`), upload a CSV via the async import job and poll it, delete a deck (orphan cleanup). Every response is schema-validated and failures raise `PortalContractError` classified as endpoint moved, auth, schema, HTML login page, rate limited, server error/unreachable or HTTP error. |
 | `dumm_e.py` | The Dumm-E CLI: argument parsing (`--version` prints one plain line and `--status` prints worker health, both without a banner or setup prompt; `--dry-run` converts and validates without touching the portal, `--no-diff` skips the active-deck comparison, `--status --json` emits a machine-readable probe, `--worker` runs the continuous dashboard worker, and `--hash-password` prints a `WEB_PASSWORD_HASH`), the control panel (Convert & Upload Ratedeck / What's Live / Scheduled Assignments / Run Due / Worker Settings / Open Folders / Quit) with submenus, wiring, and the exit code. There is **no in-app login**: credentials are edited in `.env` by hand, and `_needs_setup` only explains the file. `menu_items()` drops Open Folders where no file manager exists. "Choose files from another folder" uses a native `tkinter` dialog when a display is available and falls back to a typed path otherwise. `_run_action` catches `Cancelled`, so backing out of any submenu or prompt repaints the panel instead of ending the program. `_gather_state()` is cached for `STATE_TTL_SECONDS` and invalidated after every action, so a burst of repaints costs one read. `--run-scheduled` takes a separate presentation path (`_run_scheduled_logged`) that writes one timestamped line per run instead of a banner, because a headless worker's output is read hours later. Panel views live in `panel.py`; `convert_files()` is a lazy wrapper so `--version`/`--status` do not import pandas or the pipeline. The panel releases its session lock on exit and, on Windows, starts the `--tray` daemon. |
 | `state.py` | The last-used choices (`last_trunk`, `billing_cycle`, `worker_interval`) in `data/state.json`. A corrupt or unreadable file is ignored rather than fatal - a preference is never worth failing a run over. |
 
@@ -1151,6 +1194,65 @@ The convert path above is one half. The other half runs headless, and has its ow
 | DELETE | `rate-decks/{id}` | remove a deck left empty by a failed upload |
 | POST | `rate-decks/{id}/rates/import` | multipart upload (field `file`) → 202 + job id |
 | GET | `jobs/{id}` | poll the import job until `done` |
+
+### Portal API contract health and fail-safe gate
+
+The switch provider can change endpoints or response shapes at any time. Dumm-E treats each switch
+call as a typed contract and monitors it continuously:
+
+- **Response validation (`portal.py`)**: required fields/types are checked on list wrappers,
+  carriers/trunks/decks, deck detail (`id`, `name`, `rate_count`, `enabled`), trunk detail
+  (`id`, `name`, `rate_deck_id`), the rates sample, create-deck (`id`, `name`; `reload_pushed`
+  stays optional — absent means unknown), upload polling (`state`; a `done` result must contain
+  `imported` and `errors`), and deletes. Failures raise `PortalContractError` classified as
+  `endpoint_moved` (404/405/410), `auth` (401/403), `schema` (2xx with a missing/renamed field),
+  `login_html` (an HTML/login page instead of JSON), `rate_limited` (429),
+  `server_error`/`unreachable` (5xx/network/timeout), or `http_error`.
+- **Read-only canary (`portal_contract.py`, `portal_health.py`)**: the continuous worker runs it on
+  startup and every `PORTAL_HEALTH_INTERVAL_SECONDS` (default 600). It logs in, reads carriers,
+  rate-decks, carrier-trunks, one trunk (default `BTCL TNT TRUNK`, `PORTAL_HEALTH_TRUNK_NAME`), the
+  active deck detail, and a one-row rates sample (`probe_rates`). It never creates, deletes or
+  assigns anything; the export/row check stays manual (`--check-portal-export`) and `--self-test`
+  remains an explicit operator action.
+- **States and persistence**: per-check rows in `portal_health` (migration
+  `009_portal_health.sql`) store state (`ok` / `degraded` / `broken`), failure kind, method,
+  endpoint, HTTP status, consecutive failures, first failure, last failure, last success and last
+  checked. Definitive failures break immediately; transient failures (timeout/5xx/429) become
+  `broken` after `PORTAL_HEALTH_FAILURE_THRESHOLD` (default 2) consecutive probes and stay
+  `degraded` until then.
+- **Live-operation failures**: classified failures from real worker operations (assign, upload,
+  diff, rollback) are stored as `operation:*` rows alongside canary checks. A passing canary never
+  deletes them; they clear when the same endpoint operation succeeds, or expire after
+  `PORTAL_HEALTH_OPERATION_TTL_SECONDS` (default 3600). Plain transport errors
+  (`requests.Timeout`/`ConnectionError`) are classified as `unreachable` and recorded too.
+- **Pre-activation checks**: `PORTAL_PRECHECK_MINUTES` (default `30,10`; empty/`0` disables) marks
+  each pending activation's approaching windows in `settings`; crossing one triggers a fresh canary
+  even between regular intervals so an outage is caught before the deck is due. Markers for
+  completed or rescheduled assignments are cleaned up automatically.
+- **Alerts (`notify.py`)**: state-transition notifications only — `portal_api_broken` /
+  `portal_api_urgent` on entering broken (urgent when a pending activation is due within
+  `PORTAL_HEALTH_URGENT_HOURS`, default 4), a fresh alert if the portal degrades and breaks again,
+  a reminder every `PORTAL_HEALTH_REMINDER_SECONDS` while still broken, and `portal_api_recovered`
+  when healthy again. The message names the endpoint and
+  failure kind, first-failure/last-success times, pending assignments/approved jobs and scheduled
+  activations at risk, plus a next step. Existing Slack/Discord/webhook/Telegram channels apply; no
+  external dead-man's-switch is configured by default.
+- **Fail-safe gate**: while `broken`, the worker pauses mutating portal operations (due
+  assignments, commands, diffs and approved publishes) and leaves the work in place to resume
+  automatically once a probe recovers; a definitive contract failure mid-tick stops further work
+  in that tick. Assignment retries are skipped for definitive contract errors and recorded on the
+  health page; transient errors keep the existing backoff. Pending activations overdue by more than
+  `ASSIGN_MAX_LATENESS_HOURS` keep the existing missed-schedule review path, and converted CSVs
+  remain downloadable for manual portal upload.
+- **Visibility**: Settings (`/system#portal-health`) shows the per-endpoint table and state; every
+  page shows a banner when broken/degraded; `--status --json` includes a `portal_api` block and
+  exits non-zero when broken; `--test-worker` adds a `Portal API` check. The web process only reads
+  the stored state; it never probes the portal.
+
+Optional env knobs: `PORTAL_HEALTH_ENABLED` (default `1`), `PORTAL_HEALTH_INTERVAL_SECONDS`,
+`PORTAL_HEALTH_FAILURE_THRESHOLD`, `PORTAL_HEALTH_REMINDER_SECONDS`,
+`PORTAL_HEALTH_URGENT_HOURS`, `PORTAL_HEALTH_TRUNK_NAME`, `PORTAL_HEALTH_PAUSE_ON_BROKEN` (default
+`1`), `PORTAL_HEALTH_OPERATION_TTL_SECONDS`, `PORTAL_PRECHECK_MINUTES`.
 
 ### SwitchPortal Admin API — learnings
 
@@ -1637,7 +1739,7 @@ headless Linux server, with the same code and the same commands.
 | | |
 |---|---|
 | Application | 16,679 lines across 72 Python files (+ webapp/ templates & static) |
-| Tests | 1398 tests, ~115 s |
+| Tests | 1481 tests, ~115 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -1787,10 +1889,11 @@ path to a temp directory, so tests cannot pollute real data.
 - **The run summary shows the first five converted rows** exactly as they will be uploaded — a row
   count is not reviewable.
 - **First-run setup.** With credentials missing, the app says so before asking for files or a trunk
-  and names the exact `.env` line to edit. There is **no in-app login** — credentials are edited by
-  hand so a typo cannot overwrite a working password. Scoped to interactive conversion runs only;
-  `--run-scheduled`, `--test-worker`, `--status`, `--list-assignments` and friends are never blocked
-  behind a prompt.
+  and names the exact `.env` line to edit. Portal credentials are edited by hand so a typo cannot
+  overwrite a working password; the dashboard password itself can be changed in Settings after
+  verifying the current one (written to SQLite, never to `.env`). Scoped to interactive conversion
+  runs only; `--run-scheduled`, `--test-worker`, `--status`, `--list-assignments` and friends are
+  never blocked behind a prompt.
 - **Failures are visible.** Failed assignments appear in the Status panel with a `[FAIL]` badge, and
   the menu note leads with them. Previously a job that failed three times showed "Pending none".
 - **Terminology is capitalised** in titles, labels and status values; `▸` prompt questions stay
@@ -1879,7 +1982,7 @@ decisions, the owner decisions in §1 and the current implementation win.
   `/audit?view=security` returned 200; HSTS present; backup audit archive created and verified;
   `--self-test` passed on **BTCL TNT TRUNK only** (scratch deck #273 created, previous deck #263
   restored, deck #273 deleted).
-- **Current local state:** version `3.14.1`, branch `main`, **1398 tests passing**, `ruff check .`
+- **Current local state:** version `3.14.1`, branch `main`, **1481 tests passing**, `ruff check .`
   clean. Nothing in the test suite touches the live portal.
 
 ### Known limits and deferred scope
@@ -1888,8 +1991,8 @@ decisions, the owner decisions in §1 and the current implementation win.
   CLI-first with no email reader and no LLM.
 - **Trunk aliases** are stored/toggled with carrier/sender-domain scope checks but are currently
   informational: uploads always choose a trunk explicitly and there is no email/domain ingestion path.
-- **Notifications** use one configured channel (`NOTIFY_CHANNEL`) and are best-effort (no retry
-  queue).
+- **Notifications** use one configured channel (`NOTIFY_CHANNEL`: Slack, Discord, webhook,
+  Telegram, or SMTP email) and are best-effort (no retry queue).
 - **Backups:** nightly backup uses a Linux systemd user timer (03:00 UTC, `Persistent`); Windows can
   run `dumm_e.py --backup-db` from Task Scheduler. `pre-restore-*.db` safety copies rotate to
   `PRE_RESTORE_KEEP` (5). Backup/verify failures notify `backup_failed`.
@@ -1956,7 +2059,7 @@ dependency for the UI.
 ### How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 1398 passed
+python -m pytest -q                  # 1481 passed
 python dumm_e.py --version           # Dumm-E CLI 3.14.1
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
@@ -1983,7 +2086,7 @@ python -m pytest -q
 ruff check .
 ```
 
-The suite currently has **1398 tests** and is fully offline: the portal is mocked in CLI tests,
+The suite currently has **1481 tests** and is fully offline: the portal is mocked in CLI tests,
 `tests/conftest.py` redirects every persistent path to `tmp_path`, and conversion runs on the
 fixtures in `tests/fixtures/`.
 
@@ -2000,13 +2103,14 @@ fixtures in `tests/fixtures/`.
 | `test_golden.py` | each real fixture converts byte-for-byte to `tests/golden/**/expected.csv` |
 | `test_operations.py` | the create-deck intent log and resuming an interrupted create (no duplicate) |
 | `test_export.py` | CSV run-log export: headers, rows, formula-safe cells, empty logs |
-| `test_db.py` | dashboard migrations, pragmas, once-per-path schema init, coexistence with the assignments queue |
+| `test_db.py` | dashboard migrations (atomic, serialized, partial-install recovery), pragmas, once-per-path schema init, coexistence with the assignments queue |
 | `test_jobs.py` | state machine: every allowed edge, disallowed raises, audit rows, files |
 | `test_commands.py` | command queue enqueue/claim/finish/stale reclaim |
-| `test_health.py` | heartbeat thresholds and system facts |
+| `test_health.py` | heartbeat thresholds, system facts, and host System Health metrics (CPU load, RAM/swap, disk, uptime) |
 | `test_daemon.py` | tick heartbeat/idle/due assignments/commands, loop survives a raising tick |
 | `test_web_security.py` | scrypt hashes, credential check, throttle window, CSRF helpers, CLI hash |
-| `test_web_shell.py` | auth coverage of every route, CSRF, login throttle, headers, /system, errors |
+| `test_web_password.py` | Settings password change: current-password verification, validation rules, CSRF/auth, throttling, persistence across restart, `.env` untouched, secret-free logs, fail-closed DB errors, other-session invalidation |
+| `test_web_shell.py` | auth coverage of every route, CSRF, login throttle, headers, /system (worker + System Health card), errors |
 | `test_uploads.py` | upload filename whitelist, streaming hash/size cap, archive path/commit, duplicate lookup |
 | `test_queue_store.py` | queue attention ordering, filters/search, pagination |
 | `test_web_d1.py` | queue page/filter/partial poll/pagination, trunks sync, upload/archive/duplicate prompt, job pages |
@@ -2020,6 +2124,7 @@ fixtures in `tests/fixtures/`.
 | `test_web_d4.py` | approve panel/blockers/rules, reject, state guards, CSRF, polling states |
 | `test_schedule_store.py` | job-linked assignments, replacement atomicity, running block, migration |
 | `test_web_d5.py` | schedule panel/echo/validation/replace/cancel, rollback typed confirmation/double-submit, system commands |
+| `test_workflow_revision.py` | auto-start upload once, duplicate-confirm staging token, approval-time schedule choice, publisher auto-schedule/late-time guard, publish retry and activation reschedule, current-step routing, four-step breadcrumb, schedule tabs/prefill |
 | `test_learning_store.py` | fingerprints, carrier-scoped profiles, alias CHECK/scoping/toggles, review-needed flags |
 | `test_mapping_runner.py` | mapper column_map/transforms, job mapping vs learned profile, disabling restores needs_input |
 | `test_web_d6.py` | mapping tab/preview/validation/remember flow, Learning page/aliases/review flag, Audit filters/pagination |
@@ -2028,8 +2133,9 @@ fixtures in `tests/fixtures/`.
 | `test_deck_retention.py` | Dumm-E switch deck plan/apply/protection/refusal + local per-trunk archive pruning |
 | `test_timing.py` | timing record/summarize/disable/rotate/portal endpoint normalization/CLI report |
 | `test_activity.py` | background activity labels (conversion/diff/command/idle/down), `/partial/activity` auth+fragment, loading/progress markup |
-| `test_portal_contract.py` | read-only portal contract probe success/failure/row-shape/missing trunk/no active deck and CLI flags/output |
-| `test_notify.py` | Slack/Discord/webhook/Telegram payloads, secret redaction, best-effort error paths, rollback/publish hooks |
+| `test_portal_contract.py` | read-only portal contract probe success/failure/structured kinds/rates sample/deck-shape/row-shape/missing trunk/no active deck and CLI flags/output |
+| `test_portal_health.py` | portal canary persistence, degraded→broken threshold, transition/reminder/recovery alerts, urgent activation alert, 30/10-minute pre-activation probes, fail-safe pause/resume, definitive failures not retried, `--status`/`--test-worker`/Settings/banner integration |
+| `test_notify.py` | Slack/Discord/webhook/Telegram/SMTP email payloads, STARTTLS/SSL/plain, recipients/validation, secret redaction, outbox retry/backoff/max-attempts, config-error no-retry, dedupe cooldown, stale-send reclaim, retention pruning, dispatcher, rollback/publish hooks |
 | `test_missed_schedule.py` | 24h missed-schedule boundary, retry-time semantics, dashboard job return-to-uploaded, notice |
 | `test_worker_log.py` | JSONL emit/tail, malformed-line skipping, tick job/error/failure structured events |
 | `test_diff_runner.py` (extended) | disk cache persistence/expiry/count invalidation/corruption, progress callback, stale-diff guard |
@@ -2045,7 +2151,7 @@ fixtures in `tests/fixtures/`.
 | `test_pipeline.py` | `convert_files` across all fixtures, prompts injected via `ask` |
 | `test_pipeline_steps.py` | each named step (read, billing, merge, date, stamp, write) |
 | `test_validator.py` | each `_check_*` rule in isolation |
-| `test_portal.py` | HTTP session mock: pagination, retry, trunk read + `rate_deck_id` PATCH |
+| `test_portal.py` | HTTP session mock: pagination, retry, trunk read + `rate_deck_id` PATCH, response-schema validation and failure-kind classification |
 | `test_dumm_e.py` | `Portal` mocked: create/upload/abort, `--no-assign`, `--assign-date`, `--run-scheduled`, the panel and its actions |
 | `test_setup_check.py` | the cold-start gate: missing credentials, missing inbox, which is a real blocker |
 | `test_rollback.py` | reversing a completed assignment, and every reason it refuses |
@@ -2082,7 +2188,7 @@ data folders:
 ```
 dumm_e.py          terminal CLI entry point (argument parsing, wiring, exit code)
 webapp/            FastAPI dashboard app (auth, CSRF, headers, routes, Jinja templates, static assets)
-migrations/        numbered dashboard SQL migrations 001_init … 008_deck_ownership
+migrations/        numbered dashboard SQL migrations 001_init … 010_notifications
 deploy/            service/nginx templates, deploy script support, nightly backup service/timer, logrotate
 docs/screenshots/  operator-guide captures (queue/dashboard, job task, schedule, upload, learning,
                    system, mobile and dark mode)

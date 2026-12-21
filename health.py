@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
+import platform
 import shutil
+import socket
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -114,7 +117,7 @@ def background_activity(now: str | None = None, *,
 
 
 def system_info(*, conn: sqlite3.Connection | None = None) -> dict:
-    """Small read-only facts for the /system page."""
+    """Small read-only facts for the /system page: app diagnostics + host health."""
     from ui import APP_VERSION
 
     with _conn(conn) as active:
@@ -124,21 +127,122 @@ def system_info(*, conn: sqlite3.Connection | None = None) -> dict:
             "SELECT COUNT(*) FROM commands WHERE status='running'").fetchone()[0]
     db_path = Path(config.ASSIGNMENTS_DB)
     db_bytes = db_path.stat().st_size if db_path.is_file() else 0
+    disk_total = disk_used = disk_free = 0
+    disk_free_pct = disk_used_pct = 0.0
     try:
         usage = shutil.disk_usage(config.DATA_DIR)
-        disk_free_pct = round(100 * usage.free / usage.total, 1) if usage.total else 0.0
-        disk_free_bytes = usage.free
+        disk_total, disk_free = int(usage.total), int(usage.free)
+        disk_used = max(0, disk_total - disk_free)
+        if disk_total:
+            disk_free_pct = round(100 * disk_free / disk_total, 1)
+            disk_used_pct = round(100 * disk_used / disk_total, 1)
     except OSError:
-        disk_free_pct, disk_free_bytes = 0.0, 0
+        pass
+    mem_total, mem_available, mem_used, mem_pct, swap_total, swap_used, swap_pct = (
+        _memory_info())
+    cpu_count = max(1, int(os.cpu_count() or 1))
+    load_1, load_5, load_15 = _load_average()
+    load_pct = (round(100.0 * load_1 / cpu_count, 1)
+                if load_1 is not None else None)
+    uptime_seconds = _uptime_seconds()
+    try:
+        hostname = socket.gethostname() or "unknown"
+    except OSError:
+        hostname = "unknown"
+    platform_label = " ".join(
+        part for part in (platform.system(), platform.release()) if part).strip()
     return {
         "version": APP_VERSION,
         "db_path": str(db_path),
         "db_bytes": db_bytes,
-        "disk_free_bytes": disk_free_bytes,
+        "disk_free_bytes": disk_free,
         "disk_free_pct": disk_free_pct,
+        "disk_total_bytes": disk_total,
+        "disk_used_bytes": disk_used,
+        "disk_used_pct": disk_used_pct,
         "pending_commands": int(pending),
         "running_commands": int(running),
+        "cpu_count": cpu_count,
+        "load_1": load_1,
+        "load_5": load_5,
+        "load_15": load_15,
+        "cpu_load_pct": load_pct,
+        "memory_total_bytes": mem_total,
+        "memory_available_bytes": mem_available,
+        "memory_used_bytes": mem_used,
+        "memory_percent": mem_pct,
+        "swap_total_bytes": swap_total,
+        "swap_used_bytes": swap_used,
+        "swap_percent": swap_pct,
+        "uptime_seconds": uptime_seconds,
+        "uptime_label": _format_uptime(uptime_seconds),
+        "hostname": hostname,
+        "platform_label": platform_label or platform.system() or "Unknown",
+        "architecture": platform.machine() or "",
+        "python_version": platform.python_version(),
+        "data_dir": str(config.DATA_DIR),
     }
+
+
+def _memory_info() -> tuple[int, int, int, float, int, int, float]:
+    """Linux /proc/meminfo totals in bytes; zeros (unavailable) on other hosts."""
+    values: dict[str, int] = {}
+    try:
+        lines = Path("/proc/meminfo").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 0, 0, 0, 0.0, 0, 0, 0.0
+    for line in lines:
+        key, _, rest = line.partition(":")
+        fields = rest.split()
+        if not fields:
+            continue
+        try:
+            amount = int(fields[0])
+        except ValueError:
+            continue
+        if len(fields) > 1 and fields[1].lower() == "kb":
+            amount *= 1024
+        values[key.strip()] = amount
+    total = values.get("MemTotal", 0)
+    available = values.get("MemAvailable")
+    if available is None:
+        available = (values.get("MemFree", 0) + values.get("Buffers", 0)
+                     + values.get("Cached", 0))
+    used = max(0, total - available) if total else 0
+    percent = round(100 * used / total, 1) if total else 0.0
+    swap_total = values.get("SwapTotal", 0)
+    swap_used = max(0, swap_total - values.get("SwapFree", 0)) if swap_total else 0
+    swap_pct = round(100 * swap_used / swap_total, 1) if swap_total else 0.0
+    return total, max(0, available), used, percent, swap_total, swap_used, swap_pct
+
+
+def _load_average() -> tuple[float | None, float | None, float | None]:
+    try:
+        one, five, fifteen = os.getloadavg()
+    except (AttributeError, OSError):
+        return None, None, None
+    return round(float(one), 2), round(float(five), 2), round(float(fifteen), 2)
+
+
+def _uptime_seconds() -> int | None:
+    try:
+        raw = Path("/proc/uptime").read_text(encoding="utf-8").split()[0]
+        return max(0, int(float(raw)))
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _format_uptime(seconds: int | None) -> str | None:
+    if seconds is None:
+        return None
+    days, remainder = divmod(max(0, int(seconds)), 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if days:
+        return f"{days}d {hours}h {minutes}m"
+    if hours:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m {secs}s"
 
 
 def _parse(value: str | None) -> dt.datetime | None:

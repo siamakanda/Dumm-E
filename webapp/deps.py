@@ -75,6 +75,16 @@ def render(request: Request, name: str, context: dict | None = None,
                              "last_seen": None}
             ctx["activity"] = {"busy": False, "level": "fail", "label": "Worker unknown",
                                "items": [], "worker_level": "fail", "message": ""}
+        try:
+            import portal_health
+            ctx["portal_health"] = portal_health.summary()
+        except Exception:  # noqa: BLE001 - portal health is informational, never fatal
+            ctx["portal_health"] = {
+                "status": "unknown", "level": "info",
+                "label": "Portal API health unavailable", "checks": [], "failing": [],
+                "last_checked_at": None, "last_success_at": None,
+                "first_failure_at": None, "blocked": False, "enabled": False,
+            }
     ctx.update(context or {})
     return templates.TemplateResponse(
         request=request, name=name, context=ctx, status_code=status_code)

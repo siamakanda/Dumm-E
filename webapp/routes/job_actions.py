@@ -41,6 +41,7 @@ def job_understood_save(
     billing_cycle: str = Form(""),
     confirm_billing_cycle: str = Form(""),
     merge_files: str = Form(""),
+    next: str = Form(""),
 ) -> HTMLResponse:
     user = request.session.get("user") or "operator"
     conn = db.connect()
@@ -139,7 +140,8 @@ def job_understood_save(
                        from_status=current, to_status=current, conn=conn)
     finally:
         conn.close()
-    return _job_redirect(job_id, suffix="/understood", notice=notice)
+    suffix = "/review" if str(next or "").strip().lower() == "review" else "/understood"
+    return _job_redirect(job_id, suffix=suffix, notice=notice)
 
 
 @router.post("/jobs/{job_id}/process", response_class=HTMLResponse,
@@ -340,9 +342,11 @@ def job_file_remove(request: Request, job_id: int, file_id: int) -> HTMLResponse
              dependencies=[Depends(csrf_protect)])
 async def job_approve(request: Request, job_id: int,
                       deck_type: str = Form(""),
-                      activation: str = Form("")) -> HTMLResponse:
+                      activation: str = Form(""),
+                      activate_date: str = Form(""),
+                      activate_time: str = Form(""),
+                      replace_existing: str = Form("")) -> HTMLResponse:
     user = request.session.get("user") or "operator"
-    immediate = False
     form = await request.form()
     conn = db.connect()
     try:
@@ -381,9 +385,20 @@ async def job_approve(request: Request, job_id: int,
             "1", "on", "true", "yes")
         if delta_warning and not delta_ack:
             errors.append("Acknowledge the Full-vs-Delta warning before approving.")
-        immediate = str(activation or "").strip().lower() in (
-            "immediate", "now", "activate_now", "activate_immediately")
-        if immediate and job.get("trunk_id") is not None:
+        raw_mode = str(activation or "").strip().lower()
+        if raw_mode in ("immediate", "now", "activate_now", "activate_immediately"):
+            activation_mode = "immediate"
+        elif raw_mode == "scheduled":
+            activation_mode = "scheduled"
+        elif raw_mode in ("later", "publish_only", ""):
+            activation_mode = "later"
+        else:
+            activation_mode = "later"
+            errors.append("Choose when the deck should activate (schedule, later or immediately).")
+        replace = str(replace_existing or "").strip().lower() in ("1", "on", "true", "yes")
+        planned_run_at = None
+        now_moment = dt.datetime.now(dt.timezone.utc)
+        if activation_mode == "immediate" and job.get("trunk_id") is not None:
             busy = [
                 row for row in assignments.list_all()
                 if row.get("trunk_id") == int(job["trunk_id"])
@@ -395,26 +410,73 @@ async def job_approve(request: Request, job_id: int,
                     "Cannot activate immediately: another activation is already "
                     f"scheduled/running on this trunk ({first.get('deck_name') or 'deck'} "
                     f"at {first.get('run_at')}). Cancel or replace it first.")
+        elif activation_mode == "scheduled":
+            try:
+                moment = _parse_schedule(activate_date, activate_time)
+            except ValueError as exc:
+                errors.append(str(exc))
+            else:
+                if moment < now_moment + dt.timedelta(minutes=2):
+                    errors.append(
+                        "activation time must be at least 2 minutes in the future (UTC)")
+                elif job.get("trunk_id") is not None:
+                    planned_run_at = moment.strftime(config.UTC_FORMAT)
+                    busy = [
+                        row for row in assignments.list_all()
+                        if row.get("trunk_id") == int(job["trunk_id"])
+                        and row.get("status") in (assignments.PENDING, assignments.RUNNING)
+                    ]
+                    running = [row for row in busy
+                               if row.get("status") == assignments.RUNNING]
+                    pending = [row for row in busy
+                               if row.get("status") == assignments.PENDING]
+                    if running:
+                        first = running[0]
+                        errors.append(
+                            "Cannot schedule activation: an activation is already running on "
+                            f"this trunk ({first.get('deck_name') or 'deck'}).")
+                        planned_run_at = None
+                    elif pending and not replace:
+                        first = pending[0]
+                        errors.append(
+                            "Another activation is already scheduled on this trunk "
+                            f"({first.get('deck_name') or 'deck'} at {first.get('run_at')}). "
+                            "Tick Replace existing schedule to replace it.")
+                        planned_run_at = None
         if errors:
             return _render_review(
                 request, job_id, errors=errors, status_code=400,
                 values={"deck_type": choice, "acknowledged": acknowledged,
-                        "delta_ack": delta_ack})
+                        "delta_ack": delta_ack, "activation_mode": activation_mode,
+                        "activate_date": activate_date, "activate_time": activate_time,
+                        "replace_existing": replace})
         now = db.now_utc()
         jobs.update_job_fields(
             job_id, conn=conn, deck_type=choice, requested_deck_name=deck_name,
-            approved_by=user, approved_at=now, activate_now=1 if immediate else 0)
+            approved_by=user, approved_at=now,
+            activate_now=1 if activation_mode == "immediate" else 0,
+            planned_run_at=planned_run_at, activation_mode=activation_mode,
+            activation_replace=1 if replace else 0)
         jobs.mark_warnings_acknowledged(job_id, acknowledged, actor=user, now=now,
                                         conn=conn)
+        activation_details = {
+            "mode": activation_mode,
+            "planned_run_at": planned_run_at,
+            "replace_existing": replace,
+        }
         jobs.transition(job_id, "approved", action="approved", actor=user,
                         details={"deck_type": choice, "deck_name": deck_name,
-                                 "activation": "immediate" if immediate else "scheduled",
+                                 "activation": activation_mode,
+                                 "planned_run_at": planned_run_at,
+                                 "activation_details": activation_details,
                                  "warnings_acknowledged": acknowledged,
                                  "delta_acknowledged": bool(delta_warning)},
                         conn=conn)
     finally:
         conn.close()
-    return _job_redirect(job_id, notice="approved_immediate" if immediate else "approved")
+    notice = {"immediate": "approved_immediate",
+              "scheduled": "approved_scheduled"}.get(activation_mode, "approved")
+    return _job_redirect(job_id, notice=notice)
 
 
 @router.post("/jobs/{job_id}/reject", response_class=HTMLResponse,
@@ -519,7 +581,9 @@ def job_schedule(request: Request, job_id: int, activate_date: str = Form(""),
     conn = db.connect()
     try:
         job = _job_or_404(job_id, conn)
-        if job["status"] not in ("uploaded", "scheduled"):
+        activation_failed = (job["status"] == "failed"
+                             and job.get("failure_stage") == "activation")
+        if job["status"] not in ("uploaded", "scheduled") and not activation_failed:
             raise HTTPException(
                 status_code=409,
                 detail=f"job is {job['status']} and cannot be scheduled")
@@ -566,13 +630,19 @@ def job_schedule(request: Request, job_id: int, activate_date: str = Form(""),
             jobs.transition(
                 job_id, "scheduled", action="scheduled", actor=user,
                 details={"assignment_id": assignment_id, "run_at": run_at}, conn=conn)
+        elif activation_failed:
+            jobs.transition(
+                job_id, "scheduled", action="activation_rescheduled", actor=user,
+                details={"assignment_id": assignment_id, "run_at": run_at,
+                         "previous_error": job.get("failure_reason")}, conn=conn)
         else:
             jobs.log_event(job_id, "schedule_replaced", actor=user,
                            details={"assignment_id": assignment_id, "run_at": run_at},
                            from_status="scheduled", to_status="scheduled", conn=conn)
     finally:
         conn.close()
-    return _job_redirect(job_id, suffix="/schedule", notice="scheduled")
+    notice = "activation_rescheduled" if activation_failed else "scheduled"
+    return _job_redirect(job_id, suffix="/schedule", notice=notice)
 
 
 @router.post("/jobs/{job_id}/schedule/cancel",
@@ -600,7 +670,7 @@ def job_schedule_cancel(request: Request, job_id: int) -> RedirectResponse:
                         details={"assignment_id": int(target["id"])}, conn=conn)
     finally:
         conn.close()
-    return _job_redirect(job_id, notice="schedule_cancelled")
+    return _job_redirect(job_id, suffix="/schedule", notice="schedule_cancelled")
 
 
 @router.post("/jobs/{job_id}/rollback", response_class=HTMLResponse,
@@ -666,6 +736,30 @@ def job_diff_retry(request: Request, job_id: int) -> RedirectResponse:
     finally:
         conn.close()
     return _job_redirect(job_id, suffix="/diff", notice="diff_retry")
+
+
+@router.post("/jobs/{job_id}/retry-publish", dependencies=[Depends(csrf_protect)])
+def job_retry_publish(request: Request, job_id: int) -> RedirectResponse:
+    """Resume publishing a failed publish without reconverting or re-approving."""
+    user = request.session.get("user") or "operator"
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if job["status"] != "failed" or job.get("failure_stage") != "publish":
+            raise HTTPException(
+                status_code=409,
+                detail=f"job is {job['status']} and has no failed publish to retry")
+        converted = [f for f in jobs.list_files(job_id, conn=conn)
+                     if f["role"] == "converted"]
+        if not converted or any(not Path(item["path"]).is_file() for item in converted):
+            raise HTTPException(
+                status_code=409,
+                detail="the converted deck is missing - fix inputs and reprocess instead")
+        jobs.transition(job_id, "approved", action="publish_retry", actor=user,
+                        details={"previous_error": job.get("failure_reason")}, conn=conn)
+    finally:
+        conn.close()
+    return _job_redirect(job_id, notice="publish_retry_queued")
 
 
 @router.post("/jobs/{job_id}/retry", dependencies=[Depends(csrf_protect)])

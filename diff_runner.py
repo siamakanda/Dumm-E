@@ -19,7 +19,9 @@ import config
 import db
 import health
 import jobs
+import portal_health
 import timing
+from portal import PortalContractError, kind_label
 
 RATE_COLUMNS = ("inter_rate", "intra_rate", "indeterminate_rate")
 TERM_COLUMNS = ("connect_fee", "init_duration", "increment", "grace_time")
@@ -249,6 +251,16 @@ def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None,
                 active_id = _active_deck_id(portal, job.get("trunk_id"))
                 if active_id is not None:
                     active_rows = _active_rows(portal, active_id, on_progress=touch)
+                    for method, path in (
+                        ("GET", f"rate-decks/{active_id}"),
+                        ("GET", f"rate-decks/{active_id}/rates"),
+                        ("POST", f"rate-decks/{active_id}/rates/export"),
+                    ):
+                        try:
+                            portal_health.clear_operation_failure(
+                                method=method, path=path, now=now)
+                        except Exception:  # noqa: BLE001 - health reporting is best-effort
+                            pass
             if progress is not None:
                 try:
                     progress(len(active_rows))
@@ -257,6 +269,13 @@ def compute_diff(portal, job_id: int, *, conn=None, now: str | None = None,
             health.write_heartbeat(conn=active)
         except Exception as exc:  # noqa: BLE001 - unreadable active deck blocks approval
             error = str(exc)
+            if portal_health.is_recordable_failure(exc):
+                try:
+                    portal_health.note_operation_failure(exc, now=now)
+                except Exception:  # noqa: BLE001 - health reporting is best-effort
+                    pass
+                if isinstance(exc, PortalContractError):
+                    error = f"{error} [{kind_label(exc.kind)}]"
 
         if error is not None:
             summary = {

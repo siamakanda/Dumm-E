@@ -11,6 +11,8 @@ import config
 import deck_ownership
 import jobs
 import notify
+import portal_health
+from portal import PortalContractError, is_definitive_kind, kind_label
 from publish import warn_reload_pending
 from ui import console
 
@@ -51,6 +53,8 @@ def run_due(portal, *, now: str | None = None) -> list[dict[str, Any]]:
         assignments.reclaim_stale(now, stale_after_minutes=config.ASSIGN_STALE_MINUTES, conn=conn)
         max_late = config.ASSIGN_MAX_LATENESS_HOURS * 3600
         for job in assignments.due(now, conn=conn):
+            if portal_health.blocks_mutations():
+                break
             effective_due = job.get("next_attempt_at") or job["run_at"]
             lateness = assignments.lateness_seconds(effective_due, now)
             if lateness is not None and lateness > max_late:
@@ -146,6 +150,10 @@ def rollback_job(portal, job_id: int, *, now: str | None = None) -> dict[str, An
                                     f"{_deck_label(actual)}, expected {_deck_label(target)}")
         if not assignments.mark_rolled_back(job_id, conn=conn, now=now):
             return _refused(job_id, "already rolled back")
+        _clear_health_paths(now, [
+            ("PATCH", f"carrier-trunks/{job['trunk_id']}"),
+            ("GET", f"carrier-trunks/{job['trunk_id']}"),
+        ])
         result = {
             "job_id": job_id, "deck_id": job["deck_id"], "trunk_id": job["trunk_id"],
             "trunk_name": job["trunk_name"], "restored_deck_id": target,
@@ -153,6 +161,11 @@ def rollback_job(portal, job_id: int, *, now: str | None = None) -> dict[str, An
         }
         result.update(_delete_rolled_back_deck(portal, job["deck_id"]))
     except Exception as exc:  # noqa: BLE001 - report the failure, never crash the panel
+        if portal_health.is_recordable_failure(exc):
+            try:
+                portal_health.note_operation_failure(exc, now=now)
+            except Exception:  # noqa: BLE001 - health reporting is best-effort
+                pass
         return _refused(job_id, str(exc))
     finally:
         conn.close()
@@ -324,6 +337,15 @@ def report_results(results: list[dict[str, Any]]) -> int:
     return 1 if failed else 0
 
 
+def _clear_health_paths(now: str | None, calls) -> None:
+    """Clear live-operation health rows after a successful operation on those endpoints."""
+    for method, path in calls:
+        try:
+            portal_health.clear_operation_failure(method=method, path=path, now=now)
+        except Exception:  # noqa: BLE001 - health reporting is best-effort
+            pass
+
+
 def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
     job = {**job, "attempts": int(job["attempts"]) + 1}
     result: dict[str, Any] = {
@@ -344,6 +366,10 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
                               will_retry=False)
             else:
                 _advance_job(job, _UNSET)
+                _clear_health_paths(now, [
+                    ("GET", f"carrier-trunks/{job['trunk_id']}"),
+                    ("GET", f"rate-decks/{job['deck_id']}"),
+                ])
         else:
             if not assignments.still_claimed(job["id"], job["attempts"], conn=conn):
                 result.update(status=assignments.FAILED,
@@ -377,19 +403,62 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
                               will_retry=False)
             else:
                 _advance_job(job, previous)
+                _clear_health_paths(now, [
+                    ("PATCH", f"carrier-trunks/{job['trunk_id']}"),
+                    ("GET", f"carrier-trunks/{job['trunk_id']}"),
+                    ("GET", f"rate-decks/{job['deck_id']}"),
+                ])
     except Exception as exc:  # noqa: BLE001 - a bad job must not stop the others
-        retry = job["attempts"] < config.ASSIGN_MAX_ATTEMPTS
+        contract = isinstance(exc, PortalContractError)
+        if portal_health.is_recordable_failure(exc):
+            try:
+                portal_health.note_operation_failure(exc, now=now)
+            except Exception:  # noqa: BLE001 - health reporting must not hide the failure
+                pass
+        definitive = contract and is_definitive_kind(exc.kind)
+        error_text = str(exc)
+        if contract:
+            error_text = f"{error_text} [{kind_label(exc.kind)}]"
+        retry = job["attempts"] < config.ASSIGN_MAX_ATTEMPTS and not definitive
         next_attempt_at = None
         if retry:
             minutes = config.ASSIGN_RETRY_BASE_MINUTES * (2 ** (job["attempts"] - 1))
             next_attempt_at = assignments.add_minutes(now, minutes)
         status = assignments.PENDING if retry else assignments.FAILED
-        recorded = assignments.finish(job["id"], status, error=str(exc), conn=conn,
+        recorded = assignments.finish(job["id"], status, error=error_text, conn=conn,
                                       next_attempt_at=next_attempt_at, now=now,
                                       attempts=job["attempts"])
-        result.update(status=assignments.FAILED, error=str(exc), will_retry=retry and recorded)
+        result.update(status=assignments.FAILED, error=error_text, will_retry=retry and recorded)
+        if not retry and recorded:
+            _fail_linked_job(job, error_text, now=now)
     _audit(job, result)
     return result
+
+
+def _fail_linked_job(job: dict, error: str, *, now: str | None = None) -> None:
+    """Mark the linked dashboard task failed when its activation will not be retried."""
+    job_id = job.get("job_id")
+    if not job_id:
+        return
+    try:
+        current = jobs.get_job(int(job_id))
+        if current and current["status"] == "scheduled":
+            jobs.transition(int(job_id), "failed", action="activation_failed",
+                            actor="system", failure_reason=error,
+                            failure_stage="activation",
+                            details={"assignment_id": job.get("id"),
+                                     "deck_id": job.get("deck_id"),
+                                     "trunk_id": job.get("trunk_id"),
+                                     "error": error})
+            notify.send(
+                "job_failed",
+                f"Job #{job_id} activation failed: {error}. Reschedule the uploaded deck "
+                "from the Schedule step.",
+                job_id=int(job_id),
+                details={"assignment_id": job.get("id"),
+                         "deck_id": job.get("deck_id"), "error": error})
+    except Exception as exc:  # noqa: BLE001 - never fail an assignment over this update
+        console.warn(f"could not update job {job_id} after activation failure: {exc}")
 
 
 def _advance_job(job: dict, previous) -> None:

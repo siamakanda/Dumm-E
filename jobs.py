@@ -153,6 +153,7 @@ def transition(
     actor: str = "system",
     details: dict | None = None,
     failure_reason: str | None = None,
+    failure_stage: str | None = None,
     conn: sqlite3.Connection | None = None,
 ) -> dict:
     """Move a job to ``to_status`` atomically, or raise ``JobTransitionError``.
@@ -173,11 +174,14 @@ def transition(
                 f"job {job_id}: cannot move from {current} to {to_status}")
         if to_status in ("failed", "needs_input"):
             reason = failure_reason if failure_reason is not None else row["failure_reason"]
+            stage = failure_stage if failure_stage is not None else row["failure_stage"]
         else:
             reason = None
+            stage = None
         active.execute(
-            "UPDATE jobs SET status=?, failure_reason=?, updated_at=? WHERE id=?",
-            (to_status, reason, stamp, job_id),
+            "UPDATE jobs SET status=?, failure_reason=?, failure_stage=?, updated_at=?"
+            " WHERE id=?",
+            (to_status, reason, stage, stamp, job_id),
         )
         active.execute(
             "INSERT INTO job_events"
@@ -252,8 +256,9 @@ _MUTABLE_FIELDS = {
     "billing_cycle_confirmed", "extracted_json", "deck_type", "requested_deck_name",
     "switch_deck_id",
     "previous_deck_id", "converted_row_count", "approved_by", "approved_at",
-    "ai_used", "failure_reason", "column_map_json", "transforms_json",
-    "processed_inputs_hash", "merge_files", "activate_now",
+    "ai_used", "failure_reason", "failure_stage", "column_map_json", "transforms_json",
+    "processed_inputs_hash", "merge_files", "activate_now", "planned_run_at",
+    "activation_mode", "activation_replace",
 }
 
 

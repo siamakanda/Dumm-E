@@ -318,7 +318,7 @@ def _prune_decks(*, apply: bool) -> int:
         print(f"  {'deleted' if apply else 'would delete'} job #{item['job_id']} "
               f"'{item.get('deck_name') or '—'}' on {item.get('trunk_name') or item['trunk_id']} "
               f"({len(item['files'])} file(s), {item['size_bytes']} bytes)")
-    local_result = (retention.cleanup_local_decks(dry_run=False)
+    local_result = (retention.cleanup_local_decks(dry_run=False, plan=local_plan)
                     if apply else {"errors": [], "deleted_files": []})
     if not apply:
         print("dry-run only; pass --yes to delete these older switch decks and local files")
@@ -1024,6 +1024,21 @@ def _hash_password() -> int:
     return 0
 
 
+def _portal_health_payload() -> dict:
+    """Persisted portal API health for ``--status``; never raises."""
+    try:
+        import portal_health
+        return portal_health.summary()
+    except Exception as exc:  # noqa: BLE001 - a probe must never traceback
+        return {
+            "status": "unknown", "level": "info",
+            "label": f"Portal API health unavailable: {exc}",
+            "checks": [], "failing": [], "last_checked_at": None,
+            "last_success_at": None, "first_failure_at": None,
+            "blocked": False, "enabled": False,
+        }
+
+
 def _status(*, as_json: bool = False) -> int:
     """A worker probe for scripts and SSH, without the panel or a login.
 
@@ -1040,16 +1055,21 @@ def _status(*, as_json: bool = False) -> int:
             console.fail(f"status check failed: {console.reason(exc)}")
         return 1
     level, message = scheduler.worker_health(status)
+    portal_state = _portal_health_payload()
     required = session_lock.required()
     try:
         active = session_lock.is_held(config.SESSION_LOCK) if required else False
     except OSError:
         active = False
+    portal_broken = (bool(portal_state.get("enabled", True))
+                     and portal_state.get("status") == "broken")
+    healthy = level == "ok" and not portal_broken
 
     if as_json:
-        print(json.dumps(_status_payload(level, message, status, active, required),
+        print(json.dumps(_status_payload(level, message, status, active, required,
+                                         portal_state=portal_state),
                          ensure_ascii=False))
-        return 0 if level == "ok" else 1
+        return 0 if healthy else 1
 
     console.line(f"Worker: {message}")
     if required:
@@ -1061,11 +1081,19 @@ def _status(*, as_json: bool = False) -> int:
             console.line(f"Next run: {display_local(status['next_run'])}")
         if status.get("interval_minutes"):
             console.line(f"Interval: {worker_schedule.label(status['interval_minutes'])}")
-    return 0 if level == "ok" else 1
+    console.line(f"Portal API: {portal_state.get('label')}")
+    failing = portal_state.get("failing") or []
+    if failing:
+        first = failing[0]
+        target = (" ".join(part for part in (first.get("method"), first.get("endpoint"))
+                           if part) or first.get("name"))
+        console.line(f"  {target}: {first.get('kind_label') or first.get('detail')}")
+    return 0 if healthy else 1
 
 
 def _status_payload(level: str, message: str, status: dict | None, active: bool,
-                    required: bool = True) -> dict:
+                    required: bool = True, *,
+                    portal_state: dict | None = None) -> dict:
     """The JSON shape of ``--status``: stable keys, raw timestamps plus a local rendering."""
     payload: dict = {"level": level, "message": message, "session_active": active,
                      "session_required": required}
@@ -1078,6 +1106,8 @@ def _status_payload(level: str, message: str, status: dict | None, active: bool,
             payload["next_run_local"] = display_local(status["next_run"])
         if status.get("interval_minutes"):
             payload["interval_label"] = worker_schedule.label(status["interval_minutes"])
+    if portal_state is not None:
+        payload["portal_api"] = portal_state
     return payload
 
 
@@ -1196,10 +1226,21 @@ def _validate_cli_flags(args: argparse.Namespace) -> None:
         raise ValueError("--dry-run cannot be combined with --assign-now or --assign-date")
 
 
+def _flush_notifications() -> None:
+    try:
+        import notify
+        notify.deliver_pending(limit=config.NOTIFY_FLUSH_LIMIT)
+    except Exception:  # noqa: BLE001 - notification flushing is best-effort
+        pass
+
+
 def _run_scheduled() -> int:
     """The worker entry point: assign every due deck, then report."""
-    with Portal() as portal:
-        results = run_due(portal)
+    try:
+        with Portal() as portal:
+            results = run_due(portal)
+    finally:
+        _flush_notifications()
     return report_results(results)
 
 
@@ -1219,11 +1260,13 @@ def _run_scheduled_logged() -> int:
             results = run_due(portal)
     except (MissingInput, ValueError, OSError, RuntimeError, sqlite3.Error,
             requests.RequestException) as exc:
+        _flush_notifications()
         console.line(f"{stamp}  failed  {console.reason(exc)}")
         return 1
     except KeyboardInterrupt:
         console.line(f"{stamp}  interrupted")
         return 130
+    _flush_notifications()
     if not results:
         console.line(f"{stamp}  ran  nothing due")
         return 0

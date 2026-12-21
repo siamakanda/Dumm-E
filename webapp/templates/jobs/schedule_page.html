@@ -4,10 +4,43 @@
   <p class="muted small-note">Scheduling and activation run in UTC.</p>
   <a class="text-link" href="/jobs/{{ job.id }}/schedule">Refresh status</a>
 </div>
-{% if job.status in ('uploaded', 'scheduled') %}
+{% set activation_failed = job.status == 'failed' and job.failure_stage == 'activation' %}
+{% if job.status in ('approved', 'uploaded', 'scheduled') or activation_failed %}
   <div class="task-two-col schedule-task-layout">
     <div class="task-main-col">
+      {% if job.status == 'approved' %}
+      <section class="card publish-progress-card" id="publish-progress">
+        <div class="card-head">
+          <div>
+            <div class="eyebrow">Publish</div>
+            <h2>Publishing deck to the switch</h2>
+            <p class="card-sub">The worker is creating the deck, uploading the converted rates and verifying the row count. This page updates automatically.</p>
+          </div>
+          <span class="pill activity-busy"><span class="dot-spin" aria-hidden="true"></span> Publishing</span>
+        </div>
+        <dl class="facts">
+          <dt>Deck name</dt><dd>{{ job.requested_deck_name or deck_name or "—" }}</dd>
+          <dt>Trunk</dt><dd>{{ trunk.name if trunk else job.trunk_id }}</dd>
+          <dt>Activation plan</dt>
+          <dd>
+            {% if job.activation_mode == 'immediate' %}Activate immediately after upload
+            {% elif job.activation_mode == 'scheduled' and job.planned_run_at %}Scheduled for <span class="mono">{{ job.planned_run_at }}</span> UTC
+            {% else %}Publish only — choose an activation time after upload{% endif %}
+          </dd>
+        </dl>
+      </section>
+      {% else %}
+      {% if activation_failed %}
+        <div role="alert" class="callout error">
+          <span class="callout-icon" aria-hidden="true">✕</span>
+          <div>
+            <strong>Activation failed</strong>
+            <p>{{ job.failure_reason or "The scheduled activation did not complete." }} The deck is already uploaded and verified &mdash; choose a new activation time below to reschedule it without reconverting.</p>
+          </div>
+        </div>
+      {% endif %}
       {% include "jobs/_schedule.html" %}
+      {% endif %}
       {% if discard_failed %}
         <div role="alert" class="callout error">
           <span class="callout-icon" aria-hidden="true">✕</span>
@@ -58,7 +91,8 @@
     <p class="muted">
       This job is <strong>{{ job.status }}</strong>. Scheduling is available after the deck is
       uploaded.
-      <a href="/jobs/{{ job.id }}/understood">Open Inputs</a>.
+      {% if job.status == 'ready_for_review' %}<a href="/jobs/{{ job.id }}/review">Open Review &amp; approve</a>.
+      {% elif job.status in ('draft', 'needs_input', 'received', 'failed') %}<a href="/jobs/{{ job.id }}/understood">Open Inputs</a>.{% endif %}
     </p>
   </section>
 {% endif %}

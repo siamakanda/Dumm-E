@@ -12,6 +12,11 @@ from pathlib import Path
 import config
 import db
 
+_PROTECTED_STATUSES = frozenset({
+    "draft", "received", "needs_input", "ready_for_review", "approved", "scheduled",
+    "active",
+})
+
 
 def plan_archive_cleanup(*, days: int | None = None, now: dt.datetime | None = None,
                          archive_dir: str | Path | None = None,
@@ -116,13 +121,19 @@ def plan_local_deck_cleanup(*, keep: int | None = None,
     finally:
         if owned:
             active.close()
-    protected_statuses = {
-        "draft", "received", "needs_input", "ready_for_review", "approved", "scheduled",
-        "active",
-    }
     files_by_job: dict[int, list[dict]] = {}
+    file_refs: dict[str, set[int]] = {}
     for row in file_rows:
-        files_by_job.setdefault(int(row["job_id"]), []).append(row)
+        job_id = int(row["job_id"])
+        files_by_job.setdefault(job_id, []).append(row)
+        raw = row.get("path")
+        if not raw:
+            continue
+        file_refs.setdefault(str(raw), set()).add(job_id)
+        try:
+            file_refs.setdefault(str(Path(raw).resolve()), set()).add(job_id)
+        except OSError:
+            pass
     by_trunk: dict[int, list[dict]] = {}
     for job in jobs_rows:
         if job.get("trunk_id") is None:
@@ -140,7 +151,7 @@ def plan_local_deck_cleanup(*, keep: int | None = None,
         newest = {int(job["id"]) for job in ordered[:keep]}
         for job in ordered:
             job_id = int(job["id"])
-            if job_id in newest or job.get("status") in protected_statuses:
+            if job_id in newest or job.get("status") in _PROTECTED_STATUSES:
                 protected_jobs.append({"job_id": job_id, "trunk_id": trunk_id,
                                        "status": job.get("status")})
                 continue
@@ -150,10 +161,15 @@ def plan_local_deck_cleanup(*, keep: int | None = None,
             for raw in paths:
                 path = Path(raw)
                 try:
-                    path.resolve().relative_to(root_resolved)
+                    resolved = path.resolve()
+                    resolved.relative_to(root_resolved)
                 except (OSError, ValueError):
                     inside = []
                     break
+                referencing = set(file_refs.get(str(path), set()))
+                referencing |= file_refs.get(str(resolved), set())
+                if referencing - {job_id}:
+                    continue
                 if path.is_file():
                     inside.append(path)
             if not inside:
@@ -181,8 +197,10 @@ def plan_local_deck_cleanup(*, keep: int | None = None,
 
 def cleanup_local_decks(*, keep: int | None = None, dry_run: bool = True,
                         archive_dir: str | Path | None = None,
-                        conn: sqlite3.Connection | None = None) -> dict:
-    plan = plan_local_deck_cleanup(keep=keep, archive_dir=archive_dir, conn=conn)
+                        conn: sqlite3.Connection | None = None,
+                        plan: dict | None = None) -> dict:
+    plan = plan if plan is not None else plan_local_deck_cleanup(
+        keep=keep, archive_dir=archive_dir, conn=conn)
     deleted_files: list[str] = []
     errors: list[dict] = []
     if not dry_run:
@@ -190,40 +208,75 @@ def cleanup_local_decks(*, keep: int | None = None, dry_run: bool = True,
         active = conn or db.connect()
         try:
             for item in plan["jobs"]:
-                removed = 0
+                job_id = int(item["job_id"])
+                current = active.execute(
+                    "SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+                if current is None or str(current[0]) in _PROTECTED_STATUSES:
+                    continue
+                removed: list[str] = []
                 for raw in item["files"]:
+                    if _referenced_by_other_job(active, job_id, raw):
+                        continue
                     try:
                         Path(raw).unlink()
-                        deleted_files.append(raw)
-                        removed += 1
                     except OSError as exc:
                         errors.append({"path": raw, "error": str(exc)})
+                        continue
+                    deleted_files.append(raw)
+                    removed.append(raw)
                 if removed:
-                    job_id = int(item["job_id"])
-                    placeholders = ",".join("?" * len(item["files"]))
+                    placeholders = ",".join("?" * len(removed))
                     with active:
                         active.execute(
                             f"DELETE FROM job_validation_findings WHERE job_id=?"
                             f" AND file_id IN (SELECT id FROM job_files WHERE job_id=?"
                             f" AND path IN ({placeholders}))",
-                            [job_id, job_id, *item["files"]])
+                            [job_id, job_id, *removed])
                         active.execute(
                             f"DELETE FROM job_files WHERE job_id=? AND path IN ({placeholders})",
-                            [job_id, *item["files"]])
+                            [job_id, *removed])
                         active.execute(
                             "INSERT INTO job_events"
                             " (job_id, ts, from_status, to_status, action, actor, details_json)"
                             " VALUES (?, ?, ?, ?, 'files_pruned', 'system', ?)",
                             (job_id,
                              dt.datetime.now(dt.timezone.utc).strftime(config.UTC_FORMAT),
-                             item["status"], item["status"],
-                             json.dumps({"files": removed})))
+                             str(current[0]), str(current[0]),
+                             json.dumps({"files": len(removed)})))
         finally:
             if owned:
                 active.close()
         _remove_empty_dirs(Path(plan["root"]))
     return {**plan, "dry_run": bool(dry_run), "deleted_files": deleted_files,
             "errors": errors}
+
+
+def _referenced_by_other_job(conn: sqlite3.Connection, job_id: int, raw: str) -> bool:
+    """Whether another job still references the same physical file (any path spelling)."""
+    try:
+        resolved = Path(raw).resolve()
+    except OSError:
+        resolved = None
+    direct = conn.execute(
+        "SELECT 1 FROM job_files WHERE job_id<>? AND path IN (?, ?) LIMIT 1",
+        (job_id, str(raw), str(resolved) if resolved is not None else str(raw))).fetchone()
+    if direct is not None:
+        return True
+    if resolved is None:
+        return False
+    try:
+        rows = conn.execute(
+            "SELECT path FROM job_files WHERE job_id<>? AND path IS NOT NULL",
+            (job_id,)).fetchall()
+    except sqlite3.OperationalError:
+        return False
+    for (other,) in rows:
+        try:
+            if Path(other).resolve() == resolved:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _remove_empty_dirs(root: Path) -> int:

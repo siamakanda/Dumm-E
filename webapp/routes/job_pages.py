@@ -50,7 +50,22 @@ def job_rollback_page(request: Request, job_id: int) -> HTMLResponse:
 
 @router.get("/jobs/{job_id}", response_class=HTMLResponse)
 def job_detail(request: Request, job_id: int) -> HTMLResponse:
-    return _render_understood(request, job_id, notice=request.query_params.get("notice"))
+    """Open the task on its current actionable step (Review, Publish/Schedule or Inputs)."""
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+    finally:
+        conn.close()
+    notice = request.query_params.get("notice")
+    status = job["status"]
+    if status == "ready_for_review":
+        return _render_review(request, job_id, notice=notice)
+    activation_failed = (status == "failed"
+                         and job.get("failure_stage") == "activation"
+                         and job.get("switch_deck_id") is not None)
+    if status in ("approved", "uploaded", "scheduled") or activation_failed:
+        return _render_schedule_page(request, job_id, notice=notice)
+    return _render_understood(request, job_id, notice=notice)
 
 
 @router.get("/jobs/{job_id}/understood", response_class=HTMLResponse)
@@ -129,7 +144,8 @@ def schedule_echo(request: Request, job_id: int) -> HTMLResponse:
     text, moment = _schedule_echo(request.query_params.get("activate_date", ""),
                                   request.query_params.get("activate_time", ""))
     return render(request, "jobs/_schedule_echo.html",
-                  {"echo_text": text, "echo_ok": moment is not None})
+                  {"echo_text": text, "echo_ok": moment is not None,
+                   "echo_utc": moment.strftime(config.UTC_FORMAT) if moment else None})
 
 
 @router.get("/jobs/{job_id}/preview", response_class=HTMLResponse)

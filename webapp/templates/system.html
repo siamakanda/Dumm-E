@@ -1,6 +1,41 @@
 {% extends "base.html" %}
 {% block title %}Settings &mdash; Dumm-E{% endblock %}
 {% block topbar_breadcrumb %}Dashboard <span class="crumb-sep" aria-hidden="true">›</span> <span>Settings</span>{% endblock %}
+{% macro health_table(rows) %}
+<div class="table-wrap">
+  <table class="data">
+    <caption class="sr-only">Portal API endpoint health</caption>
+    <thead>
+      <tr>
+        <th scope="col">Check</th>
+        <th scope="col">Status</th>
+        <th scope="col">Endpoint</th>
+        <th scope="col">Last checked</th>
+        <th scope="col">Last success</th>
+        <th scope="col">Failure</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for c in rows %}
+      <tr>
+        <th scope="row">{{ c.name }}</th>
+        <td><span class="pill {{ c.level }}">{{ c.status }}</span></td>
+        <td class="mono">{{ c.method or "" }} {{ c.endpoint or "—" }}</td>
+        <td>{{ c.last_checked_at | short_datetime }}</td>
+        <td>{{ c.last_success_at | short_datetime }}</td>
+        <td>
+          {% if c.status != "ok" %}
+            <strong>{{ c.kind_label }}</strong> {{ c.detail }}
+            {% if c.http_status %}(HTTP {{ c.http_status }}){% endif %}
+            <span class="muted">(first failed {{ c.first_failure_at | short_datetime }})</span>
+          {% else %}—{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endmacro %}
 {% block content %}
 <div class="page-heading">
   <div>
@@ -8,6 +43,7 @@
     <p class="page-subtitle">Manage trunk data and saved mappings.</p>
   </div>
 </div>
+{% if notice %}<div role="status" class="notice">{{ notice }}</div>{% endif %}
 
 <section class="card settings-card portal-trunks-card">
   <div class="settings-row">
@@ -30,6 +66,77 @@
   </div>
 </section>
 
+<section class="card settings-card system-health-card" id="system-health">
+  <div class="card-head">
+    <div>
+      <h2>System Health</h2>
+      <p class="card-sub">Live memory and disk usage on the host running Dumm-E.</p>
+    </div>
+    <span class="settings-meta mono">{{ info.get("hostname", "Unknown") }}</span>
+  </div>
+  <div class="system-health-grid">
+    <div class="health-tile">
+      <span class="diagnostic-label">Memory (RAM)</span>
+      {% if info.get("memory_total_bytes") %}
+        <strong>{{ "%.0f" | format(info.get("memory_percent") or 0) }}% used</strong>
+        <progress value="{{ info.get("memory_percent") or 0 }}" max="100" aria-label="Memory usage"></progress>
+        <span class="muted">{{ info.get("memory_used_bytes", 0) | bytesize }} of {{ info.get("memory_total_bytes", 0) | bytesize }} &middot; {{ info.get("memory_available_bytes", 0) | bytesize }} free</span>
+        {% if info.get("swap_total_bytes") %}
+          <span class="muted">Swap {{ info.get("swap_used_bytes", 0) | bytesize }} / {{ info.get("swap_total_bytes", 0) | bytesize }} ({{ "%.0f" | format(info.get("swap_percent") or 0) }}%)</span>
+        {% endif %}
+      {% else %}
+        <strong>Unavailable</strong>
+        <span class="muted">Memory statistics are not exposed on this host</span>
+      {% endif %}
+    </div>
+    <div class="health-tile">
+      <span class="diagnostic-label">Disk (data directory)</span>
+      {% if info.get("disk_total_bytes") %}
+        <strong>{{ "%.0f" | format(info.get("disk_used_pct") or 0) }}% used &middot; {{ info.get("disk_free_bytes", 0) | bytesize }} free</strong>
+        <progress value="{{ info.get("disk_used_pct") or 0 }}" max="100" aria-label="Disk usage"></progress>
+        <span class="muted">{{ info.get("disk_used_bytes", 0) | bytesize }} of {{ info.get("disk_total_bytes", 0) | bytesize }} &middot; <span class="mono">{{ info.get("data_dir", "") }}</span></span>
+      {% else %}
+        <strong>Unavailable</strong>
+        <span class="muted">Disk usage could not be read</span>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="card settings-card portal-health-card" id="portal-health">
+  <div class="card-head">
+    <div>
+      <h2>Portal API health</h2>
+      <p class="card-sub">Read-only canary checks for the switch endpoints Dumm-E depends on.</p>
+    </div>
+    <span class="pill {{ portal_health.level }}" role="status">{{ portal_health.label }}</span>
+  </div>
+  <p class="settings-meta">
+    {% if portal_health.last_checked_at %}Last checked {{ portal_health.last_checked_at | short_datetime }}{% else %}Not checked yet{% endif %}
+    {% if portal_health.last_success_at %} &middot; Last success {{ portal_health.last_success_at | short_datetime }}{% endif %}
+    {% if portal_health.first_failure_at %} &middot; Failing since {{ portal_health.first_failure_at | short_datetime }}{% endif %}
+  </p>
+  {% if portal_health.blocked %}
+    <p role="alert" class="error">Worker operations are paused until the canary passes.</p>
+  {% endif %}
+  {% if portal_health.checks %}
+    {% set healthy_checks = portal_health.checks | selectattr("ok") | list %}
+    {% if portal_health.failing %}
+      {{ health_table(portal_health.failing) }}
+    {% else %}
+      <p class="muted">All {{ portal_health.checks | length }} checks passing.</p>
+    {% endif %}
+    {% if healthy_checks %}
+    <details class="advanced-panel portal-checks-all">
+      <summary>Show all {{ portal_health.checks | length }} checks ({{ healthy_checks | length }} passing)</summary>
+      {{ health_table(healthy_checks) }}
+    </details>
+    {% endif %}
+  {% else %}
+    <p class="muted">No portal API checks recorded yet. The worker runs a read-only canary probe on startup and every few minutes.</p>
+  {% endif %}
+</section>
+
 <section class="card settings-card remembered-mappings-card">
   <div class="card-head">
     <div>
@@ -40,7 +147,7 @@
   </div>
   {% if profiles %}
     <ul class="mapping-list">
-      {% for p in profiles %}
+      {% for p in profiles[:3] %}
         <li class="mapping-row">
           <div class="mapping-main">
             <strong>{{ p.carrier_name or "Unknown carrier" }}{% if p.map_summary %} · {{ p.map_summary }}{% endif %}</strong>
@@ -58,13 +165,59 @@
         </li>
       {% endfor %}
     </ul>
+    {% if profiles | length > 3 %}
+      <p class="settings-meta">Showing the 3 most recent of {{ profiles | length }} saved mappings.</p>
+    {% endif %}
   {% else %}
     <p class="muted">No remembered mappings yet. Map an unknown file to save one.</p>
   {% endif %}
 </section>
 
+<section class="card settings-card password-card" id="dashboard-password">
+  <div class="card-head">
+    <div>
+      <h2>Dashboard password</h2>
+      <p class="card-sub">Change the password used to sign in to this dashboard. The current password is required.</p>
+    </div>
+  </div>
+  {% if password_errors %}
+    <div role="alert" class="callout error">
+      <div>
+        <strong>Password not changed</strong>
+        <ul>
+          {% for error in password_errors %}<li>{{ error }}</li>{% endfor %}
+        </ul>
+      </div>
+    </div>
+  {% endif %}
+  <details class="advanced-panel password-details" {% if password_errors %}open{% endif %}>
+    <summary>Change password</summary>
+    <form method="post" action="/system/password" class="stack password-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="field-group">
+        <label for="current-password">Current password</label>
+        <input id="current-password" name="current_password" type="password"
+               autocomplete="current-password" required>
+      </div>
+      <div class="field-group">
+        <label for="new-password">New password</label>
+        <input id="new-password" name="new_password" type="password"
+               autocomplete="new-password" minlength="12" maxlength="256" required>
+        <span class="helper-text left">At least 12 characters; must differ from the current password.</span>
+      </div>
+      <div class="field-group">
+        <label for="confirm-password">Confirm new password</label>
+        <input id="confirm-password" name="confirm_password" type="password"
+               autocomplete="new-password" minlength="12" maxlength="256" required>
+      </div>
+      <div><button type="submit" class="button primary">Update password</button></div>
+    </form>
+    <p class="settings-meta">Stored as a salted scrypt hash in the local database (included in backups). The <span class="mono">.env</span> <span class="mono">WEB_PASSWORD_HASH</span> is never rewritten and remains the fallback. Changing it signs out other dashboard sessions.</p>
+  </details>
+</section>
+
 <section class="card settings-card system-diagnostics-card">
-  <details class="advanced-details" open>
+  <details class="advanced-panel">
     <summary>
       <span>
         <strong>System &amp; Diagnostics</strong>
@@ -96,11 +249,42 @@
         <strong>{{ backup_summary.label }}</strong>
         <span class="muted">{% if backup_summary.when %}{{ backup_summary.when }}{% else %}Run --backup-db to create one{% endif %}</span>
       </div>
+      <div class="diagnostic-tile">
+        <span class="diagnostic-label">Notifications</span>
+        <strong>{{ notifications.channel if notifications.enabled else "Disabled" }}</strong>
+        <span class="muted">{{ notifications.pending }} pending &middot; {{ notifications.failed }} failed{% if notifications.sent %} &middot; {{ notifications.sent }} sent{% endif %}</span>
+        {% if notifications.last_error %}<span class="muted error">Last error: {{ notifications.last_error }}</span>{% endif %}
+      </div>
     </div>
   </details>
 
   <details class="advanced-panel">
     <summary>Advanced diagnostics</summary>
+    <section class="inner-panel">
+      <h2>Host health</h2>
+      <div class="system-health-grid system-health-advanced">
+    {% set cpu_pct = info.get("cpu_load_pct") %}
+    {% set cpu_count = info.get("cpu_count", 1) or 1 %}
+    <div class="health-tile">
+      <span class="diagnostic-label">CPU load</span>
+      {% if cpu_pct is not none %}
+        <strong>{{ "%.0f" | format(cpu_pct) }}% of {{ cpu_count }} core{{ "" if cpu_count == 1 else "s" }}</strong>
+        <progress value="{{ cpu_pct }}" max="100" aria-label="CPU load"></progress>
+        <span class="muted">Load {{ "%.2f" | format(info.get("load_1") or 0) }} / {{ "%.2f" | format(info.get("load_5") or 0) }} / {{ "%.2f" | format(info.get("load_15") or 0) }} (1 / 5 / 15 min)</span>
+      {% else %}
+        <strong>Unavailable</strong>
+        <span class="muted">{{ cpu_count }} core{{ "" if cpu_count == 1 else "s" }} &middot; load average is not exposed on this host</span>
+      {% endif %}
+    </div>
+    <div class="health-tile">
+      <span class="diagnostic-label">Host</span>
+      <strong>{{ info.get("hostname", "Unknown") }}</strong>
+      <span class="muted">{{ info.get("platform_label", "") }}{% if info.get("architecture") %} &middot; {{ info.get("architecture") }}{% endif %}</span>
+      <span class="muted">Uptime {{ info.get("uptime_label") or "unavailable" }} &middot; Python {{ info.get("python_version", "—") }}</span>
+    </div>
+      </div>
+    </section>
+
     <section class="inner-panel">
       <h2>Worker</h2>
       <p><span class="pill {{ worker.level }}" role="status">{{ worker.label }}</span></p>

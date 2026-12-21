@@ -229,8 +229,8 @@ def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
     _login(client)
 
     job_page = client.get(f"/jobs/{job_id}").text
-    assert "Approval is blocked" in job_page
-    assert f"/jobs/{job_id}/review" in job_page
+    assert "Approval is not available yet" in job_page
+    assert "Rate diff is still computing" in job_page
     review = client.get(f"/jobs/{job_id}/review").text
     assert "Rate diff is still computing" in review
     assert 'name="deck_type"' not in review
@@ -273,7 +273,7 @@ def test_non_editable_job_hides_understood_and_mapping_forms(client):
         {"prefix": "ColA", "inter_rate": "ColB", "intra_rate": "ColC"}))
     _login(client)
 
-    page = client.get(f"/jobs/{job_id}").text
+    page = client.get(f"/jobs/{job_id}/understood").text
     assert "Fields are locked" in page
     assert f'action="/jobs/{job_id}/understood"' not in page
 
@@ -348,9 +348,10 @@ def test_breadcrumb_lists_every_workflow_step_with_always_visible_pages(client, 
     assert 'class="breadcrumb"' in html
     assert 'href="/dashboard"' in html
     assert f"Task #{job_id}" in html
-    for label, path in (("Inputs", "understood"), ("Mapping", "mapping"),
-                        ("Review", "review"), ("Schedule", "schedule")):
+    for label, path in (("Upload", "understood"), ("Review", "review"),
+                        ("Publish", "schedule"), ("Activate", "schedule")):
         assert f'href="/jobs/{job_id}/{path}"' in html and f">{label}</a>" in html
+    for path in ("understood", "mapping", "review", "schedule"):
         assert client.get(f"/jobs/{job_id}/{path}").status_code == 200
     assert f'href="/jobs/{job_id}/understood" aria-current="page"' in html
     assert 'class="steps"' not in html

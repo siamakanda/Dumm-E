@@ -31,11 +31,10 @@ DIFF_PAGE_SIZE = 100
 DIFF_CHANGES = (("all", "All"), ("new", "New"), ("removed", "Removed"),
                 ("increase", "Increase"), ("decrease", "Decrease"))
 EDITABLE_STATUSES = {"draft", "needs_input", "ready_for_review", "failed"}
-STEP_LABELS = ("Received", "Understood", "Converted", "Validated", "Reviewed", "Approved",
-               "Deck created", "Uploaded & verified", "Scheduled", "Activated & verified")
+STEP_LABELS = ("Upload", "Review", "Publish", "Activate")
 NOTICES = {
-    "inputs_collected": "Inputs collected — nothing has been processed yet. Review the inputs and click Start processing.",
-    "processing_started": "Processing started — conversion and rate diff will run once.",
+    "inputs_collected": "Inputs collected — processing starts automatically after upload.",
+    "processing_started": "Processing started — conversion and rate diff will run once; this page updates automatically.",
     "reprocess_started": "Reprocessing started — conversion and rate diff will run once.",
     "inputs_saved": "Saved inputs — not processed yet. Click Start processing when inputs are complete.",
     "inputs_changed": "Saved inputs — preview and diff are now stale. Click Reprocess deck when ready.",
@@ -50,12 +49,16 @@ NOTICES = {
     "approved": "Approved — the worker will create and upload the deck.",
     "approved_immediate": (
         "Approved — the worker will create, upload and activate the deck immediately."),
+    "approved_scheduled": (
+        "Approved — the worker will create, upload and schedule the deck for activation."),
     "rejected": "Job rejected.",
     "scheduled": "Activation scheduled.",
     "schedule_cancelled": "Schedule cancelled.",
     "rollback_requested": "Rollback requested — waiting for the worker.",
     "diff_retry": "Diff retry requested — the worker will recompute it.",
     "retry_queued": "Retry queued.",
+    "publish_retry_queued": "Retry publish queued — the worker will resume publishing without reconverting.",
+    "activation_rescheduled": "Activation rescheduled.",
     "file_removed": "Source file removed.",
     "discard_requested": (
         "Discard requested — the worker will remove the uploaded deck from the switch and "
@@ -182,9 +185,7 @@ def _status_context(job_id: int) -> dict:
         diff_state in ("queued", "running")
         or (job["status"] == "ready_for_review"
             and bool(job.get("converted_row_count")) and diff_summary is None))
-    conversion_pending = bool(
-        job["status"] == "received"
-        and (job_progress or {}).get("state") in ("queued", "running"))
+    conversion_pending = job["status"] == "received"
     return {
         "job": job, "files": files, "steps": _steps(job, files),
         "job_progress": job_progress, "diff_progress": diff_progress,
@@ -199,21 +200,14 @@ def _status_context(job_id: int) -> dict:
 
 
 def _steps(job: dict, files: list[dict]) -> list[dict]:
+    """The canonical four-step progress model used by the task workspace."""
     status = job["status"]
-    has_converted = any(f["role"] == "converted" for f in files)
-    processed = has_converted or job.get("converted_row_count") is not None or status in (
-        "ready_for_review", "approved", "uploaded", "scheduled", "active", "rolled_back")
     reviewed = job.get("approved_at") is not None or status in (
         "approved", "uploaded", "scheduled", "active", "rolled_back")
-    approved = reviewed and status in ("approved", "uploaded", "scheduled", "active",
-                                       "rolled_back")
-    deck_created = job.get("switch_deck_id") is not None or status in (
+    published = job.get("switch_deck_id") is not None or status in (
         "uploaded", "scheduled", "active", "rolled_back")
-    uploaded = status in ("uploaded", "scheduled", "active", "rolled_back")
-    scheduled = status in ("scheduled", "active", "rolled_back")
     activated = status in ("active", "rolled_back")
-    done = [True, processed, processed, processed, reviewed, approved, deck_created,
-            uploaded, scheduled, activated]
+    done = [True, reviewed, published, activated]
     steps = []
     current_assigned = False
     for label, is_done in zip(STEP_LABELS, done):
@@ -221,16 +215,29 @@ def _steps(job: dict, files: list[dict]) -> list[dict]:
             state = "done"
         elif not current_assigned:
             current_assigned = True
-            if status == "failed":
-                state = "failed"
-            elif status == "needs_input":
-                state = "needs_input"
+            if status in ("failed", "needs_input"):
+                state = status
             else:
                 state = "current"
         else:
             state = "pending"
         steps.append({"label": label, "state": state})
     return steps
+
+
+def _default_schedule_values(effective_date, now_moment: dt.datetime) -> tuple[str, str]:
+    """A future-safe default activation date/time (UTC) for forms.
+
+    Uses the effective date at 00:00 UTC when it is still far enough in the future; otherwise
+    defaults to five minutes from now instead of a past timestamp that would fail validation.
+    """
+    candidate = None
+    day = dates.to_date(effective_date) if effective_date else None
+    if day is not None:
+        candidate = dt.datetime(day.year, day.month, day.day, 0, 0, tzinfo=dt.timezone.utc)
+    if candidate is None or candidate < now_moment + dt.timedelta(minutes=2):
+        candidate = (now_moment + dt.timedelta(minutes=5)).replace(second=0, microsecond=0)
+    return candidate.strftime("%Y-%m-%d"), candidate.strftime("%H:%M")
 
 
 def _context(job_id: int, *, errors=None, active_tab: str = "understood",
@@ -272,17 +279,24 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
     job_assignment = (max(active_own or own_assignments, key=lambda row: row["id"])
                       if (active_own or own_assignments) else None)
     now_moment = dt.datetime.now(dt.timezone.utc)
-    default_date = job.get("effective_date") or now_moment.strftime("%Y-%m-%d")
-    default_time = "00:00"
+    active_assignment = (job_assignment
+                         if job_assignment
+                         and job_assignment.get("status") in (assignments.PENDING,
+                                                              assignments.RUNNING)
+                         else None)
+    if active_assignment and "T" in str(active_assignment.get("run_at") or ""):
+        run_at = str(active_assignment["run_at"])
+        default_date, default_time = run_at[:10], run_at[11:16]
+    else:
+        default_date, default_time = _default_schedule_values(
+            job.get("effective_date"), now_moment)
     echo_text, _ = _schedule_echo(default_date, default_time, now_moment)
     diff_state = (diff_progress or {}).get("state")
     diff_pending = bool(
         diff_state in ("queued", "running")
         or (job["status"] == "ready_for_review"
             and bool(job.get("converted_row_count")) and diff_summary is None))
-    conversion_pending = bool(
-        job["status"] == "received"
-        and (job_progress or {}).get("state") in ("queued", "running"))
+    conversion_pending = job["status"] == "received"
     values = values or {}
     editable = job["status"] in EDITABLE_STATUSES
     reprocess_needed = _is_reprocess_needed(job, files)
@@ -343,12 +357,17 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         "form_trunk_id": form_trunk_id,
         "form_effective_date": form_effective_date,
         "form_billing_cycle": form_billing_cycle,
+        "default_billing_cycle": config.DEFAULT_BILLING_CYCLE,
         "form_confirm": form_confirm,
         "form_merge": form_merge,
         "source_files": [f for f in files if f["role"] == "original"],
         "form_schedule_date": form_schedule_date,
         "form_schedule_time": form_schedule_time,
         "form_replace": form_replace,
+        "review_activation": values.get("activation_mode", "scheduled"),
+        "review_activate_date": values.get("activate_date", form_schedule_date),
+        "review_activate_time": values.get("activate_time", form_schedule_time),
+        "review_replace": bool(values.get("replace_existing", form_replace)),
         "selected_deck_type": values.get("deck_type"),
         "acknowledged_warning_ids": set(values.get("acknowledged") or []),
         "delta_ack": bool(values.get("delta_ack", False)),

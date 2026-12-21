@@ -143,9 +143,8 @@ def test_approve_panel_renders_on_review_page(client, tmp_path):
     assert "Reject" in html
 
     shell = client.get(f"/jobs/{job_id}").text
-    assert 'name="deck_type"' not in shell
-    assert 'name="ack_delta_full"' not in shell
-    assert f"/jobs/{job_id}/review" in shell
+    assert 'name="deck_type"' in shell
+    assert f'href="/jobs/{job_id}/review" aria-current="page"' in shell
 
 
 def test_approve_panel_hidden_when_not_ready(client):

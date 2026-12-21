@@ -1,0 +1,447 @@
+"""Revised upload -> review -> publish -> schedule workflow."""
+import datetime as dt
+import pathlib
+import re
+import sys
+
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+
+import assignments
+import config
+import daemon
+import db
+import diff_runner
+import directory
+import job_publisher
+import job_runner
+import jobs
+from webapp import security
+from webapp.app import create_app
+
+PASSWORD_HASH = security.hash_password("s3cret")
+TOKEN_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
+
+CSV = (
+    "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+    "1201200,0.0020,0.0020,12,6,2027-01-01\n"
+    "1201201,0.0005,0.0005,12,6,2027-01-01\n"
+).encode()
+
+
+class _DirPortal:
+    def list_carriers(self):
+        return [{"id": 59, "name": "BTCL Test Carrier"}]
+
+    def list_trunks(self):
+        return [{"id": 87, "carrier_id": 59, "name": "BTCL TNT TRUNK",
+                 "rate_deck_id": 203}]
+
+
+class _ActivePortal:
+    def get_trunk_active_deck_id(self, trunk_id):
+        return 203
+
+    def get_deck_rows(self, deck_id):
+        return []
+
+
+@pytest.fixture
+def app(monkeypatch):
+    monkeypatch.setattr(config, "WEB_USERNAME", "admin")
+    monkeypatch.setattr(config, "WEB_PASSWORD_HASH", PASSWORD_HASH)
+    monkeypatch.setattr(config, "WEB_SECRET_KEY", "test-secret-key")
+    monkeypatch.setattr(config, "WEB_COOKIE_SECURE", False)
+    monkeypatch.setattr(security, "login_throttle", security.LoginThrottle())
+    monkeypatch.setattr(security, "password_throttle", security.LoginThrottle())
+    return create_app()
+
+
+@pytest.fixture
+def client(app):
+    return TestClient(app, follow_redirects=False)
+
+
+def _token(html: str) -> str:
+    match = TOKEN_RE.search(html)
+    assert match, "no csrf_token field in the page"
+    return match.group(1)
+
+
+def _login(client) -> None:
+    page = client.get("/login")
+    response = client.post("/login", data={
+        "username": "admin", "password": "s3cret", "csrf_token": _token(page.text)})
+    assert response.status_code == 303
+
+
+def _ready_job(tmp_path, *, confirmed=1):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(trunk_id=87, status="received")
+    path = tmp_path / "deck.csv"
+    path.write_text(CSV.decode(), encoding="utf-8")
+    jobs.add_file(job_id, role="original", path=str(path), sha256="x" * 64,
+                  size_bytes=len(CSV), original_name="deck.csv")
+    assert job_runner.process_job(job_id, now="2026-12-15T10:00:00Z") == "ready_for_review"
+    jobs.update_job_fields(job_id, billing_cycle_confirmed=confirmed)
+    diff_runner.compute_diff(_ActivePortal(), job_id, now="2026-12-15T12:00:00Z")
+    return job_id
+
+
+# --- upload auto-start and no repeated processing -------------------------
+
+def test_upload_auto_starts_processing_once(client, monkeypatch):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    _login(client)
+    token = _token(client.get("/upload").text)
+    response = client.post("/upload", data={
+        "csrf_token": token, "trunk_id": "87", "effective_date": "2027-01-01",
+        "billing_cycle": "12/6",
+    }, files={"files": ("deck.csv", CSV, "text/csv")})
+
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("?notice=processing_started")
+    job_id = int(response.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
+    job = jobs.get_job(job_id)
+    assert job["status"] == "received"
+    assert job["billing_cycle_confirmed"] == 1  # submitted cycle is confirmed at upload
+
+    calls = []
+    original = job_runner.process_job
+
+    def counted(job_id_arg, **kwargs):
+        calls.append(job_id_arg)
+        return original(job_id_arg, **kwargs)
+
+    monkeypatch.setattr(job_runner, "process_job", counted)
+
+    from contextlib import nullcontext
+
+    def portal_session():
+        return nullcontext(_ActivePortal())
+
+    daemon.tick(portal_factory=portal_session, now="2026-12-15T10:00:00Z")
+    assert jobs.get_job(job_id)["status"] == "ready_for_review"
+    assert calls == [job_id]
+    converted = [f for f in jobs.list_files(job_id) if f["role"] == "converted"]
+    assert len(converted) == 1
+
+    # Later ticks and direct retries never process the same file again.
+    daemon.tick(portal_factory=portal_session, now="2026-12-15T10:01:00Z")
+    assert original(job_id) == "ready_for_review"
+    assert calls == [job_id]
+    assert len([f for f in jobs.list_files(job_id) if f["role"] == "converted"]) == 1
+
+    # Saving inputs after processing marks them stale but never auto-requeues conversion.
+    before = jobs.get_job(job_id)["status"]
+    save_token = _token(client.get(f"/jobs/{job_id}/review").text)
+    saved = client.post(f"/jobs/{job_id}/understood", data={
+        "csrf_token": save_token, "trunk_id": "87", "effective_date": "2027-02-02",
+        "billing_cycle": "12/6", "confirm_billing_cycle": "1", "next": "review"})
+    assert saved.status_code == 303
+    assert saved.headers["location"] == f"/jobs/{job_id}/review?notice=inputs_changed"
+    assert jobs.get_job(job_id)["status"] == before
+    assert jobs.reprocess_needed(jobs.get_job(job_id), jobs.list_files(job_id))
+    daemon.tick(portal_factory=portal_session, now="2026-12-15T10:02:00Z")
+    assert calls == [job_id]
+
+
+def test_duplicate_upload_confirm_reuses_staged_files_without_reselecting(client):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    _login(client)
+    first = client.post("/upload", data={
+        "csrf_token": _token(client.get("/upload").text), "trunk_id": "87",
+        "billing_cycle": "12/6",
+    }, files={"files": ("deck.csv", CSV, "text/csv")})
+    assert first.status_code == 303
+    first_id = int(first.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
+
+    duplicate = client.post("/upload", data={
+        "csrf_token": _token(client.get("/upload").text), "trunk_id": "87",
+        "billing_cycle": "12/6",
+    }, files={"files": ("deck.csv", CSV, "text/csv")})
+    assert duplicate.status_code == 200
+    assert "Duplicate file" in duplicate.text
+    assert f"#{first_id}" in duplicate.text
+    token_match = re.search(r'name="upload_token" value="([^"]+)"', duplicate.text)
+    assert token_match
+    assert len(jobs.list_jobs()) == 1
+
+    confirmed = client.post("/upload", data={
+        "csrf_token": _token(duplicate.text), "trunk_id": "87",
+        "billing_cycle": "12/6", "confirm_duplicate": "1",
+        "upload_token": token_match.group(1),
+    })
+    assert confirmed.status_code == 303
+    assert len(jobs.list_jobs()) == 2
+    second = jobs.list_jobs()[-1]
+    assert second["status"] == "received"
+    assert jobs.list_files(second["id"])[0]["sha256"] == jobs.list_files(first_id)[0]["sha256"]
+
+
+# --- approval + schedule choice in one step --------------------------------
+
+def test_approve_can_schedule_in_the_same_action(client, tmp_path):
+    job_id = _ready_job(tmp_path)
+    _login(client)
+    html = client.get(f"/jobs/{job_id}/review").text
+    assert 'name="activation" value="scheduled"' in html
+    assert 'name="activation" value="later"' in html
+    assert 'name="activation" value="immediate"' in html
+    assert 'name="activate_date"' in html and 'name="activate_time"' in html
+
+    response = client.post(f"/jobs/{job_id}/approve", data={
+        "csrf_token": _token(html), "deck_type": "full",
+        "activation": "scheduled", "activate_date": "2099-06-01",
+        "activate_time": "12:30"})
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/jobs/{job_id}?notice=approved_scheduled"
+    job = jobs.get_job(job_id)
+    assert job["status"] == "approved"
+    assert job["activation_mode"] == "scheduled"
+    assert job["planned_run_at"] == "2099-06-01T12:30:00Z"
+    assert job["activate_now"] == 0
+
+
+def test_approve_scheduled_validates_time_and_replacement(client, tmp_path):
+    job_id = _ready_job(tmp_path)
+    assignments.schedule(deck_id=999, deck_name="Other", trunk_id=87,
+                         trunk_name="BTCL TNT TRUNK", run_at="2099-05-05T05:05:00Z")
+    _login(client)
+    token = _token(client.get(f"/jobs/{job_id}/review").text)
+
+    past = client.post(f"/jobs/{job_id}/approve", data={
+        "csrf_token": token, "deck_type": "full", "activation": "scheduled",
+        "activate_date": "2020-01-01", "activate_time": "00:00"})
+    assert past.status_code == 400 and "at least 2 minutes" in past.text
+
+    conflict = client.post(f"/jobs/{job_id}/approve", data={
+        "csrf_token": token, "deck_type": "full", "activation": "scheduled",
+        "activate_date": "2099-06-01", "activate_time": "12:30"})
+    assert conflict.status_code == 400 and "Replace existing schedule" in conflict.text
+
+    replaced = client.post(f"/jobs/{job_id}/approve", data={
+        "csrf_token": token, "deck_type": "full", "activation": "scheduled",
+        "activate_date": "2099-06-01", "activate_time": "12:30",
+        "replace_existing": "1"})
+    assert replaced.status_code == 303
+    job = jobs.get_job(job_id)
+    assert job["planned_run_at"] == "2099-06-01T12:30:00Z"
+    assert job["activation_replace"] == 1
+
+
+def test_publish_auto_schedules_after_verification(tmp_path):
+    job_id = _ready_job(tmp_path)
+    jobs.update_job_fields(job_id, activation_mode="scheduled",
+                           planned_run_at="2099-06-01T12:30:00Z")
+    jobs.transition(job_id, "approved", action="approved", actor="admin")
+    job = jobs.get_job(job_id)
+    conn = db.connect()
+    try:
+        status = job_publisher._finish_uploaded(
+            None, job, job_id, 412, "BTCL TNT 01/01/2027",
+            {"id": 87, "name": "BTCL TNT TRUNK"}, conn,
+            rows=2, resumed=False, now="2026-12-15T12:00:00Z")
+    finally:
+        conn.close()
+    assert status == "scheduled"
+    assert jobs.get_job(job_id)["status"] == "scheduled"
+    pending = [row for row in assignments.list_all()
+               if row.get("job_id") == job_id and row["status"] == assignments.PENDING]
+    assert len(pending) == 1
+    assert pending[0]["run_at"] == "2099-06-01T12:30:00Z"
+
+
+def test_publish_does_not_fire_a_planned_time_that_passed(tmp_path):
+    job_id = _ready_job(tmp_path)
+    jobs.transition(job_id, "approved", action="approved", actor="admin")
+    jobs.transition(job_id, "uploaded", action="uploaded", actor="system")
+    conn = db.connect()
+    try:
+        status = job_publisher._schedule_after_publish(
+            job_id, 412, "Deck", {"id": 87, "name": "BTCL TNT TRUNK"}, conn,
+            "2026-12-15T12:00:00Z", replace=False, now="2026-12-15T12:05:00Z")
+    finally:
+        conn.close()
+    assert status == "uploaded"
+    assert jobs.get_job(job_id)["status"] == "uploaded"
+    assert assignments.list_all() == []
+    actions = [event["action"] for event in jobs.events_for(job_id)]
+    assert "planned_time_passed" in actions
+
+
+# --- failure stages: retry publish and reschedule activation ----------------
+
+def test_failed_publish_can_retry_without_reconversion(client, tmp_path):
+    job_id = _ready_job(tmp_path)
+    jobs.transition(job_id, "approved", action="approved", actor="admin")
+    jobs.transition(job_id, "failed", action="publish_failed", actor="system",
+                    failure_reason="switch upload failed", failure_stage="publish")
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}").text
+    assert "Retry publish" in page
+    assert f'action="/jobs/{job_id}/retry-publish"' in page
+    dashboard = client.get("/dashboard").text
+    assert "Retry publish" in dashboard
+
+    retried = client.post(f"/jobs/{job_id}/retry-publish",
+                          data={"csrf_token": _token(page)})
+    assert retried.status_code == 303
+    job = jobs.get_job(job_id)
+    assert job["status"] == "approved"
+    assert job["failure_reason"] is None and job["failure_stage"] is None
+    assert jobs.events_for(job_id)[-1]["action"] == "publish_retry"
+
+
+def test_permanent_activation_failure_marks_task_failed_and_reschedules(client, tmp_path):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(status="scheduled", trunk_id=87)
+    jobs.update_job_fields(job_id, switch_deck_id=412,
+                           requested_deck_name="BTCL TNT 02/02/2027")
+    assignments.schedule(job_id=job_id, deck_id=412, deck_name="BTCL TNT 02/02/2027",
+                         trunk_id=87, trunk_name="BTCL TNT TRUNK",
+                         run_at="2026-12-15T09:00:00Z")
+
+    class FailingPortal:
+        def get_trunk(self, trunk_id):
+            return {"id": 87, "name": "BTCL TNT TRUNK", "rate_deck_id": 203}
+
+        def get_deck(self, deck_id):
+            return {"id": deck_id, "name": "deck", "rate_count": 2, "enabled": True}
+
+        def assign_rate_deck(self, trunk_id, deck_id):
+            from portal import PortalContractError
+            raise PortalContractError("assign failed (404)", action="assign",
+                                      method="PATCH", path="carrier-trunks/87",
+                                      status=404, kind="endpoint_moved")
+
+    results = __import__("worker").run_due(FailingPortal(), now="2026-12-15T10:00:00Z")
+    assert results and results[0]["status"] == assignments.FAILED
+    job = jobs.get_job(job_id)
+    assert job["status"] == "failed" and job["failure_stage"] == "activation"
+    assert "assign failed" in job["failure_reason"]
+
+    _login(client)
+    dashboard = client.get("/dashboard").text
+    assert "Reschedule activation" in dashboard
+    page = client.get(f"/jobs/{job_id}").text
+    assert "Activation failed" in page and 'name="activate_date"' in page
+    response = client.post(f"/jobs/{job_id}/schedule", data={
+        "csrf_token": _token(page), "activate_date": "2099-06-01",
+        "activate_time": "12:30"})
+    assert response.status_code == 303
+    assert jobs.get_job(job_id)["status"] == "scheduled"
+    assert jobs.events_for(job_id)[-1]["action"] == "activation_rescheduled"
+
+
+# --- display, steps and schedule page ---------------------------------------
+
+def test_job_root_opens_the_current_actionable_step(client, tmp_path):
+    job_id = _ready_job(tmp_path)
+    _login(client)
+
+    review = client.get(f"/jobs/{job_id}")
+    assert review.status_code == 200
+    assert 'name="deck_type"' in review.text
+    assert "Deck details" in review.text
+    assert f'action="/jobs/{job_id}/understood"' in review.text
+    assert 'name="next" value="review"' in review.text
+
+    jobs.transition(job_id, "approved", action="approved", actor="admin")
+    publish = client.get(f"/jobs/{job_id}")
+    assert "Publishing deck to the switch" in publish.text
+    jobs.transition(job_id, "uploaded", action="uploaded", actor="system")
+    schedule = client.get(f"/jobs/{job_id}")
+    assert "Schedule activation" in schedule.text and 'name="activate_date"' in schedule.text
+
+
+def test_breadcrumb_uses_four_workflow_steps(client, tmp_path):
+    job_id = _ready_job(tmp_path)
+    _login(client)
+    html = client.get(f"/jobs/{job_id}/review").text
+    for label in ("Upload", "Review", "Publish", "Activate"):
+        assert f">{label}</a>" in html
+    assert f'href="/jobs/{job_id}/mapping"' in html  # still reachable inline when relevant
+    assert f'href="/jobs/{job_id}/review" aria-current="page"' in html
+
+
+def test_schedule_form_prefills_current_time_and_smart_default(client, tmp_path):
+    job_id = _ready_job(tmp_path)
+    _login(client)
+    html = client.get(f"/jobs/{job_id}/review").text
+    assert 'value="2027-01-01"' in html  # future effective date default for approval
+
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    scheduled = jobs.create_job(status="scheduled", trunk_id=87)
+    jobs.update_job_fields(scheduled, switch_deck_id=412,
+                           effective_date="2020-01-01")
+    assignments.schedule(job_id=scheduled, deck_id=412, deck_name="Deck", trunk_id=87,
+                         trunk_name="BTCL TNT TRUNK", run_at="2099-06-01T12:30:00Z")
+    page = client.get(f"/jobs/{scheduled}/schedule").text
+    assert 'value="2099-06-01"' in page and 'value="12:30"' in page
+
+    past_dated = jobs.create_job(status="uploaded", trunk_id=87)
+    jobs.update_job_fields(past_dated, switch_deck_id=413, effective_date="2020-01-01")
+    page = client.get(f"/jobs/{past_dated}/schedule").text
+    default_day = re.search(r'name="activate_date" value="([^"]+)"', page).group(1)
+    assert dt.date.fromisoformat(default_day) >= dt.datetime.now(dt.timezone.utc).date()
+
+
+def test_schedule_page_separates_upcoming_awaiting_and_history(client):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    scheduled = jobs.create_job(status="scheduled", trunk_id=87)
+    jobs.update_job_fields(scheduled, requested_deck_name="Scheduled Deck")
+    assignments.schedule(job_id=scheduled, deck_id=412, deck_name="Scheduled Deck",
+                         trunk_id=87, trunk_name="BTCL TNT TRUNK",
+                         run_at="2099-06-01T12:30:00Z")
+    uploaded = jobs.create_job(status="uploaded", trunk_id=87)
+    jobs.update_job_fields(uploaded, requested_deck_name="Awaiting Deck")
+    failed_processing = jobs.create_job(status="failed", trunk_id=87)
+    jobs.update_job_fields(failed_processing, requested_deck_name="Failed Upload Deck",
+                           failure_stage="processing", failure_reason="bad layout")
+    failed_activation = jobs.create_job(status="failed", trunk_id=87)
+    jobs.update_job_fields(failed_activation, requested_deck_name="Failed Activation Deck",
+                           failure_stage="activation", failure_reason="assign failed")
+    _login(client)
+
+    upcoming = client.get("/schedule").text
+    assert "Scheduled Deck" in upcoming
+    assert "Awaiting Deck" not in upcoming
+    assert "Failed Upload Deck" not in upcoming
+    assert upcoming.count("Change scheduled activation") == 0
+    assert upcoming.count('id="trunk"') <= 1
+
+    awaiting = client.get("/schedule?tab=awaiting").text
+    assert "Awaiting Deck" in awaiting and "Scheduled Deck" not in awaiting
+
+    history = client.get("/schedule?tab=history").text
+    assert "Failed Activation Deck" in history
+    assert "Failed Upload Deck" not in history
+
+    modal = client.get(f"/schedule?change_job={scheduled}").text
+    assert modal.count("Change scheduled activation") == 1
+    assert modal.count('id="activate_date"') == 1
+    assert modal.count('id="activate_time"') == 1
+    assert modal.count('<label class="search-field" for="q">') == 1
+
+
+def test_dashboard_labels_and_contextual_actions(client):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    scheduled = jobs.create_job(status="scheduled", trunk_id=87)
+    jobs.update_job_fields(scheduled, requested_deck_name="Next Scheduled")
+    assignments.schedule(job_id=scheduled, deck_id=412, deck_name="Next Scheduled",
+                         trunk_id=87, trunk_name="BTCL TNT TRUNK",
+                         run_at="2099-06-01T12:30:00Z")
+    uploaded = jobs.create_job(status="uploaded", trunk_id=87)
+    jobs.update_job_fields(uploaded, requested_deck_name="Needs A Time")
+    _login(client)
+
+    html = client.get("/dashboard").text
+    assert "Scheduled" in html and "Awaiting schedule" in html
+    assert "Set activation time" in html
+    assert "Activates 01 Jun · 12:30 UTC" in html
+    assert f'href="/jobs/{scheduled}/schedule"' in html
+    assert f'href="/jobs/{uploaded}/schedule"' in html

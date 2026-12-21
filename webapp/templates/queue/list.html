@@ -3,11 +3,7 @@
 {% block title %}Dashboard &mdash; Dumm-E{% endblock %}
 {% block content %}
 <div class="page-heading">
-  <div>
-    <div class="eyebrow">Operations / Rate decks</div>
-    <h1>Rate Activation Tasks</h1>
-    <p class="page-subtitle">Review rate changes and manage what goes live on your trunks.</p>
-  </div>
+  <h1>Rate Activation Tasks</h1>
   <a class="button primary" href="/upload">Upload a Deck</a>
 </div>
 {% if notice %}<div role="status" class="notice">{{ notice }}</div>{% endif %}
@@ -23,17 +19,17 @@
 
 <section class="summary-grid" aria-label="Task summary">
   <a class="summary-card" href="/dashboard?sort=attention">
-    <span class="summary-top"><span class="summary-label">Needs attention</span><span class="summary-mark warn" aria-hidden="true">!</span></span>
+    <span class="summary-top"><span class="summary-label">Needs attention</span></span>
     <span class="summary-count">{{ "%02d" | format(summary.needs_attention) }}</span>
     <span class="summary-detail">{{ summary.needs_detail }}</span>
   </a>
   <a class="summary-card" href="/dashboard?status=ready_for_review">
-    <span class="summary-top"><span class="summary-label">Ready for review</span><span class="summary-mark ok" aria-hidden="true">↗</span></span>
+    <span class="summary-top"><span class="summary-label">Ready for review</span></span>
     <span class="summary-count">{{ "%02d" | format(summary.ready_for_review) }}</span>
     <span class="summary-detail">{{ summary.ready_detail }}</span>
   </a>
   <a class="summary-card" href="/dashboard?status=scheduled&amp;status=active">
-    <span class="summary-top"><span class="summary-label">Scheduled / Active</span><span class="summary-mark muted-mark" aria-hidden="true">◷</span></span>
+    <span class="summary-top"><span class="summary-label">Scheduled / Active</span></span>
     <span class="summary-count">{{ "%02d" | format(summary.scheduled_active) }}</span>
     <span class="summary-detail">{{ summary.scheduled_detail }}</span>
   </a>
@@ -59,23 +55,32 @@
         {% endfor %}
       </select>
     </label>
-    <label class="select-field" for="trunk">
-      <span class="sr-only">Trunk</span>
-      <select id="trunk" name="trunk" aria-label="Trunk">
-        <option value="">All trunks</option>
-        {% for t in trunks %}
-          <option value="{{ t.id }}" {% if trunk_id == t.id %}selected{% endif %}>{{ t.name }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <label class="select-field" for="sort">
-      <span class="sr-only">Sort</span>
-      <select id="sort" name="sort" aria-label="Sort">
-        {% for value, label in sort_options %}
-          <option value="{{ value }}" {% if sort == value %}selected{% endif %}>{{ label }}</option>
-        {% endfor %}
-      </select>
-    </label>
+    <details class="filter-more">
+      <summary>More filters</summary>
+      <div class="filter-more-controls">
+        {% if trunks | length > 1 %}
+        <label class="select-field" for="trunk">
+          <span class="sr-only">Trunk</span>
+          <select id="trunk" name="trunk" aria-label="Trunk">
+            <option value="">All trunks</option>
+            {% for t in trunks %}
+              <option value="{{ t.id }}" {% if trunk_id == t.id %}selected{% endif %}>{{ t.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% elif trunk_id is not none %}
+        <input type="hidden" name="trunk" value="{{ trunk_id }}">
+        {% endif %}
+        <label class="select-field" for="sort">
+          <span class="sr-only">Sort</span>
+          <select id="sort" name="sort" aria-label="Sort">
+            {% for value, label in sort_options %}
+              <option value="{{ value }}" {% if sort == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+    </details>
     <button type="submit" class="sr-only">Apply filters</button>
   </form>
 
@@ -88,7 +93,6 @@
           <th scope="col">Trunk</th>
           <th scope="col">Effective date</th>
           <th scope="col">Status</th>
-          <th scope="col">Last updated</th>
           <th scope="col">Next action</th>
         </tr>
       </thead>
@@ -100,8 +104,6 @@
     <span class="table-count">Showing {{ start_index }}–{{ end_index }} of {{ total }} tasks</span>
     {% if pages > 1 %}
       {{ pager(page, pages, base_query) }}
-    {% else %}
-      <span class="page-pill">Page 1 of 1</span>
     {% endif %}
   </div>
 </section>

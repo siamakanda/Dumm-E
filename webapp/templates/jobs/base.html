@@ -5,12 +5,14 @@
 {% block content %}
 {% set task_title = job.requested_deck_name or deck_name or ("Task #" ~ job.id) %}
 {% set on_inputs = active_tab == 'understood' %}
-{% set on_mapping = active_tab == 'mapping' %}
-{% set on_review = active_tab == 'review' %}
+{% set on_review = active_tab in ('review', 'mapping') %}
 {% set on_schedule = active_tab in ('schedule', 'rollback') %}
-{% set inputs_done = job.status in ('ready_for_review', 'approved', 'uploaded', 'scheduled', 'active', 'rolled_back') or job.converted_row_count %}
+{% set upload_done = job.status not in ('draft', 'needs_input') or job.converted_row_count %}
 {% set review_done = job.status in ('approved', 'uploaded', 'scheduled', 'active', 'rolled_back') or job.approved_at %}
-{% set schedule_done = job.status in ('scheduled', 'active', 'rolled_back') %}
+{% set publish_done = job.switch_deck_id is not none and job.status in ('uploaded', 'scheduled', 'active', 'rolled_back') %}
+{% set activate_done = job.status in ('active', 'rolled_back') %}
+{% set on_publish = on_schedule and job.status == 'approved' %}
+{% set on_activate = on_schedule and job.status != 'approved' %}
 <section class="task-shell">
   <header class="task-header">
     <div class="task-header-main">
@@ -37,21 +39,21 @@
   <nav class="breadcrumb" aria-label="Task workflow">
     <span class="sr-only">Task #{{ job.id }} · <a href="/dashboard">Dashboard</a> ·</span>
     <ol>
-      <li class="task-step {% if on_inputs %}is-current{% endif %} {% if inputs_done %}is-done{% endif %}">
-        <span class="step-number" aria-hidden="true">{{ "✓" if inputs_done and not on_inputs else "01" }}</span>
-        <a href="/jobs/{{ job.id }}/understood" {% if on_inputs %}aria-current="page"{% endif %}>Inputs</a>
-      </li>
-      <li class="task-step {% if on_mapping %}is-current{% endif %} {% if not show_mapping %}step-optional{% endif %}">
-        <span class="step-number" aria-hidden="true">02</span>
-        <a href="/jobs/{{ job.id }}/mapping" {% if on_mapping %}aria-current="page"{% endif %}>Mapping</a>
+      <li class="task-step {% if on_inputs %}is-current{% endif %} {% if upload_done %}is-done{% endif %}">
+        <span class="step-number" aria-hidden="true">{{ "✓" if upload_done and not on_inputs else "01" }}</span>
+        <a href="/jobs/{{ job.id }}/understood" {% if on_inputs %}aria-current="page"{% endif %}>Upload</a>
       </li>
       <li class="task-step {% if on_review %}is-current{% endif %} {% if review_done %}is-done{% endif %}">
-        <span class="step-number" aria-hidden="true">{{ "✓" if review_done and not on_review else "03" }}</span>
+        <span class="step-number" aria-hidden="true">{{ "✓" if review_done and not on_review else "02" }}</span>
         <a href="/jobs/{{ job.id }}/review" {% if on_review %}aria-current="page"{% endif %}>Review</a>
       </li>
-      <li class="task-step {% if on_schedule %}is-current{% endif %} {% if schedule_done %}is-done{% endif %}">
-        <span class="step-number" aria-hidden="true">{{ "✓" if schedule_done and not on_schedule else "04" }}</span>
-        <a href="/jobs/{{ job.id }}/schedule" {% if on_schedule %}aria-current="page"{% endif %}>Schedule</a><span class="step-sub"> / Active</span>
+      <li class="task-step {% if on_publish %}is-current{% endif %} {% if publish_done %}is-done{% endif %}">
+        <span class="step-number" aria-hidden="true">{{ "✓" if publish_done and not on_publish else "03" }}</span>
+        <a href="/jobs/{{ job.id }}/schedule" {% if on_publish %}aria-current="page"{% endif %}>Publish</a>
+      </li>
+      <li class="task-step {% if on_activate %}is-current{% endif %} {% if activate_done %}is-done{% endif %}">
+        <span class="step-number" aria-hidden="true">{{ "✓" if activate_done and not on_activate else "04" }}</span>
+        <a href="/jobs/{{ job.id }}/schedule" {% if on_activate %}aria-current="page"{% endif %}>Activate</a>
       </li>
     </ol>
   </nav>

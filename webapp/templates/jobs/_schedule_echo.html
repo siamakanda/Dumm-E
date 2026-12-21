@@ -1,1 +1,1 @@
-{% if echo_ok %}{{ echo_text }}{% else %}<span role="alert" class="error">{{ echo_text }}</span>{% endif %}
+{% if echo_ok %}{{ echo_text }}{% if echo_utc %} <span class="local-time-hint" data-local-utc="{{ echo_utc }}"></span>{% endif %}{% else %}<span role="alert" class="error">{{ echo_text }}</span>{% endif %}

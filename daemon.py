@@ -25,6 +25,7 @@ import job_publisher
 import job_runner
 import jobs
 import notify
+import portal_health
 import timing
 import uploads
 import worker
@@ -139,7 +140,7 @@ class ConversionDispatcher:
         except Exception as exc:  # noqa: BLE001 - one bad job must not kill the dispatcher
             try:
                 jobs.transition(job_id, "failed", action="process",
-                                failure_reason=str(exc))
+                                failure_reason=str(exc), failure_stage="processing")
             except Exception:  # noqa: BLE001
                 pass
             jobs.set_job_progress(job_id, "failed", stage="failed", error=str(exc),
@@ -252,6 +253,31 @@ class DiffDispatcher:
         self._thread.join(timeout=1.0)
 
 
+class NotificationDispatcher:
+    """Background delivery/retry thread for the notification outbox."""
+
+    def __init__(self, deliver=None, interval: float | None = None):
+        self.deliver = deliver or notify.deliver_pending
+        seconds = (config.NOTIFY_DISPATCH_INTERVAL_SECONDS if interval is None else interval)
+        self.interval = max(0.01, float(seconds))
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="dumm-e-notify", daemon=True)
+        self._thread.start()
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.deliver()
+            except Exception:  # noqa: BLE001 - delivery failures must not kill the loop
+                pass
+            if self._stop.wait(self.interval):
+                break
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=1.0)
+
+
 def cleanup_stale_worker_state(now: str | None = None) -> dict:
     """Clear progress marks left by a killed worker and reclaim its running commands."""
     stamp = now or db.now_utc()
@@ -300,7 +326,7 @@ def tick(portal_factory=Portal, now: str | None = None, diff_manager=None,
             except Exception as exc:  # noqa: BLE001 - one bad job must not stop the tick
                 try:
                     jobs.transition(job["id"], "failed", action="process",
-                                    failure_reason=str(exc))
+                                    failure_reason=str(exc), failure_stage="processing")
                     status = "failed"
                 except Exception:  # noqa: BLE001
                     status = "failed"
@@ -340,34 +366,70 @@ def tick(portal_factory=Portal, now: str | None = None, diff_manager=None,
     finally:
         cmd_conn.close()
 
-    if not due_jobs and not has_commands and not diff_jobs and not approved_jobs:
+    prechecks = portal_health.precheck_due(stamp)
+    probe_due = portal_health.is_due(stamp) or bool(prechecks)
+    status_before = portal_health.current_status()
+    has_portal_work = bool(due_jobs or has_commands or diff_jobs or approved_jobs)
+    if has_portal_work and portal_health.blocks_mutations(status_before) and not probe_due:
+        report["portal_blocked"] = True
+        _emit_events(report)
+        return report
+    if not has_portal_work and not probe_due:
         _emit_events(report)
         return report
 
-    with portal_factory() as portal:
-        if due_jobs:
-            report["assignments"] = worker.run_due(portal, now=stamp)
-        while True:
-            cmd = commands.claim_next(stamp)
-            if cmd is None:
-                break
-            report["commands"].append(_execute_command(portal, cmd, stamp))
-        for job in diff_jobs:
-            try:
-                summary = diff_runner.compute_diff(portal, job["id"], now=stamp)
-                status = ("unavailable" if summary["counts"].get("unavailable")
-                          else "computed")
-                report["diffs"].append({"id": job["id"], "status": status})
-            except Exception as exc:  # noqa: BLE001 - one bad diff must not stop the tick
-                report["diffs"].append({"id": job["id"], "status": "failed",
-                                        "error": str(exc)})
-        for job in approved_jobs:
-            try:
-                status = job_publisher.publish_job(portal, job["id"], now=stamp)
-                report["publishes"].append({"id": job["id"], "status": status})
-            except Exception as exc:  # noqa: BLE001 - one bad publish must not stop the tick
-                report["publishes"].append({"id": job["id"], "status": "failed",
-                                            "error": str(exc)})
+    probe_completed = False
+    try:
+        with portal_factory() as portal:
+            if probe_due:
+                outcome = portal_health.run_probe(portal, now=stamp)
+                report["portal_health"] = outcome
+                portal_health.mark_prechecks(prechecks, now=stamp)
+                probe_completed = True
+            current_health = (report["portal_health"].get("status")
+                              if probe_due else portal_health.current_status())
+            if portal_health.blocks_mutations(current_health):
+                report["portal_blocked"] = True
+            else:
+                if due_jobs:
+                    report["assignments"] = worker.run_due(portal, now=stamp)
+                while not portal_health.blocks_mutations():
+                    cmd = commands.claim_next(stamp)
+                    if cmd is None:
+                        break
+                    report["commands"].append(_execute_command(portal, cmd, stamp))
+                for job in diff_jobs:
+                    if portal_health.blocks_mutations():
+                        break
+                    try:
+                        summary = diff_runner.compute_diff(portal, job["id"], now=stamp)
+                        status = ("unavailable" if summary["counts"].get("unavailable")
+                                  else "computed")
+                        report["diffs"].append({"id": job["id"], "status": status})
+                    except Exception as exc:  # noqa: BLE001 - one bad diff must not stop the tick
+                        report["diffs"].append({"id": job["id"], "status": "failed",
+                                                "error": str(exc)})
+                for job in approved_jobs:
+                    if portal_health.blocks_mutations():
+                        break
+                    try:
+                        status = job_publisher.publish_job(portal, job["id"], now=stamp)
+                        report["publishes"].append({"id": job["id"], "status": status})
+                    except Exception as exc:  # noqa: BLE001 - one bad publish must not stop the tick
+                        report["publishes"].append({"id": job["id"], "status": "failed",
+                                                    "error": str(exc)})
+                if portal_health.blocks_mutations():
+                    report["portal_blocked"] = True
+    except Exception as exc:  # noqa: BLE001 - classify a canary login failure, then decide
+        if probe_due and not probe_completed:
+            outcome = portal_health.record_probe_exception(exc, now=stamp)
+            report["portal_health"] = outcome
+            portal_health.mark_prechecks(prechecks, now=stamp)
+            if portal_health.blocks_mutations(outcome.get("status")):
+                report["portal_blocked"] = True
+            _emit_events(report)
+            return report
+        raise
     _emit_events(report)
     return report
 
@@ -422,6 +484,15 @@ def _emit_events(report: dict) -> None:
                         assignment_id=item.get("job_id"), deck_id=item.get("deck_id"),
                         trunk_id=item.get("trunk_id"), status=item.get("status"),
                         error=item.get("error"), missed=item.get("missed"))
+    portal_report = report.get("portal_health")
+    if portal_report:
+        status = portal_report.get("status")
+        level = {"broken": "error", "degraded": "warn"}.get(status, "info")
+        worker_log.emit(
+            "portal_health", level=level, status=status,
+            previous_status=portal_report.get("previous_status"),
+            notified=portal_report.get("notified"),
+            failing=[check.get("name") for check in portal_report.get("failing") or []])
 
 
 def _execute_command(portal, cmd: dict, now: str) -> dict:
@@ -595,6 +666,7 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
     diff_session = PortalSession(portal_factory=portal_factory)
     dispatcher = DiffDispatcher(portal_factory=diff_session)
     conversion_manager = ConversionDispatcher()
+    notification_dispatcher = NotificationDispatcher() if notify.enabled() else None
     cleanup_stale_worker_state()
     try:
         while not stop_event.is_set():
@@ -616,12 +688,15 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
                 console.line(f"{stamp}  failed  {exc}")
                 worker_log.emit("tick_failed", level="error", error=str(exc))
                 notify.send("worker_error", f"Worker tick failed: {exc}",
-                            details={"error": str(exc)})
+                            details={"error": str(exc)},
+                            dedupe_key="worker_error", cooldown_seconds=900)
             if stop_event.wait(seconds):
                 break
     finally:
         dispatcher.close()
         conversion_manager.close()
+        if notification_dispatcher is not None:
+            notification_dispatcher.close()
         main_session.close()
         diff_session.close()
         if restore is not None:
@@ -656,6 +731,10 @@ def _log_report(report: dict, stamp: str) -> None:
         bad = len(commands_run) - ok
         parts.append(f"{len(commands_run)} command(s)"
                      + (f" ({bad} failed)" if bad else ""))
+    portal_report = report.get("portal_health") or {}
+    if (portal_report and portal_report.get("status")
+            and portal_report.get("status") != portal_report.get("previous_status")):
+        parts.append(f"portal API {portal_report.get('status')}")
     if not parts:
         return                       # quiet idle ticks do not spam the log
     console.line(f"{stamp}  ran  {', '.join(parts)}")

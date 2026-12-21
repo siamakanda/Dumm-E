@@ -7,6 +7,7 @@ two migrations never fight over the single per-file version integer.
 from __future__ import annotations
 
 import datetime as dt
+import re
 import sqlite3
 import threading
 from pathlib import Path
@@ -16,6 +17,12 @@ import config
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 _INITIALIZED: set[tuple[str, int]] = set()
 _INIT_LOCK = threading.Lock()
+_FOREIGN_KEYS_PRAGMA = re.compile(
+    r"^\s*PRAGMA\s+foreign_keys\s*=\s*(?:ON|OFF|1|0)\s*;?\s*$", re.IGNORECASE)
+_ALTER_ADD_COLUMN = re.compile(
+    r"^\s*ALTER\s+TABLE\s+[\"`\[]?(?P<table>\w+)[\"`\]]?\s+ADD\s+(?:COLUMN\s+)?"
+    r"[\"`\[]?(?P<column>\w+)",
+    re.IGNORECASE)
 
 
 def _file_key(target: Path) -> tuple[str, int]:
@@ -52,21 +59,140 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
 
 
 def migrate(conn: sqlite3.Connection) -> None:
-    """Apply every numbered ``migrations/*.sql`` not yet recorded, once, in order."""
+    """Apply every numbered ``migrations/*.sql`` not yet recorded, once, in order.
+
+    Pending migrations run under a single ``BEGIN IMMEDIATE`` transaction: concurrent web/worker
+    startups serialize on the write lock and re-read ``schema_migrations`` after acquiring it, and
+    a crash rolls back every pending migration together with its bookkeeping row. An ``ADD
+    COLUMN`` whose column already exists is skipped, so a database left partially migrated by an
+    older build still starts. ``PRAGMA foreign_keys`` is applied before the transaction because
+    SQLite ignores it once a transaction is open.
+    """
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations ("
         " version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-    applied = {row[0] for row in conn.execute("SELECT version FROM schema_migrations")}
+    conn.commit()
+    scripts = []
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
         version = _version_of(path)
-        if version is None or version in applied:
+        if version is not None:
+            scripts.append((path, version))
+    applied = {row[0] for row in conn.execute("SELECT version FROM schema_migrations")}
+    if all(version in applied for _path, version in scripts):
+        return
+    pending = []
+    for path, version in scripts:
+        if version in applied:
             continue
-        sql = path.read_text(encoding="utf-8")
-        conn.executescript(sql)
-        conn.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-                     (version, now_utc()))
+        statements = list(_statements(path.read_text(encoding="utf-8")))
+        pending.append((path, version, statements))
+        for statement in statements:
+            if _FOREIGN_KEYS_PRAGMA.match(statement):
+                conn.execute(statement)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        applied = {row[0] for row in conn.execute("SELECT version FROM schema_migrations")}
+        for _path, version, statements in pending:
+            if version in applied:
+                continue
+            for statement in statements:
+                if _FOREIGN_KEYS_PRAGMA.match(statement):
+                    continue
+                _execute_statement(conn, statement)
+            conn.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                         (version, now_utc()))
+            applied.add(version)
         conn.commit()
-        applied.add(version)
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def _statements(sql: str):
+    """Split a migration script into individual statements, ignoring comments.
+
+    A small SQL-aware scanner keeps semicolons inside strings, quoted identifiers and comments
+    from splitting a statement, so multiple statements on one line and inline comments work too.
+    """
+    statements: list[str] = []
+    buffer: list[str] = []
+    state = "normal"
+    index = 0
+    length = len(sql)
+    while index < length:
+        char = sql[index]
+        nxt = sql[index + 1] if index + 1 < length else ""
+        if state == "line_comment":
+            if char == "\n":
+                buffer.append("\n")
+                state = "normal"
+            index += 1
+            continue
+        if state == "block_comment":
+            if char == "*" and nxt == "/":
+                buffer.append(" ")
+                state = "normal"
+                index += 2
+                continue
+            index += 1
+            continue
+        if state in ("'", '"', "`"):
+            buffer.append(char)
+            if char == state:
+                if nxt == state:
+                    buffer.append(nxt)
+                    index += 2
+                    continue
+                state = "normal"
+            index += 1
+            continue
+        if state == "]":
+            buffer.append(char)
+            if char == "]":
+                state = "normal"
+            index += 1
+            continue
+        if char == "-" and nxt == "-":
+            state = "line_comment"
+            index += 2
+            continue
+        if char == "/" and nxt == "*":
+            state = "block_comment"
+            index += 2
+            continue
+        if char in ("'", '"', "`"):
+            state = char
+            buffer.append(char)
+            index += 1
+            continue
+        if char == "[":
+            state = "]"
+            buffer.append(char)
+            index += 1
+            continue
+        buffer.append(char)
+        if char == ";":
+            candidate = "".join(buffer).strip()
+            if candidate and sqlite3.complete_statement(candidate):
+                statements.append(candidate)
+                buffer = []
+        index += 1
+    leftover = "".join(buffer).strip()
+    if leftover and leftover.strip(" ;"):
+        statements.append(leftover)
+    return statements
+
+
+def _execute_statement(conn: sqlite3.Connection, statement: str) -> None:
+    match = _ALTER_ADD_COLUMN.match(statement)
+    if match and _has_column(conn, match.group("table"), match.group("column")):
+        return
+    conn.execute(statement)
+
+
+def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
+    rows = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
+    return any(str(row[1]).lower() == column.lower() for row in rows)
 
 
 def _version_of(path: Path) -> int | None:

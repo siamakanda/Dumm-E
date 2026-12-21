@@ -236,16 +236,20 @@ def plan_deck_prune(portal, *, keep: int | None = None, conn: sqlite3.Connection
     }
 
 
-def apply_deck_prune(portal, plan: dict) -> dict:
-    """Delete planned switch decks, re-checking live assignments right before each delete."""
-    protected_now = set(_assigned_deck_ids(portal))
+def apply_deck_prune(portal, plan: dict, *,
+                     conn: sqlite3.Connection | None = None) -> dict:
+    """Delete planned switch decks, re-checking live assignments and DB references first."""
+    assigned_now = set(_assigned_deck_ids(portal))
+    protected_now = assigned_now | _scheduled_deck_ids(conn)
     deleted: list[dict] = []
     refused: list[dict] = []
     errors: list[dict] = []
     for item in plan.get("delete", []):
         deck_id = int(item["deck_id"])
         if deck_id in protected_now:
-            refused.append({**item, "reason": "became assigned before deletion"})
+            reason = ("became assigned before deletion" if deck_id in assigned_now
+                      else "became referenced by a pending/scheduled job before deletion")
+            refused.append({**item, "reason": reason})
             continue
         try:
             ok = portal.delete_rate_deck(deck_id)

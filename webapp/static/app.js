@@ -424,3 +424,32 @@ document.addEventListener("change", function (event) {
     form.submit();
   }
 });
+
+// Show a browser-local hint next to UTC schedule timestamps (progressive enhancement).
+function applyLocalTimes(root) {
+  var scope = root && root.querySelectorAll ? root : document;
+  var nodes = scope.querySelectorAll("[data-local-utc]");
+  for (var i = 0; i < nodes.length; i += 1) {
+    var el = nodes[i];
+    var raw = el.getAttribute("data-local-utc");
+    if (!raw) {
+      continue;
+    }
+    var date = new Date(raw);
+    if (isNaN(date.getTime())) {
+      continue;
+    }
+    try {
+      var text = date.toLocaleString(undefined, {
+        day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false
+      });
+      el.textContent = "(" + text + " local)";
+    } catch (_err) {
+      el.textContent = "";
+    }
+  }
+}
+document.addEventListener("DOMContentLoaded", function () { applyLocalTimes(document); });
+document.addEventListener("htmx:afterSwap", function (event) {
+  applyLocalTimes((event.detail && event.detail.target) || document);
+});

@@ -5,31 +5,43 @@
     <a href="/jobs/{{ job.id }}/understood">Inputs page</a> and click
     <strong>Start processing</strong> when all inputs are complete.</p>
 {% elif job.status == 'received' %}
-  <p role="status">Processing in the background. Conversion and rate diff run once; this
-    page updates automatically.</p>
+  <p role="status">Preparing deck in the background: converting, validating, then comparing to
+    the live deck. This runs once and the page updates automatically.</p>
 {% elif job.status == 'needs_input' %}
   <p role="alert" class="error">More input is needed. Fix it on the
     <a href="/jobs/{{ job.id }}/understood">Inputs page</a>, save, then start processing.</p>
 {% elif job.status == 'ready_for_review' %}
   {% if reprocess_needed %}
     <div role="alert" class="warning">Inputs changed since processing; preview and diff are
-      stale. <a href="/jobs/{{ job.id }}/understood">Review inputs and reprocess</a>.</div>
+      stale. <a href="/jobs/{{ job.id }}/review">Open Review</a> and click
+      <strong>Reprocess deck</strong>.</div>
   {% elif approve_blockers %}
-    <p>Approval is blocked. <a href="/jobs/{{ job.id }}/review">Open Review</a> to see the
-      blockers and links to fix them.</p>
+    <p>Approval is blocked. <a href="/jobs/{{ job.id }}/review">Open Review</a> to fix the
+      details and see what is blocking.</p>
   {% else %}
     <p>Conversion and rate diff are ready.
-      <a href="/jobs/{{ job.id }}/review">Open Review and approve</a>.</p>
+      <a href="/jobs/{{ job.id }}/review">Open Review &amp; approve</a>.</p>
   {% endif %}
 {% elif job.status == 'approved' %}
   <p role="status">
     {% if job.activate_now %}Publishing and activating on the trunk now.
-    {% else %}Publishing to the switch.{% endif %}
+    {% elif job.activation_mode == 'scheduled' and job.planned_run_at %}Publishing to the switch; activation is queued for <span class="mono">{{ job.planned_run_at }}</span> UTC once the deck verifies.
+    {% else %}Publishing to the switch (publish only).{% endif %}
     This page updates automatically.
   </p>
-{% elif job.status in ('uploaded', 'scheduled') %}
-  <p>Deck uploaded and verified.
-    <a href="/jobs/{{ job.id }}/schedule">Open Schedule activation</a>.</p>
+{% elif job.status == 'scheduled' %}
+  <p>Activation scheduled{% if job_assignment %} for <span class="mono">{{ job_assignment.run_at }}</span> UTC{% endif %}.
+    <a href="/jobs/{{ job.id }}/schedule">Open Schedule &amp; activation</a>.</p>
+  {% if discard_pending %}
+    <p role="status" class="muted">Discard requested &mdash; waiting for the worker to remove
+      the uploaded deck from the switch and delete this task.</p>
+  {% elif discard_failed %}
+    <p role="alert" class="error">Discard failed: {{ discard_failed }} &mdash; retry Discard task
+      or check the uploaded deck on the switch.</p>
+  {% endif %}
+{% elif job.status == 'uploaded' %}
+  <p>Deck uploaded and verified, awaiting an activation time.
+    <a href="/jobs/{{ job.id }}/schedule">Set activation time</a>.</p>
   {% if discard_pending %}
     <p role="status" class="muted">Discard requested &mdash; waiting for the worker to remove
       the uploaded deck from the switch and delete this task.</p>
@@ -42,9 +54,19 @@
     <a href="/jobs/{{ job.id }}/rollback">Open Rollback</a> if you need to restore the
     previous deck.</p>
 {% elif job.status == 'failed' %}
+  {% if job.failure_stage == 'publish' %}
+  <p role="alert" class="error">Publishing failed. The converted deck is still available &mdash;
+    <a href="/jobs/{{ job.id }}/understood">retry publish</a> without reconverting.
+    {% if job.failure_reason %}<br><span class="muted">{{ job.failure_reason }}</span>{% endif %}</p>
+  {% elif job.failure_stage == 'activation' %}
+  <p role="alert" class="error">Activation failed. The deck is uploaded and verified &mdash;
+    <a href="/jobs/{{ job.id }}/schedule">reschedule activation</a>.
+    {% if job.failure_reason %}<br><span class="muted">{{ job.failure_reason }}</span>{% endif %}</p>
+  {% else %}
   <p role="alert" class="error">Job failed. Review the
     <a href="/jobs/{{ job.id }}/understood">Inputs page</a> and retry.
     {% if job.failure_reason %}<br><span class="muted">{{ job.failure_reason }}</span>{% endif %}</p>
+  {% endif %}
 {% elif job.status == 'rolled_back' %}
   <p>Rollback complete. <a href="/jobs/{{ job.id }}/history">View history</a>.</p>
   {% if rollback_note %}
