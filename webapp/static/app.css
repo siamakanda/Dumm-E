@@ -1346,3 +1346,70 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
   .modal-actions .button { width: 100%; }
   .immediate-confirm .confirm-panel .deck-compare { flex-direction: column; }
 }
+
+/* --- button-class specificity overrides for submit controls -------------- */
+
+button[type="submit"].button.primary,
+input[type="submit"].button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+button[type="submit"].button.primary:hover,
+input[type="submit"].button.primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #fff;
+}
+button[type="submit"].button.secondary,
+input[type="submit"].button.secondary {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+button[type="submit"].button.secondary:hover,
+input[type="submit"].button.secondary:hover {
+  background: var(--surface-soft);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+button[type="submit"].danger-button,
+input[type="submit"].danger-button {
+  background: var(--surface);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+button[type="submit"].danger-button:hover,
+input[type="submit"].danger-button:hover {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+button[type="submit"].danger-solid,
+input[type="submit"].danger-solid {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+button[type="submit"].danger-solid:hover,
+input[type="submit"].danger-solid:hover {
+  background: color-mix(in srgb, var(--danger) 86%, black);
+  border-color: var(--danger);
+  color: #fff;
+}
+.schedule-actions button.text-link {
+  background: transparent !important;
+  border: 0 !important;
+  color: var(--danger) !important;
+  min-height: 0 !important;
+  height: auto;
+  width: auto;
+  padding: 0;
+  margin: 0;
+  line-height: 1.2;
+  font-size: 11.5px;
+  font-weight: 650;
+  box-shadow: none;
+}
+.schedule-actions button.text-link:hover { text-decoration: underline; }
+.schedule-actions .text-link { min-height: 0; padding: 0; }

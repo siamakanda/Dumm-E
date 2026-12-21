@@ -13,12 +13,12 @@ The portal is live billing infrastructure, so a run stops before writing anythin
 deck fails validation, never creates a second deck with an existing name, and never lets an
 assignment run automatically on upload without an explicit operator decision.
 
-**Last updated:** 2026-12-21 · branch `main` · version `3.14.0` · **1398 tests passing** ·
+**Last updated:** 2026-12-21 · branch `main` · version `3.14.1` · **1398 tests passing** ·
 Linux VPS production target behind nginx/TLS.
 
 This is the single combined project document: it merges the former product spec, operator README,
 architecture, implementation status, changelog, planning notes, portal learnings, performance notes
-and accessibility checklist, with superseded details updated to the current 3.14.0 implementation.
+and accessibility checklist, with superseded details updated to the current 3.14.1 implementation.
 
 ## Contents
 
@@ -276,7 +276,7 @@ report their own errors and are never blocked behind a prompt.
 **Double-click `run.bat`** (Windows) or run **`./run.sh`** (Linux). It opens a control panel:
 
 ```text
-  ╭─ ◆ Dumm-E CLI v3.14.0 ─────────────────────────── [ control panel ] ╮
+  ╭─ ◆ Dumm-E CLI v3.14.1 ─────────────────────────── [ control panel ] ╮
   ╰─────────────────────────────────────────────────────────────────────╯
   ╭─ Status ────────────────────────────────────────────────────────────╮
   │ Inbox        empty                                            (0)   │
@@ -839,18 +839,17 @@ pending diff finishes; the Schedule page has a Refresh status link, and schedule
 to that page.
 
 ![Dashboard](docs/screenshots/queue.png)
-![Job task overview](docs/screenshots/job.png)
-![Schedule activation page](docs/screenshots/schedule.png)
-![Upload page with input fields](docs/screenshots/upload.png)
+![Review task workspace](docs/screenshots/job.png)
+![Schedule page](docs/screenshots/schedule.png)
+![Upload a Deck page](docs/screenshots/upload.png)
 ![Learning page](docs/screenshots/learning.png)
-![System page with worker events](docs/screenshots/system.png)
+![Settings page with diagnostics](docs/screenshots/system.png)
 ![Mobile dashboard (390px)](docs/screenshots/mobile-queue.png)
-![Mobile job detail (390px)](docs/screenshots/mobile-job.png)
-![Dark mode system page](docs/screenshots/system-dark.png)
+![Mobile Review task (390px)](docs/screenshots/mobile-job.png)
+![Dark mode Settings page](docs/screenshots/system-dark.png)
 
-> The screenshots above were captured before later UI label/action updates (Queue/Jobs are now
-> Dashboard/Rate Activation Tasks; Discard task and immediate activation are now available on
-> task pages).
+> Captured from the live 3.14.1 deployment on 2026-12-21. Screens use real synced trunks and
+> task data; the Review screenshot was captured from the BTCL TNT local task before cleanup.
 
 Accessibility and page-weight checks are recorded in
 [§11, Accessibility, mobile and page weight](#11-accessibility-mobile-and-page-weight).
@@ -1880,7 +1879,7 @@ decisions, the owner decisions in §1 and the current implementation win.
   `/audit?view=security` returned 200; HSTS present; backup audit archive created and verified;
   `--self-test` passed on **BTCL TNT TRUNK only** (scratch deck #273 created, previous deck #263
   restored, deck #273 deleted).
-- **Current local state:** version `3.14.0`, branch `main`, **1398 tests passing**, `ruff check .`
+- **Current local state:** version `3.14.1`, branch `main`, **1398 tests passing**, `ruff check .`
   clean. Nothing in the test suite touches the live portal.
 
 ### Known limits and deferred scope
@@ -1958,7 +1957,7 @@ dependency for the UI.
 
 ```powershell
 python -m pytest -q                  # 1398 passed
-python dumm_e.py --version           # Dumm-E CLI 3.14.0
+python dumm_e.py --version           # Dumm-E CLI 3.14.1
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
 python dumm_e.py --backup-db         # verified SQLite snapshot in data/backups/
@@ -2105,6 +2104,22 @@ logs/              worker/web/security/timing JSONL and plain worker logs (git-i
 
 
 ## 15. Release history
+
+### 3.14.1 — 2026-12-21
+
+#### Refreshed screenshots and final button-style polish
+
+- **Screenshots:** recaptured all live operator screenshots (Dashboard, Review task, Schedule,
+  Upload, Learning, Settings, mobile Dashboard/Review, dark-mode Settings) from the 3.14.x UI and
+  updated their README captions/note.
+- **Button contrast fix:** secondary submit controls (Settings Sync/Disable/Enable, Schedule
+  Cancel, task actions) now keep their intended white/text/danger styling instead of inheriting
+  the primary teal submit style; bumping to 3.14.1 also cache-busts the stylesheet URL.
+- **Live browser QA:** verified no horizontal overflow at 390px on Dashboard, Upload, Schedule,
+  Settings and Review; verified the change-schedule dialog, immediate-activation confirmation
+  panel and absence of console errors. Cleaned up the temporary local BTCL TNT review task used
+  for the capture; no switch decks were changed.
+- **Tests:** 1398 tests passing; `ruff check .` clean.
 
 ### 3.14.0 — 2026-12-21
 
