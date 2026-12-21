@@ -384,3 +384,41 @@ def test_system_page_lists_recent_commands(client):
 
     assert "Recent commands" in html
     assert "sync_trunks" in html and "pending" in html
+
+
+def test_schedule_screen_lists_upcoming_and_history(client):
+    scheduled = _make_job("scheduled", run_at="2099-06-01T12:30:00Z")
+    uploaded = _make_job("uploaded", deck_id=413, name="BTCL TNT 03/03/2027")
+    active = _make_job("active", deck_id=414, name="BTCL TNT 04/04/2027")
+    _login(client)
+
+    upcoming = client.get("/schedule").text
+    assert "<h1>Schedule</h1>" in upcoming
+    assert "Upcoming" in upcoming and "History" in upcoming
+    assert "BTCL TNT 02/02/2027" in upcoming and "BTCL TNT 03/03/2027" in upcoming
+    assert "2099-06-01T12:30:00Z" not in upcoming
+    assert "01 Jun 2099 · 12:30" in upcoming
+    assert "BTCL TNT 04/04/2027" not in upcoming
+    assert f"/schedule?change_job={scheduled}" in upcoming
+    assert f"/jobs/{uploaded}/schedule" in upcoming
+    assert "Change time" in upcoming and "Set activation" in upcoming
+
+    history = client.get("/schedule?tab=history").text
+    assert "BTCL TNT 04/04/2027" in history
+    assert "Roll Back" in history
+    assert f"/jobs/{active}/rollback" in history
+    assert "BTCL TNT 02/02/2027" not in history
+
+
+def test_schedule_change_modal_prefills_and_warns_about_pending(client):
+    job_id = _make_job("scheduled", run_at="2099-06-01T12:30:00Z")
+    _login(client)
+
+    html = client.get(f"/schedule?change_job={job_id}").text
+
+    assert "Change scheduled activation" in html
+    assert 'id="activate_date"' in html and 'value="2099-06-01"' in html
+    assert 'id="activate_time"' in html and 'value="12:30"' in html
+    assert "Pending activation on this trunk" in html
+    assert "Replace the existing pending activation" in html
+    assert "Save schedule" in html and "Cancel" in html

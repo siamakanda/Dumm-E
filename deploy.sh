@@ -10,8 +10,12 @@ if [ -x ".venv/bin/python" ]; then
 fi
 
 if [ "${1:-}" != "--no-restart" ]; then
-  systemctl --user daemon-reload >/dev/null 2>&1 || true
-  systemctl --user restart dumm-e-web dumm-e-worker
+  if [ -f /etc/systemd/system/dumm-e-web.service ]; then
+    systemctl restart dumm-e-web dumm-e-worker
+  else
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    systemctl --user restart dumm-e-web dumm-e-worker
+  fi
 fi
 
 if ! "$PY" - <<'PY'

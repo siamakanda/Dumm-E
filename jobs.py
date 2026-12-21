@@ -132,6 +132,19 @@ def list_jobs(*, status: str | None = None,
         return [dict(row) for row in rows]
 
 
+def status_counts(*, conn: sqlite3.Connection | None = None) -> dict[str, int]:
+    """Return a mapping of every known status to its job count (zero-filled)."""
+    counts = {status: 0 for status in STATUSES}
+    with _conn(conn) as active:
+        rows = active.execute(
+            "SELECT status, COUNT(*) AS n FROM jobs GROUP BY status").fetchall()
+    for row in rows:
+        status = row["status"]
+        if status in counts:
+            counts[status] = int(row["n"] or 0)
+    return counts
+
+
 def transition(
     job_id: int,
     to_status: str,

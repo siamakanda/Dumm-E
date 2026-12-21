@@ -258,8 +258,9 @@ def test_topbar_uses_styled_account_button_and_renamed_nav(client):
 
     assert 'class="account-button"' in html
     assert 'class="account-user">admin</span>' in html
-    assert '>Dashboard</a>' in html and '>Upload a Deck</a>' in html
-    assert '>Queue</a>' not in html and '>Upload</a>' not in html
+    assert 'href="/dashboard"' in html and '>Dashboard</span>' in html
+    assert 'href="/upload"' in html and '>Upload a Deck</span>' in html
+    assert '>Queue</span>' not in html and '>Upload</span>' not in html
 
 
 def test_login_throttle_tracks_x_real_ip_when_the_proxy_sets_it(app, monkeypatch):

@@ -15,40 +15,83 @@
   <div id="top-progress" class="top-progress" role="progressbar" aria-label="Loading" aria-hidden="true"></div>
   <div id="global-status" class="sr-only" role="status" aria-live="polite"></div>
   <a class="skip-link" href="#main-content">Skip to content</a>
-  <header class="topbar">
-    <a class="brand" href="/system">Dumm-E</a>
-    {% if user %}
-      <nav class="nav" aria-label="Main">
-        <a href="/dashboard" {% if request.url.path.startswith('/dashboard') or request.url.path.startswith('/queue') %}aria-current="page"{% endif %}>Dashboard</a>
-        <a href="/upload" {% if request.url.path.startswith('/upload') %}aria-current="page"{% endif %}>Upload a Deck</a>
-        <a href="/trunks" {% if request.url.path.startswith('/trunks') %}aria-current="page"{% endif %}>Trunks</a>
-        <a href="/learning" {% if request.url.path.startswith('/learning') %}aria-current="page"{% endif %}>Learning</a>
-        <a href="/audit" {% if request.url.path.startswith('/audit') %}aria-current="page"{% endif %}>Audit</a>
-        <a href="/system" {% if request.url.path.startswith('/system') %}aria-current="page"{% endif %}>System</a>
+  {% if user %}
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/dashboard">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 11 2-5h6"/></svg>
+        </span>
+        <span class="brand-name">Dumm-E</span>
+      </a>
+      <div class="sidebar-label">Workspace</div>
+      <nav class="nav side-nav" aria-label="Main">
+        <a class="nav-item" href="/dashboard" {% if request.url.path in ('/dashboard', '/queue') or request.url.path.startswith('/dashboard/partial') or request.url.path.startswith('/queue/partial') %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+          <span>Dashboard</span>
+        </a>
+        <a class="nav-item" href="/upload" {% if request.url.path.startswith('/upload') %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span>
+          <span>Upload a Deck</span>
+        </a>
+        <a class="nav-item" href="/schedule" {% if request.url.path.startswith('/schedule') %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg></span>
+          <span>Schedule</span>
+        </a>
+        <a class="nav-item" href="/system" {% if request.url.path.startswith('/system') or request.url.path.startswith('/trunks') or request.url.path.startswith('/learning') or request.url.path.startswith('/audit') %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></span>
+          <span>Settings</span>
+        </a>
       </nav>
-      <div class="topbar-right">
+      <div class="sidebar-footer">
+        {% if worker %}
+          <div class="worker-card worker-{{ worker.level }}" role="status">
+            <span class="worker-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>
+            </span>
+            <span class="worker-card-text">
+              <strong>{{ worker.label }}</strong>
+              <span>Last seen {{ worker.last_seen if worker.last_seen else "—" }}</span>
+            </span>
+          </div>
+        {% endif %}
         {% if activity %}
-          {% include "_activity.html" %}
-        {% elif worker %}
-          <span class="pill {{ worker.level }}" role="status">{{ worker.label }}</span>
+          <div class="sidebar-activity">{% include "_activity.html" %}</div>
         {% endif %}
         <form method="post" action="/logout" class="logout">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="account-button" aria-label="Log out {{ user }}">
-            Log out <span class="account-user">{{ user }}</span>
+            <span class="account-avatar" aria-hidden="true">OP</span>
+            <span class="account-name">Operator</span>
+            <span class="account-user">{{ user }}</span>
+            <span class="account-chevron" aria-hidden="true">⌄</span>
           </button>
         </form>
       </div>
-    {% endif %}
-  </header>
+    </aside>
+    <div class="app-main">
+      <header class="topbar">
+        <div class="topbar-breadcrumb">{% block topbar_breadcrumb %}{% set path = request.url.path %}{% if path.startswith('/upload') %}Dashboard <span class="crumb-sep" aria-hidden="true">›</span> <span>Upload a Deck</span>{% elif path.startswith('/jobs/') %}Dashboard <span class="crumb-sep" aria-hidden="true">›</span> <span>Task workspace</span>{% elif path.startswith('/schedule') %}<span>Schedule</span>{% elif path.startswith('/trunks') or path.startswith('/learning') or path.startswith('/audit') or path.startswith('/system') %}Dashboard <span class="crumb-sep" aria-hidden="true">›</span> <span>Settings</span>{% else %}<span>Dashboard</span>{% endif %}{% endblock %}</div>
+        <div class="topbar-right">
+          <span class="utc-note"><span class="utc-icon" aria-hidden="true">◷</span> Times in UTC</span>
+          <span class="topbar-avatar" aria-hidden="true">OP</span>
+        </div>
+      </header>
+      <div id="global-error" role="alert" class="banner danger" hidden></div>
+      {% if worker and worker.level == 'fail' and not (request.url.path.startswith('/dashboard') or request.url.path.startswith('/queue')) %}
+        <div role="alert" class="banner danger worker-down-banner">
+          Worker not responding &mdash; approvals and activations will not run.
+        </div>
+      {% endif %}
+  {% else %}
   <div id="global-error" role="alert" class="banner danger" hidden></div>
-  {% if user and worker and worker.level == 'fail' %}
-    <div role="alert" class="banner danger">
-      Worker not responding &mdash; approvals and activations will not run.
-    </div>
   {% endif %}
-  <main id="main-content" class="container" tabindex="-1">
-    {% block content %}{% endblock %}
-  </main>
+      <main id="main-content" class="{{ 'container' if user else 'auth-container' }}" tabindex="-1">
+        {% block content %}{% endblock %}
+      </main>
+  {% if user %}
+    </div>
+  </div>
+  {% endif %}
 </body>
 </html>

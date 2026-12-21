@@ -1,18 +1,43 @@
+{% macro status_label(status) -%}
+{%- if status == 'draft' -%}Draft
+{%- elif status == 'received' -%}Processing
+{%- elif status == 'needs_input' -%}Needs input
+{%- elif status == 'ready_for_review' -%}Ready for review
+{%- elif status == 'approved' -%}Approved
+{%- elif status == 'uploaded' -%}Uploaded
+{%- elif status == 'scheduled' -%}Scheduled
+{%- elif status == 'active' -%}Active
+{%- elif status == 'failed' -%}Failed
+{%- elif status == 'rolled_back' -%}Rolled back
+{%- else -%}{{ status }}{%- endif -%}
+{%- endmacro %}
+
+{% macro status_icon(status) -%}
+{%- if status == 'needs_input' or status == 'draft' -%}⚠
+{%- elif status == 'ready_for_review' -%}◉
+{%- elif status in ('received', 'approved', 'uploaded') -%}↻
+{%- elif status == 'scheduled' -%}▦
+{%- elif status == 'active' -%}≈
+{%- elif status == 'failed' -%}✕
+{%- elif status == 'rolled_back' -%}↺
+{%- else -%}•{%- endif -%}
+{%- endmacro %}
+
 {% macro status_badge(status) -%}
-<span class="badge status-{{ status }}">{{ status }}</span>
+<span class="badge status-{{ status }}" data-status="{{ status }}"><span class="badge-icon" aria-hidden="true">{{ status_icon(status) }}</span><span>{{ status_label(status) }}</span></span>
 {%- endmacro %}
 
 {% macro next_action(status) -%}
-{%- if status == 'draft' -%}Review inputs
-{%- elif status == 'received' -%}Processing&hellip;
-{%- elif status == 'needs_input' -%}Fix inputs
-{%- elif status == 'ready_for_review' -%}Review &amp; approve
-{%- elif status == 'approved' -%}Publishing&hellip;
-{%- elif status == 'uploaded' -%}Schedule activation
+{%- if status == 'draft' -%}Complete inputs
+{%- elif status == 'received' -%}View progress
+{%- elif status == 'needs_input' -%}Complete inputs
+{%- elif status == 'ready_for_review' -%}Review deck
+{%- elif status == 'approved' -%}View progress
+{%- elif status == 'uploaded' -%}Set activation
 {%- elif status == 'scheduled' -%}View schedule
-{%- elif status == 'active' -%}Rollback / view
-{%- elif status == 'failed' -%}Fix inputs / retry
-{%- elif status == 'rolled_back' -%}View
+{%- elif status == 'active' -%}View live deck
+{%- elif status == 'failed' -%}Resolve issue
+{%- elif status == 'rolled_back' -%}View restore
 {%- else -%}View{%- endif -%}
 {%- endmacro %}
 
@@ -21,15 +46,16 @@
 {%- elif status == 'ready_for_review' -%}/jobs/{{ job_id }}/review
 {%- elif status in ('uploaded', 'scheduled') -%}/jobs/{{ job_id }}/schedule
 {%- elif status == 'active' -%}/jobs/{{ job_id }}/rollback
+{%- elif status == 'rolled_back' -%}/jobs/{{ job_id }}/history
 {%- else -%}/jobs/{{ job_id }}{%- endif -%}
 {%- endmacro %}
 
 {% macro pager(page, pages, base_query) -%}
 {% if pages > 1 %}
 <nav class="pager" aria-label="Pagination">
-  {% if page > 1 %}<a href="?{{ base_query }}{% if base_query %}&amp;{% endif %}page={{ page - 1 }}">Previous</a>{% endif %}
+  {% if page > 1 %}<a class="button-link" href="?{{ base_query }}{% if base_query %}&amp;{% endif %}page={{ page - 1 }}">Previous</a>{% endif %}
   <span>Page {{ page }} of {{ pages }}</span>
-  {% if page < pages %}<a href="?{{ base_query }}{% if base_query %}&amp;{% endif %}page={{ page + 1 }}">Next</a>{% endif %}
+  {% if page < pages %}<a class="button-link" href="?{{ base_query }}{% if base_query %}&amp;{% endif %}page={{ page + 1 }}">Next</a>{% endif %}
 </nav>
 {% endif %}
 {%- endmacro %}

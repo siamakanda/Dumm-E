@@ -1,7 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Sign in &mdash; Dumm-E{% endblock %}
 {% block content %}
-<section class="card narrow">
+<section class="card narrow login-card">
+  <div class="login-brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 11 2-5h6"/></svg>
+    </span>
+    <span class="brand-name">Dumm-E</span>
+  </div>
   <h1>Sign in</h1>
   {% if error %}
     <p role="alert" class="error">{{ error }}</p>

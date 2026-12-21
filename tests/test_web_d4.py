@@ -461,3 +461,23 @@ def test_status_partial_polls_approved_and_stops_when_uploaded(client):
     uploaded_partial = client.get(f"/jobs/{uploaded}/partial/status")
     assert uploaded_partial.status_code == 200
     assert "hx-trigger" not in uploaded_partial.text
+
+
+def test_review_page_embeds_findings_and_compact_rate_diff(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    jobs.save_diff(job_id, {
+        "active_deck_id": 203,
+        "counts": {"new": 1, "removed": 0, "increase": 0, "decrease": 0,
+                   "unchanged": 1, "prefix_count": 2, "active_prefix_count": 2},
+        "avg_change_pct": None, "billing_terms_changed": 0,
+        "computed_at": "2026-12-15T12:00:00Z"}, [
+        {"prefix": "1201200", "change": "new", "new_inter": "0.001"}])
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/review").text
+
+    assert "Validation findings" in html
+    assert "Rate diff" in html and "1201200" in html
+    assert "Approve deck" in html and "Approve &amp; Publish" in html
+    assert 'class="review-layout"' in html
+    assert f'href="/jobs/{job_id}/review?change=new"' in html or 'name="change"' in html

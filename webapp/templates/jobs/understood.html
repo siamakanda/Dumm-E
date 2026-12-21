@@ -1,136 +1,185 @@
 {% extends "jobs/base.html" %}
 {% block tab_content %}
-<section class="card">
-  <h2>What I Understood</h2>
-  {% if extracted %}
-    <div class="table-wrap">
-      <table class="data">
-        <caption>Extracted fields with provenance</caption>
-        <thead>
-          <tr>
-            <th scope="col">Field</th>
-            <th scope="col">Value</th>
-            <th scope="col">Source</th>
-            <th scope="col">Confidence</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for rec in extracted %}
-            <tr>
-              <td>{{ rec.field }}</td>
-              <td>{{ rec.value or "—" }}</td>
-              <td>{{ rec.source }}</td>
-              <td>{{ "%.2f" | format(rec.confidence or 0) }}</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  {% elif job.status == 'draft' %}
-    <p class="muted">Inputs collected. Nothing has been processed yet.</p>
-  {% else %}
-    <p class="muted">Not processed yet.</p>
-  {% endif %}
-</section>
-
-<section class="card" id="source-files">
-  <h2>Source files ({{ source_files | length }})</h2>
-  {% if source_files %}
-    <ul class="findings">
-      {% for item in source_files %}
-        <li class="finding"><span class="mono">{{ item.original_name }}</span>
-          <span class="muted">({{ item.size_bytes | bytesize }})</span>
-          {% if editable and source_files | length > 1 %}
-            <form method="post" action="/jobs/{{ job.id }}/files/{{ item.id }}/remove"
-                  class="inline" data-confirm="Remove this source file from the task?">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <button type="submit" class="danger-button">Remove file</button>
-            </form>
-          {% endif %}
-        </li>
-      {% endfor %}
-    </ul>
-  {% else %}
-    <p class="muted">No source files attached.</p>
-  {% endif %}
-  <p class="muted">Merge into one converted deck:
-    <strong>{{ "Yes" if job.merge_files else "No" }}</strong>.</p>
-</section>
-
-<section class="card" id="edit-fields">
-  <h2>Edit fields</h2>
-  {% if editable %}
-    {% if job.status == 'ready_for_review' %}
-      <details class="edit-details">
-        <summary>Edit fields (optional &mdash; saving does not approve)</summary>
-        {% include "jobs/_edit_fields.html" %}
-      </details>
+<div class="task-two-col">
+  <div class="task-main-col">
+    {% if job.status == 'active' %}
+    <section class="card active-live-card">
+      <div class="eyebrow">Live on {{ trunk.name if trunk else job.trunk_id }}</div>
+      <h2>Live on {{ trunk.name if trunk else job.trunk_id }}</h2>
+      <p class="muted">The published deck is live on this trunk. Roll back to restore the previous deck if needed.</p>
+      <div class="deck-compare compact">
+        <div class="deck-compare-box scheduled">
+          <span class="diagnostic-label">Active deck</span>
+          <strong>{{ job.requested_deck_name or ("Deck #" ~ job.switch_deck_id) }}</strong>
+          <span class="muted">#{{ job.switch_deck_id if job.switch_deck_id is not none else "—" }} · Verified live</span>
+        </div>
+        {% if job.previous_deck_id is not none %}
+        <span class="deck-arrow" aria-hidden="true">→</span>
+        <div class="deck-compare-box current">
+          <span class="diagnostic-label">Previous deck</span>
+          <strong class="mono">#{{ job.previous_deck_id }}</strong>
+          <span class="muted">Available to restore</span>
+        </div>
+        {% endif %}
+      </div>
+      <a class="button danger-button" href="/jobs/{{ job.id }}/rollback">Roll Back</a>
+    </section>
     {% else %}
-      {% include "jobs/_edit_fields.html" %}
+    <section class="card confirm-inputs-card">
+      <div class="eyebrow">Confirm inputs</div>
+      <h2>What I Understood</h2>
+      {% if extracted %}
+        <div class="table-wrap compact-table">
+          <table class="data">
+            <caption class="sr-only">Extracted fields with provenance</caption>
+            <thead>
+              <tr>
+                <th scope="col">Field</th>
+                <th scope="col">Value</th>
+                <th scope="col">Source</th>
+                <th scope="col">Confidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for rec in extracted %}
+                <tr>
+                  <td>{{ rec.field }}</td>
+                  <td>{{ rec.value or "—" }}</td>
+                  <td><span class="source-badge">{{ rec.source }}</span></td>
+                  <td class="mono">{{ "%.2f" | format(rec.confidence or 0) }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% elif job.status == 'draft' %}
+        <p class="muted">Inputs collected. Nothing has been processed yet.</p>
+      {% else %}
+        <p class="muted">Not processed yet.</p>
+      {% endif %}
+    </section>
     {% endif %}
-  {% else %}
-    <p class="muted">
-      Fields are locked while the job is <strong>{{ job.status }}</strong>. Editing is available
-      for draft, needs-input, ready-for-review and failed jobs.
-    </p>
-  {% endif %}
-</section>
 
-{% if deletable %}
-<section class="card" id="discard-draft">
-  <h2>Delete task</h2>
-  <p class="muted">Deletes this task and its archived files. The switch deck is not touched.
-    This cannot be undone.</p>
-  <form method="post" action="/jobs/{{ job.id }}/discard" class="stack">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label class="check"><input type="checkbox" name="confirm_discard" value="1"> Confirm delete</label>
-    <button type="submit" class="danger-button">Delete task</button>
-  </form>
-</section>
-{% endif %}
+    <section class="card" id="edit-fields">
+      <div class="card-head">
+        <div>
+          <h2>Edit fields</h2>
+          <p class="card-sub">Saving stores inputs only; it never approves the task.</p>
+        </div>
+      </div>
+      {% if editable %}
+        {% if job.status == 'ready_for_review' %}
+          <details class="edit-details">
+            <summary>Edit fields (optional &mdash; saving does not approve)</summary>
+            {% include "jobs/_edit_fields.html" %}
+          </details>
+        {% else %}
+          {% include "jobs/_edit_fields.html" %}
+        {% endif %}
+      {% else %}
+        <p class="muted">
+          Fields are locked while the job is <strong>{{ job.status }}</strong>. Editing is available
+          for draft, needs-input, ready-for-review and failed jobs.
+        </p>
+      {% endif %}
+    </section>
 
-{% if discard_failed %}
-<div role="alert" class="banner danger">
-  Discard failed: {{ discard_failed }} &mdash; the uploaded deck was kept; retry Discard task.
+    {% if job.status in ('draft', 'needs_input') or reprocess_needed %}
+    <section class="card action-card" id="start-processing">
+      <div>
+        <h2>{{ "Reprocess deck" if job.status == 'ready_for_review' else "Start processing" }}</h2>
+        <p class="muted">
+          Save any field changes first. Start processing converts the deck once, then the worker
+          computes the rate diff once in the background.
+        </p>
+      </div>
+      <form method="post" action="/jobs/{{ job.id }}/process" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">{{ "Reprocess deck" if job.status == 'ready_for_review' else "Start processing" }}</button>
+      </form>
+    </section>
+    {% endif %}
+
+    {% if job.status == 'failed' %}
+    <section class="card action-card" id="retry-action">
+      <div>
+        <h2>Retry</h2>
+        <p class="muted">Retry starts processing again with the saved inputs.</p>
+      </div>
+      <form method="post" action="/jobs/{{ job.id }}/retry" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">Retry</button>
+      </form>
+    </section>
+    {% endif %}
+  </div>
+
+  <aside class="task-side-col">
+    <section class="card side-panel-card">
+      <nav class="side-card-tabs" aria-label="Task side views">
+        <a href="/jobs/{{ job.id }}/files">Files</a>
+        <a href="/jobs/{{ job.id }}/history">History</a>
+      </nav>
+      <div id="source-files">
+        <h3>Files ({{ source_files | length }})</h3>
+        {% if source_files %}
+          <ul class="side-file-list">
+            {% for item in source_files %}
+              <li class="side-file-row">
+                <span class="file-icon" aria-hidden="true">▤</span>
+                <span class="side-file-main">
+                  <strong class="mono">{{ item.original_name }}</strong>
+                  <span class="muted">{{ item.size_bytes | bytesize }}</span>
+                </span>
+                {% if editable and source_files | length > 1 %}
+                  <form method="post" action="/jobs/{{ job.id }}/files/{{ item.id }}/remove"
+                        class="inline" data-confirm="Remove this source file from the task?">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="text-link danger-text">Remove file</button>
+                  </form>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="muted">No source files attached.</p>
+        {% endif %}
+        <p class="muted small-note">Merge into one converted deck: <strong>{{ "Yes" if job.merge_files else "No" }}</strong>.</p>
+      </div>
+    </section>
+
+    {% if discard_failed %}
+      <div role="alert" class="callout error">
+        <span class="callout-icon" aria-hidden="true">✕</span>
+        <div><strong>Discard failed</strong><p>Discard failed: {{ discard_failed }} &mdash; the uploaded deck was kept; retry Discard task.</p></div>
+      </div>
+    {% endif %}
+    {% if discardable %}
+      <section class="card side-danger-card" id="discard-task">
+        <h2>Discard task</h2>
+        <p class="muted">Removes uploaded deck <strong>#{{ job.switch_deck_id }}</strong> from the
+          switch when Dumm-E created it and no trunk references it, then deletes this task.</p>
+        <p><a class="button-link danger-link" href="/jobs/{{ job.id }}/delete">Discard task</a></p>
+      </section>
+    {% elif discard_pending %}
+      <section class="card side-danger-card" id="discard-task">
+        <h2>Discard task</h2>
+        <p role="status" class="muted">Discard requested &mdash; waiting for the worker to remove deck
+          #{{ job.switch_deck_id }} and this task.</p>
+      </section>
+    {% endif %}
+    {% if deletable %}
+      <section class="card side-danger-card" id="discard-draft">
+        <h2>Delete task</h2>
+        <p class="muted">Deletes this task and its archived files. The switch deck is not touched.
+          This cannot be undone.</p>
+        <form method="post" action="/jobs/{{ job.id }}/discard" class="stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label class="check"><input type="checkbox" name="confirm_discard" value="1"> Confirm delete</label>
+          <button type="submit" class="danger-button">Delete task</button>
+        </form>
+      </section>
+    {% endif %}
+  </aside>
 </div>
-{% endif %}
-{% if discardable %}
-<section class="card" id="discard-task">
-  <h2>Discard task</h2>
-  <p class="muted">Removes uploaded deck <strong>#{{ job.switch_deck_id }}</strong> from the
-    switch when Dumm-E created it and no trunk references it, then deletes this task.</p>
-  <p><a class="button-link danger-link" href="/jobs/{{ job.id }}/delete">Discard task</a></p>
-</section>
-{% elif discard_pending %}
-<section class="card" id="discard-task">
-  <h2>Discard task</h2>
-  <p role="status" class="muted">Discard requested &mdash; waiting for the worker to remove deck
-    #{{ job.switch_deck_id }} and this task.</p>
-</section>
-{% endif %}
-
-{% if job.status in ('draft', 'needs_input') or reprocess_needed %}
-<section class="card" id="start-processing">
-  <h2>{{ "Reprocess deck" if job.status == 'ready_for_review' else "Start processing" }}</h2>
-  <p class="muted">
-    Save any field changes first. Start processing converts the deck once, then the worker
-    computes the rate diff once in the background.
-  </p>
-  <form method="post" action="/jobs/{{ job.id }}/process" class="inline">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit">{{ "Reprocess deck" if job.status == 'ready_for_review' else "Start processing" }}</button>
-  </form>
-</section>
-{% endif %}
-
-{% if job.status == 'failed' %}
-<section class="card" id="retry-action">
-  <h2>Retry</h2>
-  <p class="muted">Retry starts processing again with the saved inputs.</p>
-  <form method="post" action="/jobs/{{ job.id }}/retry" class="inline">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit">Retry</button>
-  </form>
-</section>
-{% endif %}
 {% endblock %}

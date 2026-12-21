@@ -308,3 +308,26 @@ def test_health_on_a_linux_host_never_mentions_windows(monkeypatch):
     _level, message = scheduler.worker_health(None)
 
     assert "Windows" not in message
+
+
+def test_task_status_falls_back_to_a_system_unit(monkeypatch, tmp_path):
+    monkeypatch.setattr(systemd_timer, "unit_dir", lambda: tmp_path)
+    monkeypatch.setattr(systemd_timer, "available", lambda: True)
+    monkeypatch.setattr(systemd_timer, "_user_bus_error", lambda: None)
+
+    def run(cmd, **_kwargs):
+        if cmd[0] == "loginctl":
+            return _Result(0, stdout="Linger=no\n")
+        if "--user" in cmd:
+            return _Result(0, stdout="UnitFileState=\nActiveState=inactive\nSubState=dead\n")
+        return _Result(0, stdout=(
+            "LoadState=loaded\n" + SHOW_OUTPUT))
+
+    monkeypatch.setattr(systemd_timer.subprocess, "run", run)
+
+    status = systemd_timer.task_status()
+
+    assert status["installed"] is True and status["enabled"] is True
+    assert status["last_result"] == 267009
+    assert status["interactive_only"] is False
+    assert scheduler.worker_health(status)[0] == "ok"

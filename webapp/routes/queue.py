@@ -8,6 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 import directory
+import domain
 import jobs
 from webapp.deps import render
 
@@ -61,12 +62,50 @@ def _context(request: Request) -> dict:
                "task_deleted": "Task deleted.",
                "task_discarded": "Task discarded.",
                "file_removed": "Source file removed."}
+    for row in rows:
+        row["display_name"] = (
+            row.get("requested_deck_name")
+            or domain.build_deck_name(row.get("trunk_name") or "",
+                                      row.get("effective_date"))
+            or f"Task #{row['id']}")
+    counts = jobs.status_counts()
+    attention = (counts.get("draft", 0) + counts.get("needs_input", 0)
+                 + counts.get("failed", 0))
+    attention_parts = []
+    if counts.get("needs_input"):
+        attention_parts.append(f"{counts['needs_input']} needs input")
+    if counts.get("failed"):
+        attention_parts.append(f"{counts['failed']} failed")
+    if counts.get("draft"):
+        attention_parts.append(f"{counts['draft']} draft")
+    ready = counts.get("ready_for_review", 0)
+    scheduled = counts.get("scheduled", 0)
+    active = counts.get("active", 0)
+    scheduled_parts = []
+    if scheduled:
+        scheduled_parts.append(f"{scheduled} scheduled")
+    if active:
+        scheduled_parts.append(f"{active} active")
+    summary = {
+        "needs_attention": attention,
+        "needs_detail": " · ".join(attention_parts) or "Nothing needs attention",
+        "ready_for_review": ready,
+        "ready_detail": "Awaiting your approval" if ready else "Nothing to review",
+        "scheduled_active": scheduled + active,
+        "scheduled_detail": " · ".join(scheduled_parts) or "No upcoming activations",
+    }
+    start_index = (page - 1) * PAGE_SIZE + 1 if total else 0
+    end_index = min(page * PAGE_SIZE, total) if total else 0
     return {
         "notice": notices.get(notice),
         "rows": rows,
         "total": total,
         "page": page,
         "pages": pages,
+        "has_filters": bool(statuses or trunk_id is not None or q),
+        "start_index": start_index,
+        "end_index": end_index,
+        "summary": summary,
         "base_query": base,
         "statuses": statuses,
         "trunk_id": trunk_id,

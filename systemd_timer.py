@@ -137,23 +137,9 @@ def remove() -> None:
     _systemctl("daemon-reload", check=False)
 
 
-def task_status() -> dict | None:
-    """Install/enable/active state and last start/exit, read from systemd."""
-    if not available():
-        return None
-    installed = (unit_dir() / SERVICE_FILE).is_file()
-    bus_error = _user_bus_error()
-    if bus_error:
-        return {
-            "installed": installed, "enabled": False, "last_run": None,
-            "last_result": None, "next_run": None, "interactive_only": None,
-            "interval_minutes": None, "error": bus_error,
-        }
-    service = _show(SERVICE_FILE, "UnitFileState", "ActiveState", "SubState",
-                    "ExecMainStatus", "ExecMainStartTimestamp")
-    if service is None:
-        return None
-    linger = _lingering()
+def _status_from_service(service: dict[str, str], *, installed: bool,
+                         linger: bool | None) -> dict:
+    """Normalise ``systemctl show`` fields into the shared status shape."""
     active_state = service.get("ActiveState", "")
     sub_state = service.get("SubState", "")
     if active_state == "active" and sub_state == "running":
@@ -174,6 +160,37 @@ def task_status() -> dict | None:
     }
 
 
+def task_status() -> dict | None:
+    """Install/enable/active state and last start/exit, read from systemd.
+
+    Production VPS deployments use hardened system units under
+    ``/etc/systemd/system/dumm-e-worker.service`` (see ``deploy/``), while local installs use a
+    systemd *user* unit. Read the user unit when present, then fall back to a loaded system unit.
+    """
+    if not available():
+        return None
+    user_unit = (unit_dir() / SERVICE_FILE).is_file()
+    bus_error = _user_bus_error()
+    if bus_error:
+        return {
+            "installed": user_unit, "enabled": False, "last_run": None,
+            "last_result": None, "next_run": None, "interactive_only": None,
+            "interval_minutes": None, "error": bus_error,
+        }
+    if not user_unit:
+        system_service = _show_system(
+            SERVICE_FILE, "LoadState", "UnitFileState", "ActiveState", "SubState",
+            "ExecMainStatus", "ExecMainStartTimestamp")
+        if system_service and system_service.get("LoadState") == "loaded":
+            # A system unit runs independently of a login session, so linger does not apply.
+            return _status_from_service(system_service, installed=True, linger=True)
+    service = _show(SERVICE_FILE, "UnitFileState", "ActiveState", "SubState",
+                    "ExecMainStatus", "ExecMainStartTimestamp")
+    if service is None:
+        return None
+    return _status_from_service(service, installed=user_unit, linger=_lingering())
+
+
 def _systemctl(*args: str, check: bool = True) -> subprocess.CompletedProcess:
     result = subprocess.run(["systemctl", "--user", *args],
                             capture_output=True, text=True, timeout=60)
@@ -192,6 +209,25 @@ def _show(unit: str, *properties: str) -> dict[str, str] | None:
     try:
         result = subprocess.run(
             ["systemctl", "--user", "--timestamp=unix", "show", unit, "-p", ",".join(properties)],
+            capture_output=True, text=True, timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    fields: dict[str, str] = {}
+    for line in (result.stdout or "").splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            fields[key.strip()] = value.strip()
+    return fields
+
+
+def _show_system(unit: str, *properties: str) -> dict[str, str] | None:
+    """``systemctl show`` for a system-wide unit (used by the production VPS deployment)."""
+    try:
+        result = subprocess.run(
+            ["systemctl", "--timestamp=unix", "show", unit, "-p", ",".join(properties)],
             capture_output=True, text=True, timeout=60,
         )
     except (OSError, subprocess.SubprocessError):

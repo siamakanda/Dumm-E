@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import HTTPException, Request
 from fastapi.responses import (HTMLResponse, RedirectResponse)
@@ -399,11 +400,82 @@ def _render_understood(request: Request, job_id: int, *, errors=None,
     return render(request, "jobs/understood.html", ctx, status_code=status_code)
 
 
+REVIEW_DIFF_PAGE_SIZE = 12
+
+
+def _review_diff_context(request: Request, job_id: int, ctx: dict) -> None:
+    """Add the compact review-screen diff table and coverage numbers."""
+    summary = ctx.get("diff_summary")
+    counts = (summary or {}).get("counts") or {}
+    ctx["summary"] = summary
+    ctx["delta_warning"] = approvals.delta_full_warning(summary)
+    ctx["review_counts"] = counts
+    ctx["review_unavailable"] = bool(summary and counts.get("unavailable"))
+    active_count = int(counts.get("active_prefix_count") or 0)
+    prefix_count = int(counts.get("prefix_count") or 0)
+    ctx["coverage"] = {
+        "prefix_count": prefix_count,
+        "active_prefix_count": active_count,
+        "pct": (100.0 * prefix_count / active_count) if active_count else None,
+    }
+    ctx["review_change"] = "all"
+    ctx["review_q"] = ""
+    ctx["review_rows"] = []
+    ctx["review_total"] = 0
+    ctx["review_page"] = 1
+    ctx["review_pages"] = 1
+    ctx["review_prev_href"] = None
+    ctx["review_next_href"] = None
+    ctx["review_clear_href"] = f"/jobs/{job_id}/review"
+    if not summary or counts.get("unavailable"):
+        return
+    q = request.query_params.get("q", "").strip()
+    change = request.query_params.get("change", "all").strip().lower()
+    allowed_changes = {key for key, _ in DIFF_CHANGES}
+    if change not in allowed_changes:
+        change = "all"
+    raw_page = request.query_params.get("page", "1")
+    page = int(raw_page) if raw_page.isdigit() and int(raw_page) > 0 else 1
+    rows, total = jobs.query_diff_rows(
+        job_id, change=None if change == "all" else change, q=q,
+        page=page, page_size=REVIEW_DIFF_PAGE_SIZE)
+    pages = max(1, math.ceil(total / REVIEW_DIFF_PAGE_SIZE)) if total else 1
+    if total and page > pages:
+        page = pages
+        rows, total = jobs.query_diff_rows(
+            job_id, change=None if change == "all" else change, q=q,
+            page=page, page_size=REVIEW_DIFF_PAGE_SIZE)
+
+    def _url(page_number: int) -> str:
+        pairs: list[tuple[str, str]] = []
+        if change != "all":
+            pairs.append(("change", change))
+        if q:
+            pairs.append(("q", q))
+        if page_number > 1:
+            pairs.append(("page", str(page_number)))
+        query = urlencode(pairs)
+        return f"/jobs/{job_id}/review" + (f"?{query}" if query else "")
+
+    ctx.update({
+        "review_change": change,
+        "review_q": q,
+        "review_rows": rows,
+        "review_total": total,
+        "review_page": page,
+        "review_pages": pages,
+        "review_prev_href": _url(page - 1) if page > 1 else None,
+        "review_next_href": _url(page + 1) if page < pages else None,
+        "review_clear_href": _url(1),
+    })
+
+
 def _render_review(request: Request, job_id: int, *, errors=None,
                    values: dict | None = None, status_code: int = 200,
                    notice: str | None = None) -> HTMLResponse:
     ctx = _context(job_id, errors=errors, active_tab="review", values=values,
                    notice=notice)
+    _review_diff_context(request, job_id, ctx)
     return render(request, "jobs/review.html", ctx, status_code=status_code)
 
 

@@ -1,8 +1,6 @@
-<section class="card" id="approve">
-  <h2>Review &amp; approve</h2>
-  <p class="muted">
-    Need to correct fields? Use the Inputs page; saving inputs does not approve.
-  </p>
+<section class="card approve-card" id="approve">
+  <h2>Approve deck <span class="sr-only">&mdash; Review &amp; approve</span></h2>
+  <p class="muted">Confirm what will be sent to the switch portal.</p>
   {% if approve_blockers %}
     <div role="alert" class="error">
       <p>Approval is blocked:</p>
@@ -17,69 +15,83 @@
       </p>
     </div>
   {% endif %}
-  <form method="post" action="/jobs/{{ job.id }}/approve" class="stack">
+  <form method="post" action="/jobs/{{ job.id }}/approve" class="stack approve-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <fieldset class="choice">
+    <fieldset class="choice deck-type">
       <legend>Deck type</legend>
-      <label class="check">
+      <label class="radio-row">
         <input type="radio" name="deck_type" value="full"
-               {% if selected_deck_type == 'full' %}checked{% endif %}> Full replacement
+               {% if selected_deck_type == 'full' %}checked{% endif %}>
+        <span><strong>Full replacement</strong></span>
       </label>
-      <label class="check">
+      <label class="radio-row">
         <input type="radio" name="deck_type" value="delta"
-               {% if selected_deck_type == 'delta' %}checked{% endif %}> Delta (partial changes)
+               {% if selected_deck_type == 'delta' %}checked{% endif %}>
+        <span><strong>Delta (partial changes)</strong><small>Only updates the prefixes in this deck.</small></span>
       </label>
     </fieldset>
     {% if warnings %}
-      <fieldset class="choice">
+      <fieldset class="choice warning-ack">
         <legend>Warnings to acknowledge</legend>
         {% for w in warnings %}
-          <label class="check">
+          <label class="check warning-check">
             <input type="checkbox" name="ack_{{ w.id }}" value="1"
                    {% if w.id in acknowledged_warning_ids %}checked{% endif %}>
-            <span class="badge severity-warn">warn</span>
-            <strong>{{ w.code }}</strong>: {{ w.message }}
+            <span><span class="badge severity-warn">warn</span> <strong>{{ w.code }}</strong>: {{ w.message }}</span>
           </label>
         {% endfor %}
       </fieldset>
     {% endif %}
     {% if delta_ack_required %}
-      <fieldset class="choice">
+      <fieldset class="choice delta-ack">
         <legend>Full-vs-Delta</legend>
-        <label class="check">
+        <label class="check warning-check">
           <input type="checkbox" name="ack_delta_full" value="1"
                  {% if delta_ack %}checked{% endif %}>
-          This deck covers only {{ "%.0f" | format(delta_ack_required.ratio * 100) }}% of the
-          active deck's {{ delta_ack_required.active_prefix_count }} prefixes &mdash; approve as a
-          full replacement anyway.
+          <span>I reviewed the low-coverage warning. This deck covers only {{ "%.0f" | format(delta_ack_required.ratio * 100) }}% of the active deck's {{ delta_ack_required.active_prefix_count }} prefixes &mdash; approve as a full replacement anyway.</span>
         </label>
       </fieldset>
     {% endif %}
-    <p class="approve-summary">
-      Create deck <strong>{{ deck_name or "—" }}</strong> for trunk
-      <strong>{{ trunk.name if trunk else "—" }}</strong> with
-      {{ job.converted_row_count or 0 }} rows, LRN billing ON.
-    </p>
-    <p class="muted">
-      <strong>Activate immediately</strong> publishes the deck and assigns it to the trunk right
-      away (rollback stays available); the uploaded rate rows keep the template column header but
-      leave <span class="mono">effective_date</span> blank, while the deck name keeps its date.
-      Approval still requires an effective date for the deck name.
-    </p>
-    <div class="actions">
+    <p class="confirm-line"><span class="inline-check" aria-hidden="true">✓</span> Confirm {{ job.billing_cycle or "billing cycle" }} billing · LRN billing on.</p>
+    <p class="approve-summary">Create deck <strong>{{ deck_name or "—" }}</strong> for trunk <strong>{{ trunk.name if trunk else "—" }}</strong> with {{ job.converted_row_count or 0 }} rows, LRN billing ON.</p>
+    <div class="approve-actions">
       <button type="submit" name="activation" value="scheduled"
-              {% if approve_blockers %}disabled{% endif %}>Approve</button>
-      <button type="submit" name="activation" value="immediate"
-              {% if approve_blockers %}disabled{% endif %}>
-        Approve &amp; publish + activate immediately
-      </button>
+              class="button primary wide"
+              {% if approve_blockers %}disabled{% endif %}>Approve &amp; Publish</button>
+      <details class="immediate-confirm">
+        <summary class="button secondary wide">Approve, Publish &amp; Activate Immediately</summary>
+        <div class="confirm-panel">
+          <strong>Publish and activate now?</strong>
+          <p class="muted">{{ trunk.name if trunk else job.trunk_id }} will switch as soon as publication succeeds.</p>
+          <div class="deck-compare compact">
+            <div class="deck-compare-box current">
+              <span class="diagnostic-label">Live now</span>
+              <strong>{{ ("#" ~ trunk.active_deck_id) if trunk and trunk.active_deck_id else "No deck" }}</strong>
+              <span class="muted">Available to restore</span>
+            </div>
+            <span class="deck-arrow" aria-hidden="true">→</span>
+            <div class="deck-compare-box scheduled">
+              <span class="diagnostic-label">Live after activation</span>
+              <strong>{{ deck_name or "—" }}</strong>
+              <span class="muted">{{ "Delta" if selected_deck_type == "delta" else "Full replacement" }} · {{ job.converted_row_count or 0 }} rows</span>
+            </div>
+          </div>
+          <p class="callout warning">This changes live rates now. No schedule will be created. Every row's <span class="mono">effective_date</span> will be left blank. Dumm-E will verify the live deck in the switch portal.</p>
+          <button type="submit" name="activation" value="immediate"
+                  class="button primary wide"
+                  {% if approve_blockers %}disabled{% endif %}>Approve, Publish &amp; Activate Immediately</button>
+        </div>
+      </details>
+      <p class="helper-text">Activate immediately: publishes right away and leaves <span class="mono">effective_date</span> blank in every row.</p>
     </div>
   </form>
-  <hr>
-  <form method="post" action="/jobs/{{ job.id }}/reject" class="stack">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="reject-reason">Reason for rejecting</label>
-    <input id="reject-reason" name="reason" value="{{ reject_reason }}" required>
-    <button type="submit" class="danger-button">Reject</button>
-  </form>
+  <details class="reject-box">
+    <summary>Reject deck&hellip;</summary>
+    <form method="post" action="/jobs/{{ job.id }}/reject" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="reject-reason">Reason for rejecting</label>
+      <input id="reject-reason" name="reason" value="{{ reject_reason }}" required>
+      <button type="submit" class="danger-button">Reject deck</button>
+    </form>
+  </details>
 </section>

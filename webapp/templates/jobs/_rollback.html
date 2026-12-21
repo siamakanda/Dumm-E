@@ -1,5 +1,7 @@
-<section class="card" id="rollback">
-  <h2>Rollback</h2>
+<section class="card safety-dialog" id="rollback" role="dialog" aria-labelledby="rollback-title">
+  <div class="safety-dialog-icon" aria-hidden="true">↺</div>
+  <div class="eyebrow">Confirm live trunk change</div>
+  <h2 id="rollback-title">Restore previous deck?</h2>
   <p>
     This will restore deck
     <strong>{{ ("#" ~ job.previous_deck_id) if job.previous_deck_id is not none else "none" }}</strong>
@@ -9,18 +11,39 @@
     trunk (outbound or inbound) still references it; otherwise it keeps the deck and records a
     warning.
   </p>
+  <div class="deck-compare compact">
+    <div class="deck-compare-box current">
+      <span class="diagnostic-label">Current deck</span>
+      <strong class="mono">#{{ job.switch_deck_id if job.switch_deck_id is not none else "—" }}</strong>
+      <span class="muted">{{ job.requested_deck_name or "Active on trunk" }}</span>
+    </div>
+    <span class="deck-arrow" aria-hidden="true">→</span>
+    <div class="deck-compare-box scheduled">
+      <span class="diagnostic-label">Restore</span>
+      <strong class="mono">{{ ("#" ~ job.previous_deck_id) if job.previous_deck_id is not none else "None" }}</strong>
+      <span class="muted">Previous live deck</span>
+    </div>
+  </div>
   {% if rollback_pending %}
-    <p class="muted">
+    <p class="callout info" role="status">
+      <span class="callout-icon" aria-hidden="true">◷</span>
       Rollback requested at {{ rollback_pending.requested_at | utc }} &mdash;
       waiting for the worker.
     </p>
   {% endif %}
   <form method="post" action="/jobs/{{ job.id }}/rollback" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="rollback-reason">Reason</label>
-    <input id="rollback-reason" name="reason" value="{{ rollback_reason }}" required>
-    <label for="rollback-confirm">Type ROLLBACK to confirm</label>
-    <input id="rollback-confirm" name="confirm" value="{{ rollback_confirm }}" required placeholder="ROLLBACK">
-    <button type="submit" class="danger-button">Rollback</button>
+    <div class="field-group">
+      <label for="rollback-reason">Reason</label>
+      <input id="rollback-reason" name="reason" value="{{ rollback_reason }}" required>
+    </div>
+    <div class="field-group">
+      <label for="rollback-confirm">Type ROLLBACK to confirm</label>
+      <input id="rollback-confirm" name="confirm" value="{{ rollback_confirm }}" required placeholder="ROLLBACK">
+    </div>
+    <div class="dialog-actions">
+      <a class="button secondary" href="/jobs/{{ job.id }}">Cancel</a>
+      <button type="submit" class="button danger-solid">Restore previous deck</button>
+    </div>
   </form>
 </section>

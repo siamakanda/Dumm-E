@@ -1,6 +1,8 @@
 """Request helpers/dependencies shared by the dashboard routes."""
 from __future__ import annotations
 
+import datetime as dt
+
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
@@ -33,6 +35,18 @@ def worker_badge(level: str) -> str:
         level, "Worker unknown")
 
 
+def _short_utc_time(stamp) -> str | None:
+    if not stamp:
+        return None
+    try:
+        moment = dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return str(stamp)
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(dt.timezone.utc)
+    return moment.strftime("%H:%M UTC")
+
+
 def render(request: Request, name: str, context: dict | None = None,
            status_code: int = 200) -> HTMLResponse:
     """Render a template with the shared shell context (csrf, user, worker pill)."""
@@ -48,11 +62,17 @@ def render(request: Request, name: str, context: dict | None = None,
             activity = health.background_activity()
             level = activity.get("worker_level", "fail")
             ctx["activity"] = activity
+            try:
+                last_seen = _short_utc_time(health.heartbeat())
+            except Exception:  # noqa: BLE001
+                last_seen = None
             ctx["worker"] = {"level": level, "message": activity.get("message", ""),
-                             "age": None, "label": worker_badge(level)}
+                             "age": None, "label": worker_badge(level),
+                             "last_seen": last_seen}
         except Exception:  # noqa: BLE001 - the shell must render even if the DB is broken
             ctx["worker"] = {"level": "fail", "message": "Cannot read worker heartbeat",
-                             "age": None, "label": worker_badge("fail")}
+                             "age": None, "label": worker_badge("fail"),
+                             "last_seen": None}
             ctx["activity"] = {"busy": False, "level": "fail", "label": "Worker unknown",
                                "items": [], "worker_level": "fail", "message": ""}
     ctx.update(context or {})

@@ -13,7 +13,8 @@
 </nav>
 <h1>{{ action_word }} Rate Activation Task #{{ job.id }} <span class="badge">{{ job.status }}</span></h1>
 
-<section class="card">
+<section class="card safety-dialog">
+  <div class="safety-dialog-icon" aria-hidden="true">{{ "✕" if is_delete else "↺" }}</div>
   <dl class="facts">
     <dt>Trunk</dt><dd>{{ job.trunk_id or "—" }}</dd>
     <dt>Effective date</dt><dd>{{ job.effective_date or "—" }}</dd>

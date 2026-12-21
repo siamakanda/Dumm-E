@@ -282,6 +282,18 @@ function dateFromFilename(name) {
   if (!files || !effective) {
     return;
   }
+  function showDateSource(hinted) {
+    var badge = document.getElementById("date-source-badge");
+    var hint = document.getElementById("effective-date-hint");
+    if (badge) {
+      badge.hidden = !hinted;
+    }
+    if (hint) {
+      hint.textContent = hinted
+        ? "Detected date from the filename. You can change it."
+        : "Optional. The carrier/file date is used if left blank.";
+    }
+  }
   function prefillFromFiles() {
     var list = files.files || [];
     var hinted = "";
@@ -294,6 +306,7 @@ function dateFromFilename(name) {
       if (source) {
         source.value = "filename_hint";
       }
+      showDateSource(true);
     }
   }
   files.addEventListener("change", prefillFromFiles);
@@ -302,5 +315,112 @@ function dateFromFilename(name) {
     if (source) {
       source.value = effective.value ? "operator" : "";
     }
+    showDateSource(false);
   });
 })();
+
+(function () {
+  var input = document.getElementById("files");
+  var list = document.getElementById("upload-file-list");
+  var empty = document.getElementById("upload-file-empty");
+  if (!input || !list) {
+    return;
+  }
+  var accepted = String(input.accept || "").split(",").map(function (value) {
+    return value.trim().toLowerCase();
+  }).filter(Boolean);
+
+  function formatSize(bytes) {
+    if (bytes < 1024) {
+      return bytes + " B";
+    }
+    if (bytes < 1024 * 1024) {
+      return (bytes / 1024).toFixed(0) + " KB";
+    }
+    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function removeAt(index) {
+    try {
+      var transfer = new DataTransfer();
+      Array.prototype.forEach.call(input.files || [], function (file, position) {
+        if (position !== index) {
+          transfer.items.add(file);
+        }
+      });
+      input.files = transfer.files;
+    } catch (_err) {
+      /* Browser without DataTransfer file assignment: leave the picker intact. */
+    }
+    render();
+  }
+
+  function render() {
+    list.textContent = "";
+    var selected = Array.prototype.slice.call(input.files || []);
+    if (empty) {
+      empty.hidden = selected.length > 0;
+    }
+    selected.forEach(function (file, index) {
+      var name = String(file.name || "");
+      var dot = name.lastIndexOf(".");
+      var extension = dot >= 0 ? name.slice(dot).toLowerCase() : "";
+      var supported = !accepted.length || accepted.indexOf(extension) >= 0;
+      var row = document.createElement("div");
+      row.className = "upload-file-row" + (supported ? "" : " unsupported");
+      var icon = document.createElement("span");
+      icon.className = "file-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = supported ? "▤" : "!";
+      var main = document.createElement("span");
+      main.className = "upload-file-main";
+      var title = document.createElement("strong");
+      title.textContent = name;
+      var meta = document.createElement("span");
+      meta.className = "muted";
+      meta.textContent = formatSize(file.size || 0) + " · " +
+        (supported ? "Ready to upload" : "Excluded from upload");
+      main.appendChild(title);
+      main.appendChild(meta);
+      var remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "text-link";
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", "Remove " + name);
+      remove.addEventListener("click", function () {
+        removeAt(index);
+      });
+      row.appendChild(icon);
+      row.appendChild(main);
+      row.appendChild(remove);
+      list.appendChild(row);
+      if (!supported) {
+        var warning = document.createElement("div");
+        warning.className = "callout error upload-inline-error";
+        warning.setAttribute("role", "alert");
+        warning.textContent = "Unsupported file: remove this file before uploading. Use CSV, XLSX, or ZIP.";
+        list.appendChild(warning);
+      }
+    });
+  }
+
+  input.addEventListener("change", render);
+  render();
+})();
+
+// Compact toolbar filters submit when a select changes (Enter still submits search inputs).
+document.addEventListener("change", function (event) {
+  var target = event.target;
+  if (!target || !target.matches || !target.matches("form.auto-submit select")) {
+    return;
+  }
+  var form = target.form;
+  if (!form) {
+    return;
+  }
+  if (typeof form.requestSubmit === "function") {
+    form.requestSubmit();
+  } else {
+    form.submit();
+  }
+});

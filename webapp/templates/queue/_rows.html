@@ -2,27 +2,37 @@
 <tbody id="queue-rows" hx-get="{{ rows_url }}" hx-trigger="every 10s [canPoll()]"
        hx-swap="outerHTML" aria-live="polite" data-bg-poll="true">
 {% for job in rows %}
-  <tr>
-    <td class="mono"><a href="/jobs/{{ job.id }}">#{{ job.id }}</a></td>
-    <td>{{ job.created_at | utc }}</td>
-    <td>{{ job.source }}</td>
-    <td>{{ job.carrier_name or "—" }}</td>
-    <td>{{ job.trunk_name or "—" }}</td>
-    <td>{{ job.effective_date or "—" }}</td>
+  <tr class="task-row status-row-{{ job.status }}">
+    <td class="task-cell">
+      <a class="task-name" href="{{ next_action_href(job.id, job.status) }}">{{ job.display_name }}</a>
+      <span class="task-sub"><span class="mono">#{{ job.id }}</span> · {{ job.carrier_name or job.source or "Carrier" }} · Carrier rate deck</span>
+    </td>
+    <td class="trunk-cell">{{ job.trunk_name or "—" }}</td>
+    <td class="date-cell">{{ job.effective_date | short_date }}</td>
     <td>{{ status_badge(job.status) }}</td>
-    <td><a href="{{ next_action_href(job.id, job.status) }}">{{ next_action(job.status) }}</a></td>
-    <td>
+    <td class="updated-cell">{{ job.updated_at | short_datetime }}</td>
+    <td class="action-cell">
+      <a class="next-action" href="{{ next_action_href(job.id, job.status) }}">{{ next_action(job.status) }} <span aria-hidden="true">→</span></a>
       {% if job.status in deletable_statuses %}
-        <a class="button-link danger-link" href="/jobs/{{ job.id }}/delete">Delete</a>
-      {% else %}
-        <span class="muted">&mdash;</span>
+        <a class="row-delete-link" href="/jobs/{{ job.id }}/delete" aria-label="Delete task #{{ job.id }}" title="Delete task">⋯</a>
       {% endif %}
     </td>
   </tr>
 {% else %}
   <tr>
-    <td colspan="9" class="muted">
-      No tasks match. <a href="/upload">Upload a Deck</a> or clear the filters.
+    <td colspan="6" class="empty-cell">
+      <div class="empty-state">
+        <span class="empty-icon" aria-hidden="true">☰</span>
+        {% if has_filters %}
+          <strong>No tasks match these filters</strong>
+          <span class="muted">Try another search or clear the status and trunk filters.</span>
+          <a class="button secondary" href="/dashboard">Clear filters</a>
+        {% else %}
+          <strong>No rate decks yet</strong>
+          <span class="muted">Upload a carrier rate deck to start your first task.</span>
+          <a class="button primary" href="/upload">Upload first deck</a>
+        {% endif %}
+      </div>
     </td>
   </tr>
 {% endfor %}

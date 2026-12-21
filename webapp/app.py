@@ -29,6 +29,7 @@ from webapp.routes import auth as auth_routes
 from webapp.routes import jobs as jobs_routes
 from webapp.routes import learning as learning_routes
 from webapp.routes import queue as queue_routes
+from webapp.routes import schedule as schedule_routes
 from webapp.routes import system as system_routes
 from webapp.routes import trunks as trunks_routes
 from webapp.routes import upload as upload_routes
@@ -135,6 +136,46 @@ def _utc_filter(value) -> str:
     return moment.strftime("%Y-%m-%d %H:%M UTC")
 
 
+def _short_date_filter(value) -> str:
+    if not value:
+        return "—"
+    text = str(value)
+    try:
+        moment = dt.datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        try:
+            moment = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return text
+    return f"{moment.day:02d} {moment.strftime('%b')} {moment.year}"
+
+
+def _short_datetime_filter(value) -> str:
+    if not value:
+        return "—"
+    text = str(value)
+    try:
+        moment = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(dt.timezone.utc)
+    return f"{moment.day:02d} {moment.strftime('%b')} · {moment.strftime('%H:%M')}"
+
+
+def _utc_short_filter(value) -> str:
+    if not value:
+        return "—"
+    text = str(value)
+    try:
+        moment = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(dt.timezone.utc)
+    return f"{moment.day:02d} {moment.strftime('%b %Y')} · {moment.strftime('%H:%M')}"
+
+
 def _bytesize_filter(value) -> str:
     try:
         number = float(value)
@@ -168,6 +209,9 @@ def create_app() -> FastAPI:
                   openapi_url=None)
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.filters["utc"] = _utc_filter
+    templates.env.filters["short_date"] = _short_date_filter
+    templates.env.filters["short_datetime"] = _short_datetime_filter
+    templates.env.filters["utc_short"] = _utc_short_filter
     templates.env.filters["bytesize"] = _bytesize_filter
     templates.env.globals["asset_version"] = ui.APP_VERSION
     app.state.templates = templates
@@ -175,6 +219,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_routes.router)
     app.include_router(system_routes.router)
     app.include_router(queue_routes.router)
+    app.include_router(schedule_routes.router)
     app.include_router(upload_routes.router)
     app.include_router(trunks_routes.router)
     app.include_router(jobs_routes.router)

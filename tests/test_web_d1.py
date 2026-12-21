@@ -102,7 +102,7 @@ def test_queue_sort_modes_show_chronological_and_attention_orders(client):
     attention = client.get("/queue?sort=attention").text
     assert attention.index(f"#{needs}") < attention.index(f"#{ready}") < attention.index(
         f"#{received}")
-    assert "Processing&hellip;" in newest
+    assert "View progress" in newest
 
     partial = client.get("/queue/partial/rows?sort=oldest")
     assert "sort=oldest" in partial.text
@@ -327,11 +327,12 @@ def test_dashboard_page_labels_and_nav(client):
 
     html = client.get("/dashboard").text
 
-    assert "<h1>Dashboard</h1>" in html
+    assert "<h1>Rate Activation Tasks</h1>" in html
     assert "Rate Activation Tasks" in html
     assert "task(s)" in html
     assert 'href="/dashboard" aria-current="page"' in html
-    assert ">Dashboard</a>" in html and ">Upload a Deck</a>" in html
+    assert 'href="/dashboard"' in html and ">Dashboard</span>" in html
+    assert 'href="/upload"' in html and ">Upload a Deck</span>" in html
     assert client.get("/queue").status_code == 200          # old URL still resolves
 
 
@@ -454,3 +455,35 @@ def test_every_job_page_renders_for_every_status(client):
         html = client.get(page).text
         assert not re.search(r"<script(?![^>]*\bsrc=)", html)
         assert not re.search(r"\sstyle=", html)
+
+
+def test_dashboard_summary_cards_count_task_states(client):
+    _login(client)
+    jobs.create_job(status="needs_input")
+    jobs.create_job(status="needs_input")
+    jobs.create_job(status="failed")
+    jobs.create_job(status="ready_for_review")
+    jobs.create_job(status="scheduled")
+    jobs.create_job(status="active")
+
+    html = client.get("/dashboard").text
+
+    assert "2 needs input · 1 failed" in html
+    assert "Awaiting your approval" in html
+    assert "1 scheduled · 1 active" in html
+    assert 'class="summary-grid"' in html
+    assert "Deck tasks" in html
+
+
+def test_dashboard_empty_and_filtered_empty_states_differ(client):
+    _login(client)
+
+    empty = client.get("/dashboard").text
+    assert "No rate decks yet" in empty
+    assert "Upload first deck" in empty
+    assert "No tasks match these filters" not in empty
+
+    jobs.create_job(status="needs_input")
+    filtered = client.get("/dashboard?q=does-not-exist").text
+    assert "No tasks match these filters" in filtered
+    assert "Clear filters" in filtered

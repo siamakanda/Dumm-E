@@ -30,6 +30,10 @@ def backup_database(now: dt.datetime | None = None, *, target_dir: str | Path | 
         raise FileNotFoundError(f"database not found: {source_path}")
     directory = Path(target_dir or config.BACKUP_DIR)
     directory.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(directory, 0o700)
+    except OSError:
+        pass
     moment = now or dt.datetime.now(dt.timezone.utc)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=dt.timezone.utc)
@@ -52,6 +56,10 @@ def backup_audit_files(now: dt.datetime | None = None, *,
         moment = moment.replace(tzinfo=dt.timezone.utc)
     directory = Path(target_dir or config.BACKUP_DIR)
     directory.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(directory, 0o700)
+    except OSError:
+        pass
     candidates = (
         [Path(source) for source in sources]
         if sources is not None
@@ -250,6 +258,10 @@ def _copy_online(source: Path, destination: Path) -> None:
         src.close()
     for suffix in ("-wal", "-shm"):
         Path(str(destination) + suffix).unlink(missing_ok=True)
+    try:
+        os.chmod(destination, 0o600)
+    except OSError:
+        pass
 
 
 def _unique_path(directory: Path, name: str) -> Path:

@@ -1,7 +1,29 @@
 {% extends "jobs/base.html" %}
 {% block tab_content %}
 {% if job.status == 'active' %}
-  {% include "jobs/_rollback.html" %}
+  <div class="task-two-col rollback-layout">
+    <div class="task-main-col">
+      {% include "jobs/_rollback.html" %}
+    </div>
+    <aside class="task-side-col">
+      <section class="card side-panel-card">
+        <nav class="side-card-tabs" aria-label="Task side views">
+          <a href="/jobs/{{ job.id }}/files">Files</a>
+          <a href="/jobs/{{ job.id }}/history">History</a>
+        </nav>
+        <h3>Recent activity</h3>
+        {% if events %}
+          <ul class="mini-timeline">
+            {% for event in events[-4:] %}
+              <li><strong>{{ event.action }}</strong><span class="muted">{{ event.ts | short_datetime }}</span></li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="muted">No recent activity.</p>
+        {% endif %}
+      </section>
+    </aside>
+  </div>
 {% else %}
   <section class="card" id="rollback-unavailable">
     <h2>Rollback</h2>

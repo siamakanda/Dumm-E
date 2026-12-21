@@ -1,10 +1,57 @@
 {% extends "jobs/base.html" %}
 {% block tab_content %}
-<p class="muted">
-  <a href="/jobs/{{ job.id }}/schedule">Refresh status</a>
-</p>
+<div class="card-sub-row">
+  <p class="muted small-note">Scheduling and activation run in UTC.</p>
+  <a class="text-link" href="/jobs/{{ job.id }}/schedule">Refresh status</a>
+</div>
 {% if job.status in ('uploaded', 'scheduled') %}
-  {% include "jobs/_schedule.html" %}
+  <div class="task-two-col schedule-task-layout">
+    <div class="task-main-col">
+      {% include "jobs/_schedule.html" %}
+      {% if discard_failed %}
+        <div role="alert" class="callout error">
+          <span class="callout-icon" aria-hidden="true">✕</span>
+          <div><strong>Discard failed</strong><p>Discard failed: {{ discard_failed }} &mdash; the uploaded deck was kept; retry Discard task.</p></div>
+        </div>
+      {% endif %}
+      {% if discardable %}
+        <section class="card side-danger-card" id="discard-task">
+          <h2>Discard task</h2>
+          <p class="muted">
+            Removes uploaded deck <strong>#{{ job.switch_deck_id }}</strong> from the switch when
+            Dumm-E created it and no trunk references it, then deletes this task.
+          </p>
+          <p><a class="button-link danger-link" href="/jobs/{{ job.id }}/delete">Discard task</a></p>
+        </section>
+      {% elif discard_pending %}
+        <section class="card side-danger-card" id="discard-task">
+          <h2>Discard task</h2>
+          <p role="status" class="muted">
+            Discard requested &mdash; waiting for the worker to remove deck
+            #{{ job.switch_deck_id }} and this task.
+          </p>
+        </section>
+      {% endif %}
+    </div>
+    <aside class="task-side-col">
+      <section class="card side-panel-card">
+        <nav class="side-card-tabs" aria-label="Task side views">
+          <a href="/jobs/{{ job.id }}/files">Files</a>
+          <a href="/jobs/{{ job.id }}/history">History</a>
+        </nav>
+        <h3>Recent activity</h3>
+        {% if events %}
+          <ul class="mini-timeline">
+            {% for event in events[-4:] | reverse %}
+              <li><strong>{{ event.action }}</strong><span class="muted">{{ event.ts | short_datetime }}</span></li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="muted">No recent activity.</p>
+        {% endif %}
+      </section>
+    </aside>
+  </div>
 {% else %}
   <section class="card" id="schedule-unavailable">
     <h2>Schedule activation</h2>
@@ -12,29 +59,6 @@
       This job is <strong>{{ job.status }}</strong>. Scheduling is available after the deck is
       uploaded.
       <a href="/jobs/{{ job.id }}/understood">Open Inputs</a>.
-    </p>
-  </section>
-{% endif %}
-{% if discard_failed %}
-  <div role="alert" class="banner danger">
-    Discard failed: {{ discard_failed }} &mdash; the uploaded deck was kept; retry Discard task.
-  </div>
-{% endif %}
-{% if discardable %}
-  <section class="card" id="discard-task">
-    <h2>Discard task</h2>
-    <p class="muted">
-      Removes uploaded deck <strong>#{{ job.switch_deck_id }}</strong> from the switch when
-      Dumm-E created it and no trunk references it, then deletes this task.
-    </p>
-    <p><a class="button-link danger-link" href="/jobs/{{ job.id }}/delete">Discard task</a></p>
-  </section>
-{% elif discard_pending %}
-  <section class="card" id="discard-task">
-    <h2>Discard task</h2>
-    <p role="status" class="muted">
-      Discard requested &mdash; waiting for the worker to remove deck
-      #{{ job.switch_deck_id }} and this task.
     </p>
   </section>
 {% endif %}

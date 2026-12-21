@@ -252,3 +252,18 @@ def test_system_page_has_no_inline_script_or_style(client):
 
     assert not re.search(r"<script(?![^>]*\bsrc=)", html)
     assert not re.search(r"\sstyle=", html)
+
+
+def test_settings_page_shows_portal_mappings_and_diagnostics(client):
+    _seed()
+    _login(client)
+
+    html = client.get("/system").text
+
+    assert "<h1>Settings</h1>" in html
+    assert "Portal &amp; Trunks" in html
+    assert "Remembered Mappings" in html
+    assert "System &amp; Diagnostics" in html
+    assert "Advanced diagnostics" in html
+    assert 'action="/trunks/sync"' in html
+    assert 'href="/learning"' in html

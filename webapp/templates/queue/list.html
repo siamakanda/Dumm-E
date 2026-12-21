@@ -1,60 +1,108 @@
 {% extends "base.html" %}
-{% from "_macros.html" import pager %}
+{% from "_macros.html" import pager, status_label %}
 {% block title %}Dashboard &mdash; Dumm-E{% endblock %}
 {% block content %}
-<h1>Dashboard</h1>
-{% if notice %}<div role="status" class="notice">{{ notice }}</div>{% endif %}
-
-<form method="get" action="/dashboard" class="filters card">
-  <fieldset class="status-filter">
-    <legend>Status</legend>
-    {% for s in status_options %}
-      <label class="check"><input type="checkbox" name="status" value="{{ s }}"
-        {% if s in statuses %}checked{% endif %}> {{ s }}</label>
-    {% endfor %}
-  </fieldset>
-  <div class="filter-row">
-    <label for="trunk">Trunk</label>
-    <select id="trunk" name="trunk">
-      <option value="">All trunks</option>
-      {% for t in trunks %}
-        <option value="{{ t.id }}" {% if trunk_id == t.id %}selected{% endif %}>
-          {{ t.name }}{% if t.carrier_name %} — {{ t.carrier_name }}{% endif %}
-        </option>
-      {% endfor %}
-    </select>
-    <label for="q">Search</label>
-    <input id="q" name="q" value="{{ q }}" placeholder="id, carrier, file name">
-    <label for="sort">Sort</label>
-    <select id="sort" name="sort">
-      {% for value, label in sort_options %}
-        <option value="{{ value }}" {% if sort == value %}selected{% endif %}>{{ label }}</option>
-      {% endfor %}
-    </select>
-    <button type="submit">Filter</button>
-    <span class="muted">{{ total }} task(s)</span>
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">Operations / Rate decks</div>
+    <h1>Rate Activation Tasks</h1>
+    <p class="page-subtitle">Review rate changes and manage what goes live on your trunks.</p>
   </div>
-</form>
-
-<div class="table-wrap">
-  <table class="data">
-    <caption>Rate Activation Tasks</caption>
-    <thead>
-      <tr>
-        <th scope="col">ID</th>
-        <th scope="col">Created (UTC)</th>
-        <th scope="col">Source</th>
-        <th scope="col">Carrier</th>
-        <th scope="col">Trunk</th>
-        <th scope="col">Effective date</th>
-        <th scope="col">Status</th>
-        <th scope="col">Next action</th>
-        <th scope="col">Actions</th>
-      </tr>
-    </thead>
-    {% include "queue/_rows.html" %}
-  </table>
+  <a class="button primary" href="/upload">Upload a Deck</a>
 </div>
+{% if notice %}<div role="status" class="notice">{{ notice }}</div>{% endif %}
+{% if worker and worker.level in ('warn', 'fail') %}
+  <div role="alert" class="callout warning worker-offline-banner">
+    <span class="callout-icon" aria-hidden="true">⚠</span>
+    <div>
+      <strong>{{ "Worker offline" if worker.level == 'fail' else "Worker stale" }} · Last seen {{ worker.last_seen or "—" }}</strong>
+      <p>You can review decks, but processing, publishing, and activation are paused. Check pending activations once the worker reconnects.</p>
+    </div>
+  </div>
+{% endif %}
 
-{{ pager(page, pages, base_query) }}
+<section class="summary-grid" aria-label="Task summary">
+  <a class="summary-card" href="/dashboard?sort=attention">
+    <span class="summary-top"><span class="summary-label">Needs attention</span><span class="summary-mark warn" aria-hidden="true">!</span></span>
+    <span class="summary-count">{{ "%02d" | format(summary.needs_attention) }}</span>
+    <span class="summary-detail">{{ summary.needs_detail }}</span>
+  </a>
+  <a class="summary-card" href="/dashboard?status=ready_for_review">
+    <span class="summary-top"><span class="summary-label">Ready for review</span><span class="summary-mark ok" aria-hidden="true">↗</span></span>
+    <span class="summary-count">{{ "%02d" | format(summary.ready_for_review) }}</span>
+    <span class="summary-detail">{{ summary.ready_detail }}</span>
+  </a>
+  <a class="summary-card" href="/dashboard?status=scheduled&amp;status=active">
+    <span class="summary-top"><span class="summary-label">Scheduled / Active</span><span class="summary-mark muted-mark" aria-hidden="true">◷</span></span>
+    <span class="summary-count">{{ "%02d" | format(summary.scheduled_active) }}</span>
+    <span class="summary-detail">{{ summary.scheduled_detail }}</span>
+  </a>
+</section>
+
+<section class="card tasks-card">
+  <div class="card-head">
+    <h2>Deck tasks</h2>
+    <span class="count-pill" aria-label="{{ total }} task(s)">{{ total }} {{ "task" if total == 1 else "tasks" }}</span>
+  </div>
+  <form method="get" action="/dashboard" class="toolbar filters dashboard-filters auto-submit">
+    <label class="search-field" for="q">
+      <span class="search-icon" aria-hidden="true">⌕</span>
+      <span class="sr-only">Search deck or trunk</span>
+      <input id="q" name="q" value="{{ q }}" placeholder="Search deck or trunk" autocomplete="off">
+    </label>
+    <label class="select-field" for="status">
+      <span class="sr-only">Status</span>
+      <select id="status" name="status" aria-label="Status">
+        <option value="">All statuses</option>
+        {% for s in status_options %}
+          <option value="{{ s }}" {% if statuses|length == 1 and statuses[0] == s %}selected{% endif %}>{{ status_label(s) }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="select-field" for="trunk">
+      <span class="sr-only">Trunk</span>
+      <select id="trunk" name="trunk" aria-label="Trunk">
+        <option value="">All trunks</option>
+        {% for t in trunks %}
+          <option value="{{ t.id }}" {% if trunk_id == t.id %}selected{% endif %}>{{ t.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="select-field" for="sort">
+      <span class="sr-only">Sort</span>
+      <select id="sort" name="sort" aria-label="Sort">
+        {% for value, label in sort_options %}
+          <option value="{{ value }}" {% if sort == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="sr-only">Apply filters</button>
+  </form>
+
+  <div class="table-wrap task-table-wrap">
+    <table class="data task-table">
+      <caption class="sr-only">Rate Activation Tasks</caption>
+      <thead>
+        <tr>
+          <th scope="col">Task / Deck name</th>
+          <th scope="col">Trunk</th>
+          <th scope="col">Effective date</th>
+          <th scope="col">Status</th>
+          <th scope="col">Last updated</th>
+          <th scope="col">Next action</th>
+        </tr>
+      </thead>
+      {% include "queue/_rows.html" %}
+    </table>
+  </div>
+
+  <div class="table-footer">
+    <span class="table-count">Showing {{ start_index }}–{{ end_index }} of {{ total }} tasks</span>
+    {% if pages > 1 %}
+      {{ pager(page, pages, base_query) }}
+    {% else %}
+      <span class="page-pill">Page 1 of 1</span>
+    {% endif %}
+  </div>
+</section>
 {% endblock %}
