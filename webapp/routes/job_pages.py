@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import (FileResponse, HTMLResponse, Response)
+from fastapi.responses import (FileResponse, HTMLResponse, RedirectResponse, Response)
 
 import config
 import csvsafe
@@ -22,9 +22,9 @@ from webapp.deps import render
 
 from webapp.routes.job_context import (
     _attachment_disposition, _context, _discard_command, _job_or_404,
-    _mapping_context, _notice_text, _parse_mapping, _render_review,
-    _render_rollback_page, _render_schedule_page, _render_understood, _schedule_echo,
-    _source_preview, _status_context, DIFF_CHANGES, DIFF_PAGE_SIZE,
+    _mapping_context, _notice_text, _parse_mapping, _render_activate_page,
+    _render_review, _render_rollback_page, _render_understood,
+    _schedule_echo, _source_preview, _status_context, DIFF_CHANGES, DIFF_PAGE_SIZE,
     EDITABLE_STATUSES,
 )
 
@@ -36,10 +36,39 @@ def job_review(request: Request, job_id: int) -> HTMLResponse:
                           notice=request.query_params.get("notice"))
 
 
-@router.get("/jobs/{job_id}/schedule", response_class=HTMLResponse)
-def job_schedule_page(request: Request, job_id: int) -> HTMLResponse:
-    return _render_schedule_page(request, job_id,
+@router.get("/jobs/{job_id}/activate", response_class=HTMLResponse)
+def job_activate_page(request: Request, job_id: int) -> HTMLResponse:
+    return _render_activate_page(request, job_id,
                                  notice=request.query_params.get("notice"))
+
+
+@router.get("/jobs/{job_id}/publish")
+def job_publish_redirect(request: Request, job_id: int) -> RedirectResponse:
+    """Publishing is shown on the Activate step now; keep old bookmarks working."""
+    return RedirectResponse(f"/jobs/{job_id}/activate", status_code=303)
+
+
+@router.get("/jobs/{job_id}/upload", response_class=HTMLResponse)
+def job_upload_page(request: Request, job_id: int) -> HTMLResponse:
+    return _render_understood(request, job_id,
+                              notice=request.query_params.get("notice"))
+
+
+@router.get("/jobs/{job_id}/schedule", response_class=HTMLResponse)
+def job_schedule_redirect(request: Request, job_id: int) -> HTMLResponse:
+    """Backward-compatible alias: publish-stage work renders Publish, the rest Activate."""
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+    finally:
+        conn.close()
+    publish_stage = (job["status"] == "approved"
+                     or (job["status"] == "failed"
+                         and job.get("failure_stage") == "publish"))
+    notice = request.query_params.get("notice")
+    if publish_stage:
+        return RedirectResponse(f"/jobs/{job_id}/activate", status_code=303)
+    return _render_activate_page(request, job_id, notice=notice)
 
 
 @router.get("/jobs/{job_id}/rollback", response_class=HTMLResponse)
@@ -50,7 +79,7 @@ def job_rollback_page(request: Request, job_id: int) -> HTMLResponse:
 
 @router.get("/jobs/{job_id}", response_class=HTMLResponse)
 def job_detail(request: Request, job_id: int) -> HTMLResponse:
-    """Open the task on its current actionable step (Review, Publish/Schedule or Inputs)."""
+    """Open the task on its current actionable step."""
     conn = db.connect()
     try:
         job = _job_or_404(job_id, conn)
@@ -58,19 +87,20 @@ def job_detail(request: Request, job_id: int) -> HTMLResponse:
         conn.close()
     notice = request.query_params.get("notice")
     status = job["status"]
-    if status == "ready_for_review":
+    if status in ("ready_for_review", "received"):
         return _render_review(request, job_id, notice=notice)
-    activation_failed = (status == "failed"
-                         and job.get("failure_stage") == "activation"
-                         and job.get("switch_deck_id") is not None)
-    if status in ("approved", "uploaded", "scheduled") or activation_failed:
-        return _render_schedule_page(request, job_id, notice=notice)
+    if status in ("approved", "uploaded", "scheduled", "active", "rolled_back"):
+        return _render_activate_page(request, job_id, notice=notice)
+    if status == "failed" and job.get("failure_stage") in ("publish", "activation"):
+        return _render_activate_page(request, job_id, notice=notice)
     return _render_understood(request, job_id, notice=notice)
 
 
 @router.get("/jobs/{job_id}/understood", response_class=HTMLResponse)
 def job_understood(request: Request, job_id: int) -> HTMLResponse:
-    return _render_understood(request, job_id, notice=request.query_params.get("notice"))
+    """Backward-compatible alias to the Upload Files step."""
+    return _render_understood(request, job_id,
+                              notice=request.query_params.get("notice"))
 
 
 @router.get("/jobs/{job_id}/mapping", response_class=HTMLResponse)
@@ -364,16 +394,15 @@ def job_status_partial(request: Request, job_id: int) -> HTMLResponse:
     diff_finished = (job["status"] == "ready_for_review" and not
                      ctx["diff_pending"] and previous_state in ("queued", "running"))
     if status_changed or diff_finished:
-        full = _context(job_id, active_tab="understood")
-        full["oob_actions"] = True
-        ctx = full
+        ctx["oob_actions"] = True
     response = render(request, "jobs/_status.html", ctx)
     if was_discard_poll and not ctx.get("discard_pending"):
         # A pending discard finished without deleting the task (the command failed): refresh so
         # the task page shows the failure and the Discard action again.
         response.headers["HX-Refresh"] = "true"
-    tab = request.query_params.get("tab", "")
-    if (status_changed or diff_finished) and tab and tab != "understood":
+    if status_changed or diff_finished:
+        # Reload the task page so it moves to the new current step (for example received ->
+        # Review Deck, or approved -> Publish) instead of leaving a stale partial behind.
         response.headers["HX-Trigger"] = '{"taskContentChanged": true}'
     return response
 

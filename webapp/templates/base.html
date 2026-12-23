@@ -57,22 +57,32 @@
         {% if activity %}
           <div class="sidebar-activity">{% include "_activity.html" %}</div>
         {% endif %}
-        <form method="post" action="/logout" class="logout">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit" class="account-button" aria-label="Log out {{ user }}">
+        <div class="account-panel">
+          <div class="account-identity">
             <span class="account-avatar" aria-hidden="true">{{ (current_user.display_name or user or "OP")[:2] | upper }}</span>
-            <span class="account-name">{{ current_user.display_name or (current_user.role | capitalize) }}</span>
-            <span class="account-user">{{ user }}</span>
-            <span class="account-chevron" aria-hidden="true">⌄</span>
-          </button>
-        </form>
+            <span class="account-details">
+              <span class="account-name">{{ current_user.display_name or user }}</span>
+              <span class="account-user">@{{ user }} &middot; {{ current_user.role | capitalize }}</span>
+            </span>
+          </div>
+          <form method="post" action="/logout" class="logout">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="button secondary sign-out-button" aria-label="Sign out {{ user }}">
+              <svg class="sign-out-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg>
+              <span>Sign out</span>
+            </button>
+          </form>
+        </div>
       </div>
     </aside>
     <div class="app-main">
       <header class="topbar">
         <div class="topbar-breadcrumb">{% block topbar_breadcrumb %}{% set path = request.url.path %}{% if path.startswith('/upload') %}Dashboard <span class="crumb-sep" aria-hidden="true">›</span> <span>Upload a Deck</span>{% elif path.startswith('/jobs/') %}Dashboard <span class="crumb-sep" aria-hidden="true">›</span> <span>Task workspace</span>{% elif path.startswith('/schedule') %}<span>Schedule</span>{% elif path.startswith('/trunks') or path.startswith('/learning') or path.startswith('/audit') or path.startswith('/settings') or path.startswith('/system') %}Dashboard <span class="crumb-sep" aria-hidden="true">›</span> <span>Settings</span>{% endif %}{% endblock %}</div>
         <div class="topbar-right">
-          <span class="utc-note"><span class="utc-icon" aria-hidden="true">◷</span> Times in UTC</span>
+          <time id="utc-clock" class="utc-note" datetime="{{ utc_now_iso }}" data-server-epoch-ms="{{ utc_now_epoch_ms }}" title="Current date and time in UTC">
+            <span class="utc-icon" aria-hidden="true">◷</span>
+            <span class="utc-clock-text">{{ utc_now_label }}</span>
+          </time>
         </div>
       </header>
       <div id="global-error" role="alert" class="banner danger" hidden></div>

@@ -3,6 +3,36 @@
 // 2. highlight the upload dropzone and accept dropped files.
 var progressTimer = null;
 
+// Keep the top-bar UTC clock moving from the server-provided epoch, so an inaccurate local
+// workstation clock cannot make scheduled UTC times look wrong.
+(function () {
+  var clock = document.getElementById("utc-clock");
+  if (!clock) {
+    return;
+  }
+  var epoch = Number(clock.getAttribute("data-server-epoch-ms"));
+  if (!isFinite(epoch)) {
+    return;
+  }
+  var offset = epoch - Date.now();
+  var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var label = clock.querySelector(".utc-clock-text") || clock;
+  function two(value) {
+    return value < 10 ? "0" + value : String(value);
+  }
+  function tick() {
+    var current = new Date(Date.now() + offset);
+    label.textContent = two(current.getUTCDate()) + " " +
+      months[current.getUTCMonth()] + " " + current.getUTCFullYear() + " · " +
+      two(current.getUTCHours()) + ":" + two(current.getUTCMinutes()) + ":" +
+      two(current.getUTCSeconds()) + " UTC";
+    clock.setAttribute("datetime", current.toISOString().slice(0, 19) + "Z");
+  }
+  tick();
+  window.setInterval(tick, 1000);
+})();
+
 function isBackgroundPoll(elt) {
   return !!(elt && elt.closest && elt.closest("[data-bg-poll]"));
 }
@@ -309,7 +339,7 @@ function dateFromFilename(name) {
       showDateSource(true);
     }
   }
-  files.addEventListener("change", prefillFromFiles);
+  files.addEventListener("upload-files-changed", prefillFromFiles);
   effective.addEventListener("input", function () {
     effective.dataset.auto = "0";
     if (source) {
@@ -329,6 +359,17 @@ function dateFromFilename(name) {
   var accepted = String(input.accept || "").split(",").map(function (value) {
     return value.trim().toLowerCase();
   }).filter(Boolean);
+  var selected = Array.prototype.slice.call(input.files || []);
+  var supportsAssignment = false;
+  try {
+    if (typeof DataTransfer !== "undefined") {
+      var probe = new DataTransfer();
+      probe.items.add(new File(["x"], "probe.txt", { type: "text/plain" }));
+      supportsAssignment = !!(probe.files && probe.files.length === 1);
+    }
+  } catch (_err) {
+    supportsAssignment = false;
+  }
 
   function formatSize(bytes) {
     if (bytes < 1024) {
@@ -340,24 +381,71 @@ function dateFromFilename(name) {
     return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   }
 
-  function removeAt(index) {
+  function fileKey(file) {
+    return [String(file.name || ""), Number(file.size || 0),
+            Number(file.lastModified || 0)].join("|");
+  }
+
+  function syncInput() {
+    if (!supportsAssignment) {
+      return false;
+    }
     try {
       var transfer = new DataTransfer();
-      Array.prototype.forEach.call(input.files || [], function (file, position) {
-        if (position !== index) {
-          transfer.items.add(file);
-        }
+      selected.forEach(function (file) {
+        transfer.items.add(file);
       });
       input.files = transfer.files;
+      return true;
     } catch (_err) {
-      /* Browser without DataTransfer file assignment: leave the picker intact. */
+      return false;
+    }
+  }
+
+  function notifyChanged() {
+    input.dispatchEvent(new CustomEvent("upload-files-changed", { bubbles: true }));
+  }
+
+  function addIncoming(incoming) {
+    if (!supportsAssignment) {
+      /* Older browsers cannot combine FileLists: keep the last picker selection working. */
+      selected = incoming.slice();
+      render();
+      notifyChanged();
+      return;
+    }
+    var seen = {};
+    selected.forEach(function (file) {
+      seen[fileKey(file)] = true;
+    });
+    incoming.forEach(function (file) {
+      var key = fileKey(file);
+      if (!seen[key]) {
+        seen[key] = true;
+        selected.push(file);
+      }
+    });
+    if (!syncInput()) {
+      selected = incoming.slice();
     }
     render();
+    notifyChanged();
+  }
+
+  function removeAt(index) {
+    if (!supportsAssignment) {
+      return;
+    }
+    selected.splice(index, 1);
+    if (!syncInput()) {
+      selected = [];
+    }
+    render();
+    notifyChanged();
   }
 
   function render() {
     list.textContent = "";
-    var selected = Array.prototype.slice.call(input.files || []);
     if (empty) {
       empty.hidden = selected.length > 0;
     }
@@ -387,6 +475,7 @@ function dateFromFilename(name) {
       remove.className = "text-link";
       remove.textContent = "Remove";
       remove.setAttribute("aria-label", "Remove " + name);
+      remove.disabled = !supportsAssignment;
       remove.addEventListener("click", function () {
         removeAt(index);
       });
@@ -404,7 +493,9 @@ function dateFromFilename(name) {
     });
   }
 
-  input.addEventListener("change", render);
+  input.addEventListener("change", function () {
+    addIncoming(Array.prototype.slice.call(input.files || []));
+  });
   render();
 })();
 

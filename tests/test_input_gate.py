@@ -135,9 +135,9 @@ def test_process_button_transitions_once_and_saves_do_not_requeue(client, tmp_pa
     job_id = _ready_job(tmp_path)
     _login(client)
     assert jobs.get_job(job_id)["status"] == "ready_for_review"
-    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+    token = _token(client.get(f"/jobs/{job_id}/upload").text)
 
-    changed = client.post(f"/jobs/{job_id}/understood", data={
+    changed = client.post(f"/jobs/{job_id}/upload", data={
         "csrf_token": token, "trunk_id": "87", "effective_date": "2027-02-02",
         "billing_cycle": "12/6", "confirm_billing_cycle": "1"})
     assert changed.status_code == 303
@@ -157,7 +157,7 @@ def test_process_button_transitions_once_and_saves_do_not_requeue(client, tmp_pa
     assert "Reprocess deck" in blocked.text
     assert jobs.get_job(job_id)["status"] == "ready_for_review"
 
-    process_token = _token(client.get(f"/jobs/{job_id}/understood").text)
+    process_token = _token(client.get(f"/jobs/{job_id}/upload").text)
     processed = client.post(f"/jobs/{job_id}/process",
                             data={"csrf_token": process_token})
     assert processed.status_code == 303
@@ -198,7 +198,7 @@ def _draft_with_file(tmp_path, name="draft.csv"):
 def test_discard_draft_deletes_job_and_files_and_requires_confirmation(client, tmp_path):
     job_id, path = _draft_with_file(tmp_path)
     _login(client)
-    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+    token = _token(client.get(f"/jobs/{job_id}/upload").text)
 
     missing_confirm = client.post(f"/jobs/{job_id}/discard",
                                   data={"csrf_token": token})
@@ -222,7 +222,7 @@ def test_discard_draft_keeps_a_file_shared_with_another_job(client, tmp_path):
     jobs.add_file(second, role="original", path=str(path), sha256="x" * 64,
                   size_bytes=len(CSV), original_name="draft.csv")
     _login(client)
-    token = _token(client.get(f"/jobs/{first}/understood").text)
+    token = _token(client.get(f"/jobs/{first}/upload").text)
     response = client.post(f"/jobs/{first}/discard",
                            data={"csrf_token": token, "confirm_discard": "1"})
     assert response.status_code == 303
@@ -234,7 +234,7 @@ def test_discard_blocks_switch_linked_states_and_requires_csrf(client, tmp_path)
     job_id = _ready_job(tmp_path)
     jobs.transition(job_id, "approved", action="x")
     _login(client)
-    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+    token = _token(client.get(f"/jobs/{job_id}/upload").text)
     assert client.post(f"/jobs/{job_id}/discard",
                        data={"confirm_discard": "1"}).status_code == 403
     blocked = client.post(f"/jobs/{job_id}/discard",
@@ -270,7 +270,7 @@ def test_delete_ready_task_removes_converted_files_and_events(client, tmp_path):
     converted = [f for f in files if f["role"] == "converted"]
     assert converted and converted[0]["path"]
     _login(client)
-    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+    token = _token(client.get(f"/jobs/{job_id}/upload").text)
 
     response = client.post(f"/jobs/{job_id}/discard",
                            data={"csrf_token": token, "confirm_discard": "1"})
@@ -285,7 +285,7 @@ def test_delete_blocked_while_task_has_active_work(client, tmp_path):
     job_id = _ready_job(tmp_path)
     jobs.set_diff_progress(job_id, "running", rows=5)
     _login(client)
-    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+    token = _token(client.get(f"/jobs/{job_id}/upload").text)
 
     response = client.post(f"/jobs/{job_id}/discard",
                            data={"csrf_token": token, "confirm_discard": "1"})
@@ -301,11 +301,11 @@ def test_inputs_save_confirms_a_filename_hint_as_operator(client, tmp_path):
                              effective_date="2026-10-28",
                              effective_date_source="filename_hint")
     _login(client)
-    page = client.get(f"/jobs/{job_id}/understood").text
+    page = client.get(f"/jobs/{job_id}/upload").text
     assert "prefilled from the filename" in page
     token = _token(page)
 
-    saved = client.post(f"/jobs/{job_id}/understood", data={
+    saved = client.post(f"/jobs/{job_id}/upload", data={
         "csrf_token": token, "trunk_id": "87", "effective_date": "2026-10-28"})
 
     assert saved.status_code == 303
@@ -330,7 +330,7 @@ def test_uploaded_task_shows_discard_action_and_queues_worker_command(client):
     assert "Discard task" in schedule_html
     assert f'href="/jobs/{job_id}/delete"' in schedule_html
     assert f'href="/jobs/{job_id}/delete">Discard task<' in client.get(
-        f"/jobs/{job_id}/understood").text
+        f"/jobs/{job_id}/upload").text
     delete_page = client.get(f"/jobs/{job_id}/delete")
     assert delete_page.status_code == 200
     assert f"Discard Rate Activation Task #{job_id}" in delete_page.text
@@ -344,7 +344,7 @@ def test_uploaded_task_shows_discard_action_and_queues_worker_command(client):
     queued = client.post(f"/jobs/{job_id}/discard", data={
         "csrf_token": token, "confirm_discard": "1"})
     assert queued.status_code == 303
-    assert queued.headers["location"] == f"/jobs/{job_id}/schedule?notice=discard_requested"
+    assert queued.headers["location"] == f"/jobs/{job_id}/activate?notice=discard_requested"
     assert jobs.get_job(job_id)["status"] == "uploaded"
     rows = [row for row in commands.list_all() if row["kind"] == "discard_task"]
     assert rows and rows[0]["status"] == commands.PENDING and rows[0]["job_id"] == job_id
@@ -470,7 +470,7 @@ def test_zip_extracts_nested_files_and_merges(client):
         "bundle.zip/rates/b/south.csv",
         "extra.zip/sub/dir/east.csv",
     ]
-    page = client.get(f"/jobs/{job_id}").text
+    page = client.get(f"/jobs/{job_id}/upload").text
     assert "bundle.zip/rates/a/north.csv" in page
     assert "Merge into one converted deck" in page
 
@@ -551,7 +551,7 @@ def test_failed_review_hidden_approval_form_when_blocked(client, tmp_path):
     job_id = _ready_job(tmp_path, csv_text=WARN_CSV, compute_diff=False)
     _login(client)
 
-    shell = client.get(f"/jobs/{job_id}/understood").text
+    shell = client.get(f"/jobs/{job_id}/upload").text
     assert f'action="/jobs/{job_id}/approve"' not in shell
     assert f'action="/jobs/{job_id}/schedule"' not in shell
     assert f'action="/jobs/{job_id}/rollback"' not in shell
@@ -573,7 +573,10 @@ def test_dedicated_task_pages_are_separate(client, tmp_path):
     assert 'name="deck_type"' in review
     preview = client.get(f"/jobs/{job_id}/preview").text
     assert 'name="deck_type"' not in preview
-    schedule = client.get(f"/jobs/{job_id}/schedule").text
-    assert "schedule-unavailable" in schedule
+    publish = client.get(f"/jobs/{job_id}/publish")
+    assert publish.status_code == 303
+    assert publish.headers["location"] == f"/jobs/{job_id}/activate"
+    activate = client.get(f"/jobs/{job_id}/activate").text
+    assert "activation-unavailable" in activate
     rollback = client.get(f"/jobs/{job_id}/rollback").text
     assert "rollback-unavailable" in rollback

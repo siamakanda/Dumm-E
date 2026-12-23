@@ -131,15 +131,18 @@ def test_approve_panel_renders_on_review_page(client, tmp_path):
 
     html = client.get(f"/jobs/{job_id}/review").text
 
-    assert "Review &amp; approve" in html
+    assert "Approve deck" in html
+    assert "Review &amp; approve" not in html
     assert 'value="full"' in html and 'value="delta"' in html
     assert "Full replacement" in html and "Delta (partial changes)" in html
     assert "Create deck" in html and "BTCL TNT 01/01/2027" in html
     assert "BTCL TNT TRUNK" in html
     assert "2 rows, LRN billing ON" in html
-    assert 'name="activation" value="scheduled"' in html
-    assert 'name="activation" value="immediate"' in html
-    assert "Activate immediately" in html
+    assert "Approve &amp; Publish" in html
+    assert 'name="activation"' not in html
+    assert 'name="activate_date"' not in html
+    assert "Activate immediately" not in html
+    assert "Activation is chosen on the next steps" in html
     assert "Reject" in html
 
     shell = client.get(f"/jobs/{job_id}").text
@@ -286,7 +289,7 @@ def test_approve_error_preserves_selected_deck_type(client, tmp_path):
     assert "Acknowledge all" in response.text
     assert re.search(r'name="deck_type" value="delta"[^>]*checked', response.text)
 
-    assert "Review &amp; approve" in client.get(
+    assert "Approve deck" in client.get(
         f"/jobs/{job_id}/review").text
 
 

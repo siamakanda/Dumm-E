@@ -1,4 +1,4 @@
-<form method="post" action="/jobs/{{ job.id }}/understood" class="stack">
+<form method="post" action="/jobs/{{ job.id }}/upload" class="stack">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label for="trunk_id">Trunk</label>
   <select id="trunk_id" name="trunk_id" required>
@@ -31,6 +31,6 @@
   <button type="submit">Save inputs</button>
 </form>
 <p class="muted">
-  Saving only stores inputs. Nothing is converted or re-diffed until you click Start processing
-  (or Reprocess deck). Saving does not approve the job.
+  Saving only stores inputs. Running tasks are locked; after saving changed inputs on a processed
+  task, use <strong>Reprocess deck</strong> above. Saving never approves the job.
 </p>

@@ -47,6 +47,22 @@ def _short_utc_time(stamp) -> str | None:
     return moment.strftime("%H:%M UTC")
 
 
+_UTC_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+               "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _utc_now_context() -> dict:
+    """Server-rendered initial UTC clock values; app.js keeps the clock ticking."""
+    moment = dt.datetime.now(dt.timezone.utc)
+    label = (f"{moment.day:02d} {_UTC_MONTHS[moment.month - 1]} {moment.year} · "
+             f"{moment:%H:%M:%S} UTC")
+    return {
+        "utc_now_iso": moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "utc_now_label": label,
+        "utc_now_epoch_ms": int(moment.timestamp() * 1000),
+    }
+
+
 def render(request: Request, name: str, context: dict | None = None,
            status_code: int = 200) -> HTMLResponse:
     """Render a template with the shared shell context (csrf, user, worker pill)."""
@@ -63,6 +79,7 @@ def render(request: Request, name: str, context: dict | None = None,
             "role": session.get("role") or "operator",
         },
         "is_admin": session.get("role") == "admin",
+        **_utc_now_context(),
     }
     if ctx["user"]:
         try:

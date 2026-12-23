@@ -48,11 +48,9 @@
 
 {% macro next_action_href(job_id, status, failure_stage=None) -%}
 {%- if status == 'ready_for_review' -%}/jobs/{{ job_id }}/review
-{%- elif status in ('approved', 'uploaded', 'scheduled') -%}/jobs/{{ job_id }}/schedule
-{%- elif status == 'active' -%}/jobs/{{ job_id }}/understood
-{%- elif status == 'rolled_back' -%}/jobs/{{ job_id }}/history
-{%- elif status == 'failed' and failure_stage == 'activation' -%}/jobs/{{ job_id }}/schedule
-{%- else -%}/jobs/{{ job_id }}/understood{%- endif -%}
+{%- elif status in ('uploaded', 'scheduled', 'active', 'rolled_back') -%}/jobs/{{ job_id }}/activate
+{%- elif status in ('approved', 'failed') -%}/jobs/{{ job_id }}/activate
+{%- else -%}/jobs/{{ job_id }}/upload{%- endif -%}
 {%- endmacro %}
 
 {% macro pager(page, pages, base_query) -%}

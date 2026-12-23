@@ -49,7 +49,7 @@
         </span>
         <strong>Drag files here</strong>
         <span class="muted">or choose files from your device</span>
-        <span class="button secondary dropzone-button">Browse files</span>
+        <span class="button secondary dropzone-button">Add files</span>
         <span class="sr-only">Choose carrier files</span>
         <input id="files" name="files" type="file" multiple accept="{{ accepted }}"{% if not upload_token %} required{% endif %}>
       </label>
@@ -63,7 +63,7 @@
           </ul>
         {% endif %}
         <div id="upload-file-list" class="upload-file-list" aria-live="polite"></div>
-        <p id="upload-file-empty" class="muted upload-file-empty">{% if pending_files %}Files above are staged; leave the picker empty to reuse them, or choose files to replace them.{% else %}No files selected yet. Choose CSV, XLSX, or ZIP files above.{% endif %}</p>
+        <p id="upload-file-empty" class="muted upload-file-empty">{% if pending_files %}Files above are staged; leave the picker empty to reuse them, or add files to replace them.{% else %}No files selected yet. Add CSV, XLSX, or ZIP files above. You can add more files in another selection or drag them here.{% endif %}</p>
       </div>
     </section>
   </div>

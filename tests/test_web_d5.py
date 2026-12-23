@@ -102,7 +102,7 @@ def test_schedule_panel_renders_for_uploaded_j_job(client):
     html = client.get(f"/jobs/{job_id}/schedule").text
 
     assert "Schedule activation" in html
-    assert "Refresh status" in html
+    assert "Activate now" in html
     assert "All times are UTC" in html and "Current UTC:" in html
     assert "BTCL TNT 02/02/2027" in html and "(#412)" in html
     assert "BTCL TNT TRUNK" in html
@@ -166,7 +166,7 @@ def test_schedule_creates_pending_assignment_and_moves_job(client):
         "csrf_token": token, "activate_date": "2099-06-01", "activate_time": "12:30"})
 
     assert response.status_code == 303
-    assert response.headers["location"] == f"/jobs/{job_id}/schedule?notice=scheduled"
+    assert response.headers["location"] == f"/jobs/{job_id}/activate?notice=scheduled"
     rows = _pending()
     assert len(rows) == 1
     row = rows[0]

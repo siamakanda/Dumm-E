@@ -289,7 +289,7 @@ def test_task_deletion_and_learning_changes_are_written_to_admin_audit(client):
     _seed_trunk()
     _login(client)
     job_id = jobs.create_job(status="draft", trunk_id=87)
-    job_page = client.get(f"/jobs/{job_id}/understood").text
+    job_page = client.get(f"/jobs/{job_id}/upload").text
     deleted = client.post(f"/jobs/{job_id}/discard", data={
         "csrf_token": _token(job_page), "confirm_discard": "1"})
     assert deleted.status_code == 303

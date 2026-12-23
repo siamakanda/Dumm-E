@@ -29,8 +29,10 @@ DIFF_PAGE_SIZE = 100
 DIFF_CHANGES = (("all", "All"), ("new", "New"), ("removed", "Removed"),
                 ("increase", "Increase"), ("decrease", "Decrease"))
 EDITABLE_STATUSES = {"draft", "needs_input", "ready_for_review", "failed"}
-STEP_LABELS = ("Upload", "Review", "Publish", "Activate")
+STEP_LABELS = ("Upload Files", "Review Deck", "Publish", "Activate")
 NOTICES = {
+    "activation_now_queued": (
+        "Activation queued — the worker will switch the trunk to this deck now."),
     "inputs_collected": "Inputs collected — processing starts automatically after upload.",
     "processing_started": "Processing started — conversion and rate diff will run once; this page updates automatically.",
     "reprocess_started": "Reprocessing started — conversion and rate diff will run once.",
@@ -420,9 +422,9 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
 def _render_understood(request: Request, job_id: int, *, errors=None,
                        values: dict | None = None, status_code: int = 200,
                        notice: str | None = None) -> HTMLResponse:
-    ctx = _context(job_id, errors=errors, active_tab="understood", values=values,
+    ctx = _context(job_id, errors=errors, active_tab="upload", values=values,
                    notice=notice)
-    return render(request, "jobs/understood.html", ctx, status_code=status_code)
+    return render(request, "jobs/upload.html", ctx, status_code=status_code)
 
 
 REVIEW_DIFF_PAGE_SIZE = 12
@@ -504,12 +506,20 @@ def _render_review(request: Request, job_id: int, *, errors=None,
     return render(request, "jobs/review.html", ctx, status_code=status_code)
 
 
+def _render_activate_page(request: Request, job_id: int, *, errors=None,
+                          values: dict | None = None, status_code: int = 200,
+                          notice: str | None = None) -> HTMLResponse:
+    ctx = _context(job_id, errors=errors, active_tab="activate", values=values,
+                   notice=notice)
+    return render(request, "jobs/activate.html", ctx, status_code=status_code)
+
+
 def _render_schedule_page(request: Request, job_id: int, *, errors=None,
                           values: dict | None = None, status_code: int = 200,
                           notice: str | None = None) -> HTMLResponse:
-    ctx = _context(job_id, errors=errors, active_tab="schedule", values=values,
-                   notice=notice)
-    return render(request, "jobs/schedule_page.html", ctx, status_code=status_code)
+    """Backward-compatible alias: scheduling now lives on the Activate step."""
+    return _render_activate_page(request, job_id, errors=errors, values=values,
+                                 status_code=status_code, notice=notice)
 
 
 def _render_rollback_page(request: Request, job_id: int, *, errors=None,

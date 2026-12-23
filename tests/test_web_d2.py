@@ -106,24 +106,25 @@ def test_understood_shows_extracted_fields_with_provenance(client, tmp_path):
     job_id = _make_job(tmp_path)
     _login(client)
 
-    page = client.get(f"/jobs/{job_id}/understood")
+    page = client.get(f"/jobs/{job_id}/upload")
 
     assert page.status_code == 200
-    assert "What I Understood" in page.text
+    assert "What I Understood" not in page.text
+    assert "Deck inputs" in page.text and "Single input form" in page.text
     assert "BTCL Test Carrier" in page.text
     assert "BTCL TNT TRUNK" in page.text
     assert "2027-01-01" in page.text
-    assert "csv" in page.text
+    assert "deck.csv" in page.text
     assert "Confirm billing cycle" in page.text
-    assert f"/jobs/{job_id}/preview" in page.text
+    assert f'href="/jobs/{job_id}/review"' in page.text
 
 
 def test_saving_understood_does_not_requeue_and_audits(client, tmp_path):
     job_id = _make_job(tmp_path)
     _login(client)
-    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+    token = _token(client.get(f"/jobs/{job_id}/upload").text)
 
-    response = client.post(f"/jobs/{job_id}/understood", data={
+    response = client.post(f"/jobs/{job_id}/upload", data={
         "csrf_token": token, "trunk_id": "87", "effective_date": "2027-02-02",
         "billing_cycle": "6/6", "confirm_billing_cycle": "1"})
 
@@ -153,9 +154,9 @@ def test_confirmation_only_understood_save_keeps_ready_and_diff(client, tmp_path
         "avg_change_pct": None, "billing_terms_changed": 0,
         "computed_at": "2026-12-15T10:00:00Z"}, [])
     _login(client)
-    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+    token = _token(client.get(f"/jobs/{job_id}/upload").text)
 
-    response = client.post(f"/jobs/{job_id}/understood", data={
+    response = client.post(f"/jobs/{job_id}/upload", data={
         "csrf_token": token, "trunk_id": "87", "effective_date": "2027-01-01",
         "billing_cycle": "12/6", "confirm_billing_cycle": "1"})
 
@@ -252,8 +253,9 @@ def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
     refreshed = client.get(f"/jobs/{job_id}/partial/status?diff_state=running")
     assert refreshed.status_code == 200
     assert "HX-Refresh" not in refreshed.headers
-    assert 'id="next-task" hx-swap-oob="outerHTML"' in refreshed.text
+    assert "taskContentChanged" in refreshed.headers.get("HX-Trigger", "")
     assert 'id="job-status-badge" hx-swap-oob="outerHTML"' in refreshed.text
+    assert 'id="next-task"' not in refreshed.text
     assert "hx-trigger" not in refreshed.text
 
     stopped = client.get(f"/jobs/{job_id}/partial/status?diff_state=computed")
@@ -273,9 +275,9 @@ def test_non_editable_job_hides_understood_and_mapping_forms(client):
         {"prefix": "ColA", "inter_rate": "ColB", "intra_rate": "ColC"}))
     _login(client)
 
-    page = client.get(f"/jobs/{job_id}/understood").text
+    page = client.get(f"/jobs/{job_id}/upload").text
     assert "Fields are locked" in page
-    assert f'action="/jobs/{job_id}/understood"' not in page
+    assert f'action="/jobs/{job_id}/upload"' not in page
 
     mapping = client.get(f"/jobs/{job_id}/mapping").text
     assert "Mapping is locked" in mapping
@@ -285,16 +287,16 @@ def test_non_editable_job_hides_understood_and_mapping_forms(client):
 def test_understood_save_shows_notice_and_preserves_invalid_values(client, tmp_path):
     job_id = _make_job(tmp_path)
     _login(client)
-    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+    token = _token(client.get(f"/jobs/{job_id}/upload").text)
 
-    invalid = client.post(f"/jobs/{job_id}/understood", data={
+    invalid = client.post(f"/jobs/{job_id}/upload", data={
         "csrf_token": token, "trunk_id": "87", "effective_date": "not-a-date",
         "billing_cycle": "bad", "confirm_billing_cycle": "1"})
     assert invalid.status_code == 400
     assert 'value="bad"' in invalid.text
     assert "billing cycle must look like 12/6" in invalid.text
 
-    saved = client.post(f"/jobs/{job_id}/understood", data={
+    saved = client.post(f"/jobs/{job_id}/upload", data={
         "csrf_token": token, "trunk_id": "87", "effective_date": "2027-01-01",
         "billing_cycle": "12/6", "confirm_billing_cycle": "1"})
     assert saved.status_code == 303
@@ -317,10 +319,10 @@ def test_page_status_poll_swaps_actions_without_full_refresh(client):
     changed = client.get(f"/jobs/{job_id}/partial/status?page_status=scheduled")
     assert changed.status_code == 200
     assert "HX-Refresh" not in changed.headers
-    assert 'id="next-task" hx-swap-oob="outerHTML"' in changed.text
+    assert "taskContentChanged" in changed.headers.get("HX-Trigger", "")
     assert 'id="job-status-badge" hx-swap-oob="outerHTML"' in changed.text
+    assert 'id="next-task"' not in changed.text
     assert 'id="approve"' not in changed.text
-    assert f"/jobs/{job_id}/rollback" in changed.text
     assert "hx-trigger" not in changed.text
 
     changed_task = client.get(
@@ -329,7 +331,7 @@ def test_page_status_poll_swaps_actions_without_full_refresh(client):
     assert "taskContentChanged" in changed_task.headers.get("HX-Trigger", "")
     changed_understood = client.get(
         f"/jobs/{job_id}/partial/status?page_status=scheduled&tab=understood")
-    assert "taskContentChanged" not in changed_understood.headers.get("HX-Trigger", "")
+    assert "taskContentChanged" in changed_understood.headers.get("HX-Trigger", "")
 
     stable = client.get(f"/jobs/{job_id}/partial/status?page_status=active")
     assert stable.status_code == 200
@@ -343,19 +345,24 @@ def test_breadcrumb_lists_every_workflow_step_with_always_visible_pages(client, 
     job_id = _make_job(tmp_path)
     _login(client)
 
-    html = client.get(f"/jobs/{job_id}/understood").text
+    html = client.get(f"/jobs/{job_id}/upload").text
 
     assert 'class="breadcrumb"' in html
     assert 'href="/dashboard"' in html
     assert f"Task #{job_id}" in html
-    for label, path in (("Upload", "understood"), ("Review", "review"),
-                        ("Publish", "schedule"), ("Activate", "schedule")):
+    for label, path in (("Upload Files", "upload"), ("Review Deck", "review"),
+                        ("Activate", "activate")):
         assert f'href="/jobs/{job_id}/{path}"' in html and f">{label}</a>" in html
-    for path in ("understood", "mapping", "review", "schedule"):
+    assert ">Publish</a>" not in html
+    for path in ("upload", "mapping", "review", "activate"):
         assert client.get(f"/jobs/{job_id}/{path}").status_code == 200
-    assert f'href="/jobs/{job_id}/understood" aria-current="page"' in html
+    assert client.get(f"/jobs/{job_id}/publish").status_code == 303
+    assert f'href="/jobs/{job_id}/upload" aria-current="page"' in html
     assert 'class="steps"' not in html
-    assert 'class="tabs secondary-tabs"' in html
+    review = client.get(f"/jobs/{job_id}/review").text
+    assert 'class="tabs secondary-tabs task-reference-tabs"' in review
+    for label in (">Review<", ">Preview<", ">Full diff<", ">Mapping<", ">Files<", ">History<"):
+        assert label in review
     css = (config.ROOT / "webapp/static/app.css").read_text(encoding="utf-8")
     assert ".breadcrumb ol" in css and "flex-direction: row" in css
     assert "flex-wrap: nowrap" in css and "white-space: nowrap" in css
@@ -366,16 +373,23 @@ def test_ready_job_page_order_collapses_edit_form_and_puts_facts_last(client, tm
     job_id = _make_job(tmp_path)
     _login(client)
 
-    html = client.get(f"/jobs/{job_id}/understood").text
+    html = client.get(f"/jobs/{job_id}/upload").text
 
-    assert 'id="job-status"' in html
+    assert 'id="deck-inputs"' in html
+    assert 'id="source-files"' in html
     assert 'id="approve"' not in html
-    assert html.index('id="next-task"') < html.index('class="tabs secondary-tabs"')
-    assert html.index('class="tabs secondary-tabs"') < html.index('id="job-facts"')
-    assert '<details class="edit-details">' in html
-    assert "Edit fields (optional" in html
+    assert 'id="next-task"' not in html
+    assert 'id="job-facts"' not in html
+    assert 'class="tabs secondary-tabs"' not in html
+    assert '<details class="edit-details"' in html
+    assert "<summary>Edit inputs</summary>" in html
     assert "Save inputs" in html
-    assert "does not approve" in html
+    assert "never approves" in html
+    assert html.count('action="/jobs/' + str(job_id) + '/upload"') == 1
+    review = client.get(f"/jobs/{job_id}/review").text
+    assert 'action="/jobs/' + str(job_id) + '/upload"' not in review
+    assert f'href="/jobs/{job_id}/upload"' in review
+    assert "Deck inputs" in review and "read-only" in review
 
 
 def test_status_change_removes_stale_approve_panel_with_oob_swap(client, tmp_path):
@@ -388,7 +402,8 @@ def test_status_change_removes_stale_approve_panel_with_oob_swap(client, tmp_pat
 
     assert response.status_code == 200
     assert "HX-Refresh" not in response.headers
-    assert 'id="next-task" hx-swap-oob="outerHTML"' in response.text
+    assert "taskContentChanged" in response.headers.get("HX-Trigger", "")
+    assert 'id="next-task"' not in response.text
     assert 'id="job-status-badge" hx-swap-oob="outerHTML"' in response.text
     assert 'id="approve"' not in response.text
     assert 'hx-trigger="every 5s [canPoll()]"' in response.text
@@ -397,21 +412,21 @@ def test_status_change_removes_stale_approve_panel_with_oob_swap(client, tmp_pat
 def test_understood_rejects_invalid_values(client, tmp_path):
     job_id = _make_job(tmp_path)
     _login(client)
-    token = _token(client.get(f"/jobs/{job_id}/understood").text)
+    token = _token(client.get(f"/jobs/{job_id}/upload").text)
 
-    bad_date = client.post(f"/jobs/{job_id}/understood", data={
+    bad_date = client.post(f"/jobs/{job_id}/upload", data={
         "csrf_token": token, "trunk_id": "87", "effective_date": "whenever",
         "billing_cycle": "12/6"})
     assert bad_date.status_code == 400
     assert "valid date" in bad_date.text
 
-    bad_cycle = client.post(f"/jobs/{job_id}/understood", data={
+    bad_cycle = client.post(f"/jobs/{job_id}/upload", data={
         "csrf_token": token, "trunk_id": "87", "effective_date": "2027-02-02",
         "billing_cycle": "nonsense"})
     assert bad_cycle.status_code == 400
     assert "12/6" in bad_cycle.text
 
-    bad_trunk = client.post(f"/jobs/{job_id}/understood", data={
+    bad_trunk = client.post(f"/jobs/{job_id}/upload", data={
         "csrf_token": token, "trunk_id": "999", "effective_date": "2027-02-02",
         "billing_cycle": "12/6"})
     assert bad_trunk.status_code == 400
@@ -425,7 +440,7 @@ def test_understood_edit_blocked_after_approval(client):
     _login(client)
     token = _token(client.get("/queue").text)
 
-    response = client.post(f"/jobs/{job_id}/understood", data={
+    response = client.post(f"/jobs/{job_id}/upload", data={
         "csrf_token": token, "trunk_id": "87", "effective_date": "2027-02-02",
         "billing_cycle": "12/6"})
 
@@ -437,7 +452,7 @@ def test_understood_requires_csrf(client, tmp_path):
     job_id = _make_job(tmp_path)
     _login(client)
 
-    response = client.post(f"/jobs/{job_id}/understood", data={"trunk_id": "87"})
+    response = client.post(f"/jobs/{job_id}/upload", data={"trunk_id": "87"})
 
     assert response.status_code == 403
 
@@ -485,7 +500,7 @@ def test_failed_status_shows_reason_and_retry_moves_to_received(client):
     assert "boom" in partial.text
     assert f"/jobs/{job_id}/retry" not in partial.text
 
-    page = client.get(f"/jobs/{job_id}/understood").text
+    page = client.get(f"/jobs/{job_id}/upload").text
     assert f"/jobs/{job_id}/retry" in page
     token = _token(page)
     retried = client.post(f"/jobs/{job_id}/retry", data={"csrf_token": token})
@@ -647,7 +662,7 @@ def test_carrier_and_file_text_is_escaped_in_pages(client, tmp_path):
     job_id = _make_job(tmp_path, evil, "evil.csv", portal=_EvilPortal)
     _login(client)
 
-    for path in ("/queue", "/trunks", f"/jobs/{job_id}/understood",
+    for path in ("/queue", "/trunks", f"/jobs/{job_id}/upload",
                  f"/jobs/{job_id}/preview"):
         html = client.get(path).text
         assert "<script>alert(1)</script>" not in html
@@ -658,7 +673,7 @@ def test_carrier_and_file_text_is_escaped_in_pages(client, tmp_path):
 def test_all_tabs_render_without_inline_scripts(client, tmp_path):
     job_id = _make_job(tmp_path)
     _login(client)
-    for suffix in ("", "/understood", "/preview", "/files", "/history"):
+    for suffix in ("", "/upload", "/preview", "/files", "/history"):
         response = client.get(f"/jobs/{job_id}{suffix}")
         assert response.status_code == 200, suffix
         assert not re.search(r"<script(?![^>]*\bsrc=)", response.text)

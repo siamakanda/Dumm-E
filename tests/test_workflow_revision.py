@@ -139,7 +139,7 @@ def test_upload_auto_starts_processing_once(client, monkeypatch):
     # Saving inputs after processing marks them stale but never auto-requeues conversion.
     before = jobs.get_job(job_id)["status"]
     save_token = _token(client.get(f"/jobs/{job_id}/review").text)
-    saved = client.post(f"/jobs/{job_id}/understood", data={
+    saved = client.post(f"/jobs/{job_id}/upload", data={
         "csrf_token": save_token, "trunk_id": "87", "effective_date": "2027-02-02",
         "billing_cycle": "12/6", "confirm_billing_cycle": "1", "next": "review"})
     assert saved.status_code == 303
@@ -185,29 +185,43 @@ def test_duplicate_upload_confirm_reuses_staged_files_without_reselecting(client
 
 # --- approval + schedule choice in one step --------------------------------
 
-def test_approve_can_schedule_in_the_same_action(client, tmp_path):
+def test_review_approves_publish_only_and_activate_owns_scheduling(client, tmp_path):
     job_id = _ready_job(tmp_path)
     _login(client)
     html = client.get(f"/jobs/{job_id}/review").text
-    assert 'name="activation" value="scheduled"' in html
-    assert 'name="activation" value="later"' in html
-    assert 'name="activation" value="immediate"' in html
-    assert 'name="activate_date"' in html and 'name="activate_time"' in html
-    assert f'hx-get="/jobs/{job_id}/partial/schedule-echo"' in html
-    assert 'id="approve-schedule-echo"' in html
-    assert "Will activate at" in html
+    assert 'name="deck_type"' in html
+    assert 'name="activation"' not in html
+    assert 'name="activate_date"' not in html
+    assert 'name="activate_time"' not in html
+    assert "Approve &amp; Publish" in html
+    assert "Approved" not in html
 
     response = client.post(f"/jobs/{job_id}/approve", data={
-        "csrf_token": _token(html), "deck_type": "full",
-        "activation": "scheduled", "activate_date": "2099-06-01",
-        "activate_time": "12:30"})
+        "csrf_token": _token(html), "deck_type": "full"})
     assert response.status_code == 303
-    assert response.headers["location"] == f"/jobs/{job_id}?notice=approved_scheduled"
+    assert response.headers["location"] == f"/jobs/{job_id}?notice=approved"
     job = jobs.get_job(job_id)
     assert job["status"] == "approved"
-    assert job["activation_mode"] == "scheduled"
-    assert job["planned_run_at"] == "2099-06-01T12:30:00Z"
+    assert job["activation_mode"] == "later"
+    assert job["planned_run_at"] is None
     assert job["activate_now"] == 0
+
+    # The Activate step owns publishing progress until the deck verifies.
+    publishing = client.get(f"/jobs/{job_id}/activate").text
+    assert "Publishing deck to the switch" in publishing
+    assert "activating immediately once verified" not in publishing
+    assert 'name="activate_date"' not in publishing
+    assert client.get(f"/jobs/{job_id}/publish").headers["location"] == (
+        f"/jobs/{job_id}/activate")
+
+    # Once uploaded, Activate owns both immediate activation and scheduling.
+    jobs.transition(job_id, "uploaded", action="uploaded", actor="system",
+                    conn=None)
+    activate = client.get(f"/jobs/{job_id}/activate").text
+    assert "Activate now" in activate
+    assert f'action="/jobs/{job_id}/activate-now"' in activate
+    assert 'name="activate_date"' in activate and 'name="activate_time"' in activate
+    assert f'hx-get="/jobs/{job_id}/partial/schedule-echo"' in activate
 
 
 def test_approve_scheduled_validates_time_and_replacement(client, tmp_path):
@@ -351,33 +365,37 @@ def test_job_root_opens_the_current_actionable_step(client, tmp_path):
     review = client.get(f"/jobs/{job_id}")
     assert review.status_code == 200
     assert 'name="deck_type"' in review.text
-    assert "Deck details" in review.text
-    assert f'action="/jobs/{job_id}/understood"' in review.text
-    assert 'name="next" value="review"' in review.text
+    assert "Deck inputs" in review.text
+    assert f'href="/jobs/{job_id}/upload"' in review.text
+    assert 'name="next" value="review"' not in review.text
 
     jobs.transition(job_id, "approved", action="approved", actor="admin")
     publish = client.get(f"/jobs/{job_id}")
     assert "Publishing deck to the switch" in publish.text
+    assert 'name="activate_date"' not in publish.text
     jobs.transition(job_id, "uploaded", action="uploaded", actor="system")
     schedule = client.get(f"/jobs/{job_id}")
     assert "Schedule activation" in schedule.text and 'name="activate_date"' in schedule.text
 
 
-def test_breadcrumb_uses_four_workflow_steps(client, tmp_path):
+def test_breadcrumb_uses_three_workflow_steps(client, tmp_path):
     job_id = _ready_job(tmp_path)
     _login(client)
     html = client.get(f"/jobs/{job_id}/review").text
-    for label in ("Upload", "Review", "Publish", "Activate"):
+    for label, path in (("Upload Files", "upload"), ("Review Deck", "review"),
+                        ("Activate", "activate")):
+        assert f'href="/jobs/{job_id}/{path}"' in html
         assert f">{label}</a>" in html
-    assert f'href="/jobs/{job_id}/mapping"' in html  # still reachable inline when relevant
+    assert ">Publish</a>" not in html
+    assert f'href="/jobs/{job_id}/mapping"' in html  # Review Deck reference tab
     assert f'href="/jobs/{job_id}/review" aria-current="page"' in html
 
 
 def test_schedule_form_prefills_current_time_and_smart_default(client, tmp_path):
     job_id = _ready_job(tmp_path)
     _login(client)
-    html = client.get(f"/jobs/{job_id}/review").text
-    assert 'value="2027-01-01"' in html  # future effective date default for approval
+    html = client.get(f"/jobs/{job_id}/upload").text
+    assert 'value="2027-01-01"' in html  # effective date from the uploaded task
 
     directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
     scheduled = jobs.create_job(status="scheduled", trunk_id=87)
@@ -385,12 +403,12 @@ def test_schedule_form_prefills_current_time_and_smart_default(client, tmp_path)
                            effective_date="2020-01-01")
     assignments.schedule(job_id=scheduled, deck_id=412, deck_name="Deck", trunk_id=87,
                          trunk_name="BTCL TNT TRUNK", run_at="2099-06-01T12:30:00Z")
-    page = client.get(f"/jobs/{scheduled}/schedule").text
+    page = client.get(f"/jobs/{scheduled}/activate").text
     assert 'value="2099-06-01"' in page and 'value="12:30"' in page
 
     past_dated = jobs.create_job(status="uploaded", trunk_id=87)
     jobs.update_job_fields(past_dated, switch_deck_id=413, effective_date="2020-01-01")
-    page = client.get(f"/jobs/{past_dated}/schedule").text
+    page = client.get(f"/jobs/{past_dated}/activate").text
     default_day = re.search(r'name="activate_date" value="([^"]+)"', page).group(1)
     assert dt.date.fromisoformat(default_day) >= dt.datetime.now(dt.timezone.utc).date()
 
@@ -448,8 +466,8 @@ def test_dashboard_labels_and_contextual_actions(client):
     assert "Scheduled" in html and "Awaiting schedule" in html
     assert "Set activation time" in html
     assert "Activates 01 Jun · 12:30 UTC" in html
-    assert f'href="/jobs/{scheduled}/schedule"' in html
-    assert f'href="/jobs/{uploaded}/schedule"' in html
+    assert f'href="/jobs/{scheduled}/activate"' in html
+    assert f'href="/jobs/{uploaded}/activate"' in html
 
 
 # --- activation notification ------------------------------------------------
@@ -542,7 +560,7 @@ def test_archive_hides_active_task_from_dashboard_and_can_be_restored(client):
     jobs.update_job_fields(other, requested_deck_name="Visible Live Deck")
     _login(client)
 
-    page = client.get(f"/jobs/{active}/understood").text
+    page = client.get(f"/jobs/{active}/upload").text
     assert f'action="/jobs/{active}/archive"' in page
     token = _token(page)
     archived = client.post(f"/jobs/{active}/archive", data={"csrf_token": token})
@@ -559,7 +577,7 @@ def test_archive_hides_active_task_from_dashboard_and_can_be_restored(client):
     assert "Visible Live Deck" in with_archived and "Archived Live Deck" in with_archived
     assert "Include archived" in with_archived
 
-    archived_page = client.get(f"/jobs/{active}/understood").text
+    archived_page = client.get(f"/jobs/{active}/upload").text
     assert "Archived" in archived_page and f'action="/jobs/{active}/unarchive"' in archived_page
     restored = client.post(f"/jobs/{active}/unarchive",
                            data={"csrf_token": _token(archived_page)})
@@ -573,7 +591,7 @@ def test_archive_rejects_non_completed_status_and_requires_csrf(client):
     directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
     scheduled = jobs.create_job(status="scheduled", trunk_id=87)
     _login(client)
-    token = _token(client.get(f"/jobs/{scheduled}/understood").text)
+    token = _token(client.get(f"/jobs/{scheduled}/upload").text)
     assert client.post(f"/jobs/{scheduled}/archive",
                        data={"csrf_token": token}).status_code == 409
     active = jobs.create_job(status="active", trunk_id=87)
@@ -590,3 +608,32 @@ def test_unknown_paths_return_404_for_anonymous_requests(app):
     assert unknown.status_code == 404 and unknown.json() == {"detail": "Not Found"}
     assert anon.get("/definitely-not-a-route").status_code == 404
     assert anon.get("/settings").status_code == 303
+
+
+def test_activate_page_can_queue_immediate_activation(client, tmp_path):
+    job_id = _ready_job(tmp_path)
+    jobs.update_job_fields(job_id, switch_deck_id=412,
+                           requested_deck_name="BTCL TNT 01/01/2027")
+    jobs.transition(job_id, "approved", action="approved", actor="admin")
+    jobs.transition(job_id, "uploaded", action="uploaded", actor="system")
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/activate").text
+    assert "Activate now" in page
+    assert f'action="/jobs/{job_id}/activate-now"' in page
+    assert 'name="activate_date"' in page
+
+    response = client.post(f"/jobs/{job_id}/activate-now",
+                           data={"csrf_token": _token(page)})
+    assert response.status_code == 303
+    assert response.headers["location"] == (
+        f"/jobs/{job_id}/activate?notice=activation_now_queued")
+
+    job = jobs.get_job(job_id)
+    assert job["status"] == "scheduled"
+    rows = [row for row in assignments.list_all()
+            if row.get("job_id") == job_id and row["status"] == assignments.PENDING]
+    assert len(rows) == 1
+    assert rows[0]["run_at"] <= dt.datetime.now(dt.timezone.utc).strftime(
+        config.UTC_FORMAT)
+    assert jobs.events_for(job_id)[-1]["action"] == "activate_now"

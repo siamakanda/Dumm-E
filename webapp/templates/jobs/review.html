@@ -2,54 +2,43 @@
 {% block tab_content %}
 {% if job.status != 'ready_for_review' %}
   <section class="card" id="review-unavailable">
-    <h2>Review and approve</h2>
-    <p class="muted">
-      This job is <strong>{{ job.status }}</strong>. Review and approval are available only when
-      the job is ready for review.
-      <a href="/jobs/{{ job.id }}/understood">Open Inputs</a>.
-    </p>
+    <h2>{{ "Preparing Review Deck" if job.status == 'received' else "Review Deck" }}</h2>
+    {% if job.status == 'received' %}
+      <p class="muted">The deck is being converted, validated and compared with the live deck. This step opens automatically when processing finishes.</p>
+    {% elif job.status in ('approved', 'uploaded', 'scheduled', 'active', 'rolled_back') %}
+      <p class="muted">Review and approval are complete for this task. <a href="/jobs/{{ job.id }}">Open the current step</a>.</p>
+    {% else %}
+      <p class="muted">
+        Review is not available while the task is <strong>{{ job.status }}</strong>.
+        <a href="/jobs/{{ job.id }}/upload">Open Upload Files</a> to finish the inputs.
+      </p>
+    {% endif %}
   </section>
 {% else %}
 <div class="review-layout">
   <div class="review-main">
-    <details class="card edit-details" id="review-details" open>
-      <summary>Deck details</summary>
-      <form method="post" action="/jobs/{{ job.id }}/understood" class="stack">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="next" value="review">
-        <div class="field-group">
-          <label for="review_trunk_id">Trunk</label>
-          <select id="review_trunk_id" name="trunk_id" required>
-            {% for t in trunks %}
-              <option value="{{ t.id }}" {% if form_trunk_id|string == t.id|string %}selected{% endif %}>
-                {{ t.carrier_name or "?" }} &mdash; {{ t.name }}
-              </option>
-            {% endfor %}
-          </select>
+    <section class="card review-summary-card" id="review-details">
+      <div class="card-head">
+        <div>
+          <h2>Deck inputs</h2>
+          <p class="card-sub">Confirmed in Upload Files. Inputs are read-only here; edit them on the Upload Files step.</p>
         </div>
-        <div class="schedule-input-row">
-          <div class="field-group">
-            <label for="review_effective_date">Effective date (YYYY-MM-DD)</label>
-            <input id="review_effective_date" name="effective_date" value="{{ form_effective_date }}" placeholder="YYYY-MM-DD">
-          </div>
-          <div class="field-group">
-            <label for="review_billing_cycle">Billing cycle</label>
-            <input id="review_billing_cycle" name="billing_cycle" value="{{ form_billing_cycle }}" placeholder="{{ default_billing_cycle }}">
-          </div>
+        <a class="button secondary compact" href="/jobs/{{ job.id }}/upload">Edit inputs</a>
+      </div>
+      <dl class="facts">
+        <dt>Trunk</dt><dd>{% if trunk %}{{ trunk.name }}{% else %}{{ job.trunk_id or "—" }}{% endif %}</dd>
+        <dt>Effective date</dt><dd>{{ job.effective_date or "Not provided" }}{% if job.effective_date_source == 'filename_hint' %} <span class="source-badge">From filename</span>{% endif %}</dd>
+        <dt>Billing cycle</dt><dd>{{ job.billing_cycle or "—" }}{% if job.billing_cycle and not job.billing_cycle_confirmed %} <span class="muted">(not confirmed)</span>{% endif %}</dd>
+        <dt>Source files</dt><dd>{{ source_files | length }} file{{ "" if source_files | length == 1 else "s" }} &middot; {{ "merge into one deck" if job.merge_files else "separate converted files" }}</dd>
+        <dt>Planned deck name</dt><dd>{{ deck_name or job.requested_deck_name or "—" }}</dd>
+      </dl>
+      {% if reprocess_needed %}
+        <div role="alert" class="warning">
+          Inputs changed since processing; preview and diff are stale.
+          <a href="/jobs/{{ job.id }}/upload">Open Upload Files</a> and click <strong>Reprocess deck</strong>.
         </div>
-        <label class="check">
-          <input type="checkbox" name="confirm_billing_cycle" value="1" {% if form_confirm %}checked{% endif %}>
-          Confirm billing cycle {{ form_billing_cycle or "" }}
-        </label>
-        <label class="check">
-          <input type="checkbox" name="merge_files" value="1" {% if form_merge %}checked{% endif %}>
-          Merge all source files into one converted deck
-        </label>
-        <div><button type="submit" class="button secondary">Save details</button></div>
-      </form>
-      <p class="muted helper-text left">Saving details never approves the deck. If inputs change, preview and diff become stale and you must click Reprocess deck.</p>
-      {% if editable and files %}<p class="settings-meta"><a class="text-link" href="/jobs/{{ job.id }}/mapping">Open column mapping</a></p>{% endif %}
-    </details>
+      {% endif %}
+    </section>
 
     <section class="card findings-card" id="validation-findings">
       <div class="card-head">
@@ -106,7 +95,7 @@
                   <a href="/jobs/{{ job.id }}/preview">Open Preview</a>
                 {% endif %}
                 {% if 'Inputs changed' in blocker or 'billing' in blocker or 'trunk' in blocker or 'effective date' in blocker %}
-                  <a href="/jobs/{{ job.id }}/understood">Open Inputs</a>
+                  <a href="/jobs/{{ job.id }}/upload">Open Inputs</a>
                 {% endif %}
               </li>
             {% endfor %}

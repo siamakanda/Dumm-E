@@ -423,20 +423,20 @@ def test_remove_one_source_file_from_a_task(client):
     assert len(originals) == 2
     first = originals[0]
     assert job_runner.process_job(job_id) == "ready_for_review"
-    page = client.get(f"/jobs/{job_id}/understood").text
+    page = client.get(f"/jobs/{job_id}/upload").text
     assert "Remove file" in page
     removed = client.post(
         f"/jobs/{job_id}/files/{first['id']}/remove",
         data={"csrf_token": _token(page)})
     assert removed.status_code == 303
-    assert removed.headers["location"] == f"/jobs/{job_id}/understood?notice=file_removed"
+    assert removed.headers["location"] == f"/jobs/{job_id}/upload?notice=file_removed"
     remaining = [f for f in jobs.list_files(job_id) if f["role"] == "original"]
     assert len(remaining) == 1
     assert not pathlib.Path(first["path"]).exists()
 
     last = client.post(
         f"/jobs/{job_id}/files/{remaining[0]['id']}/remove",
-        data={"csrf_token": _token(client.get(f"/jobs/{job_id}/understood").text)})
+        data={"csrf_token": _token(client.get(f"/jobs/{job_id}/upload").text)})
     assert last.status_code == 400
     assert "Cannot remove the last source file" in last.text
 

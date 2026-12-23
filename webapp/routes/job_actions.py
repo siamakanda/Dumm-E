@@ -31,6 +31,8 @@ from webapp.routes.job_context import (
 
 router = APIRouter()
 
+@router.post("/jobs/{job_id}/upload", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
 @router.post("/jobs/{job_id}/understood", response_class=HTMLResponse,
              dependencies=[Depends(csrf_protect)])
 def job_understood_save(
@@ -140,7 +142,7 @@ def job_understood_save(
                        from_status=current, to_status=current, conn=conn)
     finally:
         conn.close()
-    suffix = "/review" if str(next or "").strip().lower() == "review" else "/understood"
+    suffix = "/review" if str(next or "").strip().lower() == "review" else "/upload"
     return _job_redirect(job_id, suffix=suffix, notice=notice)
 
 
@@ -156,7 +158,7 @@ def job_process(request: Request, job_id: int) -> HTMLResponse:
         reprocess = _is_reprocess_needed(job, files)
         if current == "ready_for_review":
             if not reprocess:
-                return _job_redirect(job_id, suffix="/understood",
+                return _job_redirect(job_id, suffix="/upload",
                                      notice="inputs_nothing_to_process")
         elif current not in ("draft", "needs_input"):
             raise HTTPException(
@@ -185,7 +187,7 @@ def job_process(request: Request, job_id: int) -> HTMLResponse:
     finally:
         conn.close()
     notice = "reprocess_started" if action == "reprocess" else "processing_started"
-    return _job_redirect(job_id, suffix="/understood", notice=notice)
+    return _job_redirect(job_id, suffix="/review", notice=notice)
 
 
 @router.post("/jobs/{job_id}/discard", response_class=HTMLResponse,
@@ -215,7 +217,7 @@ def job_discard(request: Request, job_id: int,
                     request, job_id,
                     errors=["Tick the confirmation box to discard this task."],
                     status_code=400)
-            return _job_redirect(job_id, suffix="/schedule", notice="discard_requested")
+            return _job_redirect(job_id, suffix="/activate", notice="discard_requested")
         progress = jobs.get_job_progress(job_id, conn=conn) or {}
         diff_progress = jobs.get_diff_progress(job_id, conn=conn) or {}
         active_commands = [row for row in commands.active_for_job(job_id, conn=conn)]
@@ -268,7 +270,7 @@ def job_discard(request: Request, job_id: int,
                 target_id=job_id, job_id=job_id, from_status=status,
                 to_status=target_status, deck_id=job.get("switch_deck_id"))
             conn.commit()
-            return _job_redirect(job_id, suffix="/schedule", notice="discard_requested")
+            return _job_redirect(job_id, suffix="/activate", notice="discard_requested")
         files = jobs.list_files(job_id, conn=conn)
         deleted_files = jobs.delete_job_rows(job_id, conn=conn)
         removed = uploads.cleanup_archived_files([item.get("path") for item in deleted_files])
@@ -335,7 +337,7 @@ def job_file_remove(request: Request, job_id: int, file_id: int) -> HTMLResponse
             original_name=target.get("original_name"), from_status=job["status"])
     finally:
         conn.close()
-    return _job_redirect(job_id, suffix="/understood", notice="file_removed")
+    return _job_redirect(job_id, suffix="/upload", notice="file_removed")
 
 
 @router.post("/jobs/{job_id}/approve", response_class=HTMLResponse,
@@ -642,7 +644,57 @@ def job_schedule(request: Request, job_id: int, activate_date: str = Form(""),
     finally:
         conn.close()
     notice = "activation_rescheduled" if activation_failed else "scheduled"
-    return _job_redirect(job_id, suffix="/schedule", notice=notice)
+    return _job_redirect(job_id, suffix="/activate", notice=notice)
+
+
+@router.post("/jobs/{job_id}/activate-now", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+def job_activate_now(request: Request, job_id: int,
+                     replace_existing: str = Form("")) -> HTMLResponse:
+    """Queue activation immediately for an uploaded, verified deck."""
+    user = request.session.get("user") or "operator"
+    replace = str(replace_existing or "").strip().lower() in ("1", "on", "true", "yes")
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if job["status"] != "uploaded":
+            raise HTTPException(
+                status_code=409,
+                detail=f"job is {job['status']} and cannot be activated immediately")
+        trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
+                 if job.get("trunk_id") is not None else None)
+        if job.get("switch_deck_id") is None or trunk is None:
+            raise HTTPException(status_code=409,
+                                detail="job has no uploaded deck/trunk to activate")
+        now_moment = dt.datetime.now(dt.timezone.utc)
+        run_at = now_moment.strftime(config.UTC_FORMAT)
+        deck_name = (job.get("requested_deck_name")
+                     or approvals.deck_name_for(job, trunk) or "")
+        try:
+            assignment_id, cancelled = assignments.schedule_job(
+                job_id=job_id, deck_id=int(job["switch_deck_id"]),
+                deck_name=deck_name, trunk_id=int(trunk["id"]),
+                trunk_name=trunk["name"], run_at=run_at, replace=replace,
+                now=run_at)
+        except ValueError as exc:
+            return _render_schedule_page(
+                request, job_id, errors=[str(exc)], status_code=400,
+                values={"replace_existing": replace})
+        for row in cancelled:
+            old_job_id = row.get("job_id")
+            if old_job_id and int(old_job_id) != job_id:
+                old = jobs.get_job(int(old_job_id), conn=conn)
+                if old and old["status"] == "scheduled":
+                    jobs.transition(int(old_job_id), "uploaded",
+                                    action="schedule_replaced", actor=user,
+                                    details={"replaced_by_job": job_id}, conn=conn)
+        jobs.transition(
+            job_id, "scheduled", action="activate_now", actor=user,
+            details={"assignment_id": assignment_id, "run_at": run_at},
+            conn=conn)
+    finally:
+        conn.close()
+    return _job_redirect(job_id, suffix="/activate", notice="activation_now_queued")
 
 
 @router.post("/jobs/{job_id}/schedule/cancel",
@@ -670,7 +722,7 @@ def job_schedule_cancel(request: Request, job_id: int) -> RedirectResponse:
                         details={"assignment_id": int(target["id"])}, conn=conn)
     finally:
         conn.close()
-    return _job_redirect(job_id, suffix="/schedule", notice="schedule_cancelled")
+    return _job_redirect(job_id, suffix="/activate", notice="schedule_cancelled")
 
 
 @router.post("/jobs/{job_id}/rollback", response_class=HTMLResponse,
@@ -774,7 +826,7 @@ def job_retry(request: Request, job_id: int) -> RedirectResponse:
         jobs.transition(job_id, "received", action="retry", actor=user, conn=conn)
     finally:
         conn.close()
-    return _job_redirect(job_id, suffix="/understood", notice="retry_queued")
+    return _job_redirect(job_id, suffix="/review", notice="retry_queued")
 
 @router.post("/jobs/{job_id}/archive", dependencies=[Depends(csrf_protect)])
 def job_archive(request: Request, job_id: int) -> RedirectResponse:

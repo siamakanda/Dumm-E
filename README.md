@@ -5,8 +5,8 @@ validates them, uploads them as a rate deck on the switch portal, and optionally
 performs trunk activation. A small FastAPI/HTMX dashboard adds review, approval, activation,
 rollback, learning and audit workflows for a team of 2–3 **Admin** and **Operator** users.
 
-**Core flow:** upload file(s) → review inputs → map columns → review rate diff and schedule →
-publish and activate → verify by reading the trunk back.
+**Core flow:** upload files → review the converted deck and rate diff → publish and verify →
+activate now or on schedule → verify by reading the trunk back.
 
 The portal is live billing infrastructure. A run stops before writing anything when conversion
 fails validation, never creates a second deck with an existing name, and never activates a deck
@@ -86,13 +86,17 @@ Normal workflow:
 
 1. **Upload a Deck** — choose trunk, optional billing cycle and effective date; upload starts
    processing once. Later input edits require explicit Reprocess.
-2. **Inputs / Mapping / Review & schedule** — correct inputs, map columns, inspect the rate diff,
-   validation findings and warnings, then choose publish-only, scheduled activation or immediate
-   publish-and-activate.
-3. **Publish & activate** — the worker creates and uploads the deck, verifies the imported row
-   count, schedules or activates the trunk, and reads the trunk back. Failed tasks offer explicit
-   Retry publish / Reschedule actions without redoing conversion.
-4. **Rollback** — restores the trunk's previous deck. The rolled-back deck is deleted only when
+2. **Upload Files** (`/jobs/{id}/upload`) — the single place to view files and edit trunk,
+   effective date, billing cycle, merge setting and column mapping. Start/reprocess processing
+   here; later stages show inputs read-only.
+3. **Review Deck** (`/jobs/{id}/review`) — validation findings, rate diff, warnings and
+   **Approve & Publish**. Preview, full diff, mapping, files and history are reference tabs
+   inside this step.
+4. **Activate** (`/jobs/{id}/activate`) — publishing progress and verification after approval,
+   Retry publish on failure, then **Activate now** or schedule a UTC date/time. Also shows the
+   current schedule with change/cancel, live deck and rollback, or reschedule after an activation
+   failure.
+5. **Rollback** — restores the trunk's previous deck. The rolled-back deck is deleted only when
    Dumm-E created it and no trunk still references it.
 
 Deleting a local-only task never touches the switch. Discarding an uploaded or scheduled task

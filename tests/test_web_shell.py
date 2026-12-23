@@ -281,16 +281,40 @@ def test_bad_csrf_renders_a_403_error_page(client):
     assert "CSRF validation failed" in response.text
 
 
-def test_topbar_uses_styled_account_button_and_renamed_nav(client):
+def test_topbar_shows_utc_clock_and_explicit_sign_out(client):
     _login(client)
 
     html = client.get("/dashboard").text
 
-    assert 'class="account-button"' in html
-    assert 'class="account-user">admin</span>' in html
+    assert 'id="utc-clock"' in html
+    assert 'data-server-epoch-ms="' in html
+    assert re.search(r"\d{2} [A-Z][a-z]{2} \d{4} · \d{2}:\d{2}:\d{2} UTC", html)
+    assert "Times in UTC" not in html
+    assert 'class="account-identity"' in html
+    assert '@admin &middot; Admin' in html
+    assert 'class="button secondary sign-out-button"' in html
+    assert ">Sign out</span>" in html
+    assert 'aria-label="Sign out admin"' in html
+    assert 'class="account-button"' not in html
+    assert "account-chevron" not in html
     assert 'href="/dashboard"' in html and '>Dashboard</span>' in html
     assert 'href="/upload"' in html and '>Upload a Deck</span>' in html
     assert '>Queue</span>' not in html and '>Upload</span>' not in html
+
+
+def test_upload_page_allows_adding_files_across_selections(client):
+    _login(client)
+
+    html = client.get("/upload").text
+    assert 'id="files" name="files" type="file" multiple' in html
+    assert ">Add files</span>" in html
+    assert "You can add more files in another selection" in html
+    root = pathlib.Path(__file__).parent.parent
+    js = (root / "webapp/static/app.js").read_text(encoding="utf-8")
+    assert "upload-files-changed" in js
+    assert "supportsAssignment" in js and "selected.push(file)" in js
+    assert "input.files = transfer.files" in js
+    assert 'id="utc-clock"' in js or "getElementById(\"utc-clock\")" in js
 
 
 def test_login_throttle_tracks_x_real_ip_when_the_proxy_sets_it(app, monkeypatch):

@@ -4,15 +4,13 @@
 {% block topbar_breadcrumb %}Dashboard <span class="crumb-sep" aria-hidden="true">›</span> <span>Task workspace</span>{% endblock %}
 {% block content %}
 {% set task_title = job.requested_deck_name or deck_name or ("Task #" ~ job.id) %}
-{% set on_inputs = active_tab == 'understood' %}
-{% set on_review = active_tab in ('review', 'mapping') %}
-{% set on_schedule = active_tab in ('schedule', 'rollback') %}
+{% set reference_tabs = ('review', 'preview', 'diff', 'files', 'history', 'mapping') %}
+{% set on_upload = active_tab in ('upload', 'understood') %}
+{% set on_review = active_tab in reference_tabs %}
+{% set on_activate = active_tab in ('activate', 'schedule', 'rollback', 'publish') %}
 {% set upload_done = job.status not in ('draft', 'needs_input') or job.converted_row_count %}
 {% set review_done = job.status in ('approved', 'uploaded', 'scheduled', 'active', 'rolled_back') or job.approved_at %}
-{% set publish_done = job.switch_deck_id is not none and job.status in ('uploaded', 'scheduled', 'active', 'rolled_back') %}
 {% set activate_done = job.status in ('active', 'rolled_back') %}
-{% set on_publish = on_schedule and job.status == 'approved' %}
-{% set on_activate = on_schedule and job.status != 'approved' %}
 <section class="task-shell">
   <header class="task-header">
     <div class="task-header-main">
@@ -53,21 +51,17 @@
   <nav class="breadcrumb" aria-label="Task workflow">
     <span class="sr-only">Task #{{ job.id }} · <a href="/dashboard">Dashboard</a> ·</span>
     <ol>
-      <li class="task-step {% if on_inputs %}is-current{% endif %} {% if upload_done %}is-done{% endif %}">
-        <span class="step-number" aria-hidden="true">{{ "✓" if upload_done and not on_inputs else "01" }}</span>
-        <a href="/jobs/{{ job.id }}/understood" {% if on_inputs %}aria-current="page"{% endif %}>Upload</a>
+      <li class="task-step {% if on_upload %}is-current{% endif %} {% if upload_done %}is-done{% endif %}">
+        <span class="step-number" aria-hidden="true">{{ "✓" if upload_done and not on_upload else "01" }}</span>
+        <a href="/jobs/{{ job.id }}/upload" {% if on_upload %}aria-current="page"{% endif %}>Upload Files</a>
       </li>
       <li class="task-step {% if on_review %}is-current{% endif %} {% if review_done %}is-done{% endif %}">
         <span class="step-number" aria-hidden="true">{{ "✓" if review_done and not on_review else "02" }}</span>
-        <a href="/jobs/{{ job.id }}/review" {% if on_review %}aria-current="page"{% endif %}>Review</a>
-      </li>
-      <li class="task-step {% if on_publish %}is-current{% endif %} {% if publish_done %}is-done{% endif %}">
-        <span class="step-number" aria-hidden="true">{{ "✓" if publish_done and not on_publish else "03" }}</span>
-        <a href="/jobs/{{ job.id }}/schedule" {% if on_publish %}aria-current="page"{% endif %}>Publish</a>
+        <a href="/jobs/{{ job.id }}/review" {% if on_review and active_tab == 'review' %}aria-current="page"{% endif %}>Review Deck</a>
       </li>
       <li class="task-step {% if on_activate %}is-current{% endif %} {% if activate_done %}is-done{% endif %}">
-        <span class="step-number" aria-hidden="true">{{ "✓" if activate_done and not on_activate else "04" }}</span>
-        <a href="/jobs/{{ job.id }}/schedule" {% if on_activate %}aria-current="page"{% endif %}>Activate</a>
+        <span class="step-number" aria-hidden="true">{{ "✓" if activate_done and not on_activate else "03" }}</span>
+        <a href="/jobs/{{ job.id }}/activate" {% if on_activate and active_tab == 'activate' %}aria-current="page"{% endif %}>Activate</a>
       </li>
     </ol>
   </nav>
@@ -82,51 +76,25 @@
     <div role="status" class="notice">{{ notice }}</div>
   {% endif %}
 
-  {% if active_tab == 'review' %}
-    {% if polling or conversion_pending or diff_pending or job.failure_reason %}
-      {% include "jobs/_status.html" %}
-    {% endif %}
-  {% else %}
+  {% if job.status == 'failed' and job.failure_stage == 'activation' and job.failure_reason %}
+    <div role="alert" class="callout error">
+      <span class="callout-icon" aria-hidden="true">✕</span>
+      <div><strong>Activation failed</strong><p>{{ job.failure_reason }}</p></div>
+    </div>
+  {% endif %}
+
+  {% if conversion_pending or diff_pending or job.status == 'approved' %}
     {% include "jobs/_status.html" %}
-    {% include "jobs/_next_task.html" %}
   {% endif %}
 
   {% if job.status in ('failed', 'rolled_back') and learning_review %}
     {% include "jobs/_learning_review.html" %}
   {% endif %}
 
-  <nav class="tabs secondary-tabs" aria-label="Task references">
-    <a href="/jobs/{{ job.id }}/preview" {% if active_tab == 'preview' %}aria-current="page"{% endif %}>Preview</a>
-    <a href="/jobs/{{ job.id }}/diff" {% if active_tab == 'diff' %}aria-current="page"{% endif %}>Diff</a>
-    <a href="/jobs/{{ job.id }}/files" {% if active_tab == 'files' %}aria-current="page"{% endif %}>Files</a>
-    <a href="/jobs/{{ job.id }}/history" {% if active_tab == 'history' %}aria-current="page"{% endif %}>History</a>
-  </nav>
+  {% if on_review %}
+    {% include "jobs/_review_tabs.html" %}
+  {% endif %}
 
   {% block tab_content %}{% endblock %}
-
-  <details class="card" id="job-facts">
-    <summary>Job details (trunk, dates, deck)</summary>
-    <dl class="facts">
-      <dt>Created</dt><dd>{{ job.created_at | utc }}</dd>
-      <dt>Source</dt><dd>{{ job.source }}</dd>
-      <dt>Trunk</dt>
-      <dd>
-        {% if trunk %}
-          {{ trunk.name }}{% if trunk.carrier_name %} ({{ trunk.carrier_name }}){% endif %}
-        {% else %}
-          {{ job.trunk_id or "—" }}
-        {% endif %}
-      </dd>
-      <dt>Effective date</dt><dd>{{ job.effective_date or "Not provided" }}</dd>
-      <dt>Billing cycle</dt>
-      <dd>
-        {{ job.billing_cycle or "—" }}
-        {% if job.billing_cycle and not job.billing_cycle_confirmed %}
-          <span class="muted">(not confirmed)</span>
-        {% endif %}
-      </dd>
-      <dt>Deck name</dt><dd>{{ job.requested_deck_name or "—" }}</dd>
-    </dl>
-  </details>
 </section>
 {% endblock %}
