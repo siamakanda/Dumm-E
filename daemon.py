@@ -12,6 +12,8 @@ import signal
 import threading
 import time
 
+import requests
+
 import admin_audit
 import assignments
 import commands
@@ -671,6 +673,27 @@ def _assignment_for_job(job: dict) -> int | None:
     return int(max(candidates, key=lambda row: row["id"])["id"])
 
 
+def ping_healthcheck(url: str | None = None, *, timeout: int | None = None) -> bool:
+    """Send one best-effort GET to the external heartbeat URL; never raises."""
+    target = str(url if url is not None else config.HEALTHCHECK_PING_URL or "").strip()
+    if not target:
+        return False
+    try:
+        response = requests.get(
+            target, timeout=timeout if timeout is not None else config.HEALTHCHECK_TIMEOUT_SECONDS)
+        return 200 <= int(response.status_code) < 400
+    except Exception:  # noqa: BLE001 - external monitoring must never affect worker work
+        return False
+
+
+def _healthcheck_loop(url: str, interval: float, timeout: int,
+                      stop_event: threading.Event) -> None:
+    while not stop_event.is_set():
+        ping_healthcheck(url, timeout=timeout)
+        if stop_event.wait(max(1.0, float(interval))):
+            return
+
+
 def run_forever(*, interval: int | None = None, portal_factory=Portal,
                 stop=None, now_fn=None) -> int:
     """Tick until ``stop`` is set (default: SIGTERM/SIGINT). Logs only activity and errors."""
@@ -686,6 +709,14 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
     dispatcher = DiffDispatcher(portal_factory=diff_session)
     conversion_manager = ConversionDispatcher()
     notification_dispatcher = NotificationDispatcher() if notify.enabled() else None
+    healthcheck_thread = None
+    if str(config.HEALTHCHECK_PING_URL or "").strip():
+        healthcheck_thread = threading.Thread(
+            target=_healthcheck_loop,
+            args=(config.HEALTHCHECK_PING_URL, config.HEALTHCHECK_INTERVAL_SECONDS,
+                  config.HEALTHCHECK_TIMEOUT_SECONDS, stop_event),
+            name="dumm-e-healthcheck", daemon=True)
+        healthcheck_thread.start()
     cleanup_stale_worker_state()
     try:
         while not stop_event.is_set():
@@ -712,6 +743,8 @@ def run_forever(*, interval: int | None = None, portal_factory=Portal,
             if stop_event.wait(seconds):
                 break
     finally:
+        if healthcheck_thread is not None and hasattr(stop_event, "set"):
+            stop_event.set()
         dispatcher.close()
         conversion_manager.close()
         if notification_dispatcher is not None:

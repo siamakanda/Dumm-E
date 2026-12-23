@@ -105,6 +105,13 @@ WORKER_TICK_SECONDS = int(os.getenv("WORKER_TICK_SECONDS", "15"))
 HEARTBEAT_OK_SECONDS = int(os.getenv("HEARTBEAT_OK_SECONDS", "120"))
 HEARTBEAT_WARN_SECONDS = int(os.getenv("HEARTBEAT_WARN_SECONDS", "300"))
 
+# External heartbeat monitor (optional): the worker pings this URL every interval. Use a
+# Healthchecks.io-style check URL; the external service alerts when pings stop. Leave empty
+# to disable. Point an external uptime monitor at /healthz as well if desired.
+HEALTHCHECK_PING_URL = os.getenv("HEALTHCHECK_PING_URL", "").strip()
+HEALTHCHECK_INTERVAL_SECONDS = int(os.getenv("HEALTHCHECK_INTERVAL_SECONDS", "60"))
+HEALTHCHECK_TIMEOUT_SECONDS = int(os.getenv("HEALTHCHECK_TIMEOUT_SECONDS", "5"))
+
 # ---- portal API contract health (canary + fail-safe gate) ----------------
 PORTAL_HEALTH_ENABLED = os.getenv("PORTAL_HEALTH_ENABLED", "1").strip().lower() not in (
     "0", "false", "no", "off")

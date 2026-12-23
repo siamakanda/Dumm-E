@@ -246,7 +246,7 @@ def create_app() -> FastAPI:
     static_dir = BASE_DIR / "static"
     try:
         static_stamp = max(int((static_dir / name).stat().st_mtime)
-                           for name in ("app.css", "app.js"))
+                           for name in ("app.css", "app.js", "htmx.min.js"))
         asset_version = f"{ui.APP_VERSION}-{static_stamp}"
     except OSError:
         asset_version = ui.APP_VERSION

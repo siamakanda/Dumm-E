@@ -78,6 +78,9 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "NOTIFY_STALE_SENDING_SECONDS", 300)
     monkeypatch.setattr(config, "NOTIFY_DISPATCH_INTERVAL_SECONDS", 15)
     monkeypatch.setattr(config, "NOTIFY_RETENTION_DAYS", 30)
+    monkeypatch.setattr(config, "HEALTHCHECK_PING_URL", "")
+    monkeypatch.setattr(config, "HEALTHCHECK_INTERVAL_SECONDS", 60)
+    monkeypatch.setattr(config, "HEALTHCHECK_TIMEOUT_SECONDS", 5)
     monkeypatch.setattr(config, "WEB_PORT", 0)          # never probe the live web port in tests
     # Keep pagination pacing off in unit tests; export is tested explicitly.
     monkeypatch.setattr(config, "RATES_MIN_INTERVAL_SECONDS", 0.0)

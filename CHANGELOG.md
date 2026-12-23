@@ -41,7 +41,9 @@
   remain, finished-task archive files age out after 14 days (task metadata stays), archived tasks
   can be cleaned after 30 days with `--cleanup-archived-tasks`, the default local backup count is 3,
   runtime and development dependencies are split, and README release history/API notes moved to
-  `CHANGELOG.md` and `docs/portal-api.md`.
+  `CHANGELOG.md` and `docs/portal-api.md`. Added `requirements.lock` for the production Python 3.14
+  closure, Dependabot for pip/GitHub Actions, gzip/static caching and HTTP/2 in the nginx vhost,
+  and an optional external `HEALTHCHECK_PING_URL` heartbeat from the worker.
 
 ### 3.14.1 — 2026-12-21
 

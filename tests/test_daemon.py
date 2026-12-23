@@ -655,3 +655,26 @@ def test_run_forever_survives_a_raising_tick(monkeypatch, capsys):
     assert daemon.run_forever(interval=0, stop=Stop()) == 0
     assert len(calls) == 2
     assert "boom" in capsys.readouterr().out
+
+
+def test_external_healthcheck_ping_is_best_effort(monkeypatch):
+    calls = []
+
+    class Response:
+        status_code = 200
+
+    def fake_get(url, timeout=None):
+        calls.append((url, timeout))
+        return Response()
+
+    monkeypatch.setattr(daemon.requests, "get", fake_get)
+
+    assert daemon.ping_healthcheck("https://monitor.example/ping", timeout=3) is True
+    assert calls == [("https://monitor.example/ping", 3)]
+
+    def boom(_url, timeout=None):
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(daemon.requests, "get", boom)
+    assert daemon.ping_healthcheck("https://monitor.example/ping") is False
+    assert daemon.ping_healthcheck("") is False

@@ -24,8 +24,8 @@ Production install:
 cd /opt/dumm-e
 python3 -m venv .venv
 . .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env            # fill in portal credentials and dashboard secrets
+pip install -r requirements.lock      # production Python 3.14, fully pinned closure
+cp .env.example .env                 # fill in portal credentials and dashboard secrets
 ```
 
 Development and tests:
@@ -36,9 +36,12 @@ python -m pytest -q
 ruff check .
 ```
 
-`requirements.txt` contains runtime packages only. `requirements-dev.txt` adds pytest, ruff and
-httpx for the offline test suite. The suite never contacts the live portal; `tests/conftest.py`
-redirects persistent paths to a temporary directory.
+`requirements.txt` contains direct runtime packages with exact pins for the supported Python
+versions. `requirements.lock` is the fully pinned production dependency closure for Python 3.14;
+refresh it whenever `requirements.txt` or the production Python version changes.
+`requirements-dev.txt` adds pytest, ruff and httpx for the offline test suite. The suite never
+contacts the live portal; `tests/conftest.py` redirects persistent paths to a temporary directory.
+Dependabot checks pip and GitHub Actions updates weekly/monthly.
 
 ## Configuration
 
@@ -50,6 +53,8 @@ redirects persistent paths to a temporary directory.
 | `WEB_SECRET_KEY` | random session-signing secret; required by the web app |
 | `WEB_USERNAME`, `WEB_PASSWORD_HASH` | initial Admin seed while the `users` table is empty |
 | `WEB_HOST`, `WEB_PORT`, `WEB_COOKIE_SECURE` | dashboard listener and cookie policy |
+| `HEALTHCHECK_PING_URL` | optional external heartbeat monitor URL (e.g. Healthchecks.io) pinged by the worker |
+| `HEALTHCHECK_INTERVAL_SECONDS` | heartbeat ping cadence (default 60) |
 | `MAX_UPLOAD_MB` | upload size cap (default 50 MB) |
 | `DIFF_DETAIL_RETENTION_DAYS` | age out per-prefix diff rows for finished tasks (default 3; summary kept) |
 | `BACKUP_KEEP` | SQLite snapshots retained (default 3) |
@@ -173,8 +178,14 @@ Worker health has two layers:
 - **Portal contract health** — an authenticated read-only canary checks the portal API on startup,
   on an interval and before scheduled activations. Definitive contract failures pause mutating
   worker operations, show a dashboard banner and send transition-only email alerts. Recovery is
-  reported when checks pass again. Use an external uptime monitor for the dashboard itself, since
-  a dead worker cannot send its own alert.
+  reported when checks pass again.
+
+External monitoring is deliberately separate, since a dead worker cannot send its own alert:
+
+- Point an external HTTPS uptime check at `/healthz` (public, returns `{"status":"ok"}`).
+- Or set `HEALTHCHECK_PING_URL` to a Healthchecks.io-style heartbeat URL; the worker pings it
+  from a background thread every `HEALTHCHECK_INTERVAL_SECONDS` and the provider alerts when
+  pings stop. Pings are best-effort and never block worker ticks.
 
 ## Data, retention and backups
 
