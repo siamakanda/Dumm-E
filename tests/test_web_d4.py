@@ -156,8 +156,10 @@ def test_approve_panel_hidden_when_not_ready(client):
     _login(client)
 
     html = client.get(f"/jobs/{job_id}/review").text
-    assert "review-unavailable" in html
+    # Completed tasks keep a read-only Review Deck view, without the approval form.
+    assert "Deck inputs" in html and "review-unavailable" not in html
     assert 'name="deck_type"' not in html
+    assert 'id="approve"' not in html
 
     shell = client.get(f"/jobs/{job_id}").text
     assert 'name="deck_type"' not in shell

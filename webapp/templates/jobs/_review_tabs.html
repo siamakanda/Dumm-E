@@ -1,8 +1,12 @@
 <nav class="tabs secondary-tabs task-reference-tabs" aria-label="Review Deck views">
   <a href="/jobs/{{ job.id }}/review" {% if active_tab == 'review' %}aria-current="page"{% endif %}>Review</a>
-  <a href="/jobs/{{ job.id }}/preview" {% if active_tab == 'preview' %}aria-current="page"{% endif %}>Preview</a>
-  <a href="/jobs/{{ job.id }}/diff" {% if active_tab == 'diff' %}aria-current="page"{% endif %}>Full diff</a>
-  <a href="/jobs/{{ job.id }}/mapping" {% if active_tab == 'mapping' %}aria-current="page"{% endif %}>Mapping</a>
+  {% if has_converted %}
+    <a href="/jobs/{{ job.id }}/graph" {% if active_tab == 'graph' %}aria-current="page"{% endif %}>Rate graph</a>
+    <a href="/jobs/{{ job.id }}/preview" {% if active_tab == 'preview' %}aria-current="page"{% endif %}>Preview</a>
+  {% endif %}
+  {% if show_mapping or active_tab == 'mapping' %}
+    <a href="/jobs/{{ job.id }}/mapping" {% if active_tab == 'mapping' %}aria-current="page"{% endif %}>Mapping</a>
+  {% endif %}
   <a href="/jobs/{{ job.id }}/files" {% if active_tab == 'files' %}aria-current="page"{% endif %}>Files</a>
   <a href="/jobs/{{ job.id }}/history" {% if active_tab == 'history' %}aria-current="page"{% endif %}>History</a>
 </nav>

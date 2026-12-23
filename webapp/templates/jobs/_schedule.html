@@ -1,9 +1,12 @@
 <section class="card schedule-task-card" id="schedule">
   <div class="card-head">
     <div>
-      <div class="eyebrow">Activation</div>
-      <h2>{{ "Scheduled activation" if job.status == 'scheduled' else "Schedule activation" }}</h2>
-      <p class="card-sub">The deck is published and verified. The live trunk will switch at the time below.</p>
+      <div class="eyebrow">Step 2 &middot; Activate</div>
+      <h2>{{ "Scheduled activation" if job.status == 'scheduled' else "Reschedule activation" }}</h2>
+      <p class="card-sub">
+        {% if job.status == 'scheduled' %}The deck is published and verified. The trunk switches at the scheduled UTC time below. This page updates automatically once the worker activates it.
+        {% else %}The deck is already published and verified. Choose a new UTC activation time without republishing.{% endif %}
+      </p>
     </div>
     <span class="muted small-note">All times are UTC. Current UTC: {{ now_utc }}</span>
   </div>
@@ -24,29 +27,6 @@
       </form>
     {% endif %}
   {% endif %}
-
-  <div class="deck-compare">
-    <div class="deck-compare-box current">
-      <span class="diagnostic-label">Current trunk deck</span>
-      <strong>{{ ("#" ~ trunk.active_deck_id) if trunk and trunk.active_deck_id else "None" }}</strong>
-      <span class="muted">Previously assigned deck (last synced)</span>
-    </div>
-    <span class="deck-arrow" aria-hidden="true">→</span>
-    <div class="deck-compare-box scheduled">
-      <span class="diagnostic-label">Scheduled deck</span>
-      <strong>{{ job.requested_deck_name or "—" }} (#{{ job.switch_deck_id }})</strong>
-      <span class="muted">Trunk: {{ trunk.name if trunk else job.trunk_id }} · Published and verified</span>
-    </div>
-  </div>
-
-  <p class="muted small-note">
-    Deck: <strong>{{ job.requested_deck_name or "—" }}</strong>
-    (#{{ job.switch_deck_id }}) &mdash; Trunk:
-    <strong>{{ trunk.name if trunk else job.trunk_id }}</strong><br>
-    Previously assigned deck (last synced):
-    <strong>{{ ("#" ~ trunk.active_deck_id) if trunk and trunk.active_deck_id else "none" }}</strong>.
-    The worker records the real previous deck at activation time for rollback.
-  </p>
 
   {% if pending_for_trunk %}
     <div role="alert" class="callout warning">
@@ -70,7 +50,7 @@
          hx-trigger="change, keyup changed delay:400ms"
          hx-target="#schedule-echo" hx-include="#activate_date, #activate_time">
       <div class="field-group">
-        <label for="activate_date">Date (UTC)</label>
+        <label for="activate_date">{{ "New activation date (UTC)" if job.status == 'scheduled' else "Activation date (UTC)" }}</label>
         <input id="activate_date" name="activate_date" value="{{ form_schedule_date }}"
                placeholder="YYYY-MM-DD" required>
       </div>
@@ -87,9 +67,8 @@
                {% if form_replace %}checked{% endif %}> Replace existing schedule
       </label>
     {% endif %}
-    <button type="submit" class="button primary">{{ "Change Schedule" if job.status == 'scheduled' and job_assignment else ("Reschedule activation" if job.status == 'failed' else "Schedule activation") }}</button>
+    <div class="form-actions">
+      <button type="submit" class="button primary">{{ "Change Schedule" if job.status == 'scheduled' and job_assignment else "Reschedule activation" }}</button>
+    </div>
   </form>
-  {% if job.status == 'scheduled' and job_assignment and job_assignment.status == 'pending' %}
-    <!-- Cancel schedule is also available as the secondary button above. -->
-  {% endif %}
 </section>

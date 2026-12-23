@@ -6,12 +6,12 @@
       <p>Approval is blocked:</p>
       <ul>
         {% for blocker in approve_blockers %}
-          <li>{{ blocker }}{% if blocker.startswith('Rate diff') %} <a href="/jobs/{{ job.id }}/diff">Open Diff</a>{% endif %}</li>
+          <li>{{ blocker }}{% if blocker.startswith('Rate diff') %} <a href="/jobs/{{ job.id }}/review#review-diff">Open Diff</a>{% endif %}</li>
         {% endfor %}
       </ul>
       <p class="muted">
         Next step: open <a href="/jobs/{{ job.id }}/upload">Upload Files</a> to fix inputs or
-        confirm the billing cycle, or use <a href="/jobs/{{ job.id }}/diff">Diff</a> to retry/review.
+        confirm the billing cycle, or use <a href="/jobs/{{ job.id }}/review#review-diff">Diff</a> to retry/review.
       </p>
     </div>
   {% endif %}

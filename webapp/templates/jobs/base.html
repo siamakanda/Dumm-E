@@ -4,11 +4,11 @@
 {% block topbar_breadcrumb %}Dashboard <span class="crumb-sep" aria-hidden="true">›</span> <span>Task workspace</span>{% endblock %}
 {% block content %}
 {% set task_title = job.requested_deck_name or deck_name or ("Task #" ~ job.id) %}
-{% set reference_tabs = ('review', 'preview', 'diff', 'files', 'history', 'mapping') %}
+{% set reference_tabs = ('review', 'graph', 'preview', 'files', 'history', 'mapping') %}
 {% set on_upload = active_tab in ('upload', 'understood') %}
 {% set on_review = active_tab in reference_tabs %}
+{% set on_review_step = on_review or on_upload %}
 {% set on_activate = active_tab in ('activate', 'schedule', 'rollback', 'publish') %}
-{% set upload_done = job.status not in ('draft', 'needs_input') or job.converted_row_count %}
 {% set review_done = job.status in ('approved', 'uploaded', 'scheduled', 'active', 'rolled_back') or job.approved_at %}
 {% set activate_done = job.status in ('active', 'rolled_back') %}
 <section class="task-shell">
@@ -51,16 +51,12 @@
   <nav class="breadcrumb" aria-label="Task workflow">
     <span class="sr-only">Task #{{ job.id }} · <a href="/dashboard">Dashboard</a> ·</span>
     <ol>
-      <li class="task-step {% if on_upload %}is-current{% endif %} {% if upload_done %}is-done{% endif %}">
-        <span class="step-number" aria-hidden="true">{{ "✓" if upload_done and not on_upload else "01" }}</span>
-        <a href="/jobs/{{ job.id }}/upload" {% if on_upload %}aria-current="page"{% endif %}>Upload Files</a>
-      </li>
-      <li class="task-step {% if on_review %}is-current{% endif %} {% if review_done %}is-done{% endif %}">
-        <span class="step-number" aria-hidden="true">{{ "✓" if review_done and not on_review else "02" }}</span>
-        <a href="/jobs/{{ job.id }}/review" {% if on_review and active_tab == 'review' %}aria-current="page"{% endif %}>Review Deck</a>
+      <li class="task-step {% if on_review_step %}is-current{% endif %} {% if review_done %}is-done{% endif %}">
+        <span class="step-number" aria-hidden="true">{{ "✓" if review_done and not on_review_step else "01" }}</span>
+        <a href="/jobs/{{ job.id }}/review" {% if active_tab == 'review' or on_upload %}aria-current="page"{% endif %}>Review Deck</a>
       </li>
       <li class="task-step {% if on_activate %}is-current{% endif %} {% if activate_done %}is-done{% endif %}">
-        <span class="step-number" aria-hidden="true">{{ "✓" if activate_done and not on_activate else "03" }}</span>
+        <span class="step-number" aria-hidden="true">{{ "✓" if activate_done and not on_activate else "02" }}</span>
         <a href="/jobs/{{ job.id }}/activate" {% if on_activate and active_tab == 'activate' %}aria-current="page"{% endif %}>Activate</a>
       </li>
     </ol>
@@ -83,7 +79,7 @@
     </div>
   {% endif %}
 
-  {% if conversion_pending or diff_pending or job.status == 'approved' %}
+  {% if conversion_pending or diff_pending or job.status in ('approved', 'scheduled') %}
     {% include "jobs/_status.html" %}
   {% endif %}
 

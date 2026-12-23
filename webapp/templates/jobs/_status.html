@@ -13,6 +13,12 @@
     </p>
     <progress aria-label="Publishing deck"></progress>
   {% endif %}
+  {% if job.status == 'scheduled' %}
+    <p role="status" class="muted">
+      Activation is scheduled &mdash; waiting for the worker to switch the trunk. This page updates automatically.
+    </p>
+    <progress aria-label="Waiting for scheduled activation"></progress>
+  {% endif %}
   {% if conversion_pending %}
     <p role="status" class="muted">
       Converting deck{% if job_progress and job_progress.total %}: file

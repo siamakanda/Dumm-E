@@ -1,16 +1,13 @@
-"""D3 rate diff page: cards, filters, sort, pagination, banners, CSV download."""
+"""Review Deck diff coverage: removed full-diff page, inline filters and CSV download."""
 import pathlib
 import re
 import sys
-import time
-
 import pytest
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import config
-import db
 import diff_runner
 import directory
 import job_runner
@@ -106,6 +103,7 @@ def _processed(tmp_path, csv_text=DIFF_CSV):
     jobs.add_file(job_id, role="original", path=str(path), sha256="x" * 64,
                   size_bytes=len(csv_text), original_name="deck.csv")
     job_runner.process_job(job_id)
+    jobs.update_job_fields(job_id, billing_cycle_confirmed=1)
     return job_id
 
 
@@ -123,88 +121,42 @@ def _save_custom_diff(job_id, counts, rows):
         "computed_at": "2026-12-15T12:00:00Z"}, rows)
 
 
-def test_diff_page_shows_header_cards_rows_and_averages(client, tmp_path):
+def test_old_diff_page_redirects_to_review_diff(client, tmp_path):
     job_id = _with_diff(tmp_path)
     _login(client)
 
-    page = client.get(f"/jobs/{job_id}/diff")
+    response = client.get(f"/jobs/{job_id}/diff")
 
-    assert page.status_code == 200
-    html = page.text
-    assert "Compared with deck" in html and "#7" in html
-    assert "BTCL TNT TRUNK" in html and "2026-12-15 12:00 UTC" in html
-    for label in ("New", "Removed", "Increased", "Decreased", "Billing-term changes"):
-        assert label in html
-    assert "1201200" in html and "increase" in html and "100.00%" in html
-    assert "1201201" in html and "decrease" in html
-    assert "1201203" in html and "new" in html
-    assert "1201299" in html and "removed" in html
-    assert "terms changed" in html
-    assert "Avg % change inter_rate" in html and "16.67%" in html
-    assert f"/jobs/{job_id}/diff.csv" in html
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/jobs/{job_id}/review#review-diff"
 
 
-def test_diff_filters_search_sort_and_pagination(client, tmp_path, monkeypatch):
+def test_review_diff_filters_search_and_paginates(client, tmp_path):
     job_id = _with_diff(tmp_path)
     _login(client)
 
-    filtered = client.get(f"/jobs/{job_id}/diff?change=increase")
-    assert "1201200" in filtered.text and "1201201" not in filtered.text
+    full = client.get(f"/jobs/{job_id}/review")
+    assert full.status_code == 200
+    assert "1201200" in full.text and "1201299" in full.text
+    assert f'href="/jobs/{job_id}/diff.csv"' in full.text
 
-    searched = client.get(f"/jobs/{job_id}/diff?q=1201201")
-    assert "1201201" in searched.text and "1201200" not in searched.text
-
-    by_pct = client.get(f"/jobs/{job_id}/diff?sort=pct&order=desc")
-    assert by_pct.text.index("1201200") < by_pct.text.index("1201201")
-    by_code = client.get(f"/jobs/{job_id}/diff?sort=prefix&order=desc")
-    assert by_code.text.index("1201299") < by_code.text.index("1201200")
-
-    from webapp.routes import job_pages as jobs_route
-    monkeypatch.setattr(jobs_route, "DIFF_PAGE_SIZE", 2)
-    first = client.get(f"/jobs/{job_id}/diff")
-    second = client.get(f"/jobs/{job_id}/diff?page=2")
-    assert "Page 1 of 3" in first.text
-    assert "Page 2 of 3" in second.text
+    increased = client.get(f"/jobs/{job_id}/review?change=increase")
+    assert "1201200" in increased.text and "1201299" not in increased.text
+    searched = client.get(f"/jobs/{job_id}/review?q=1299")
+    assert "1201299" in searched.text and "1201200" not in searched.text
 
 
-def test_delta_banner_triggers_only_below_threshold(client, tmp_path):
-    job_id = _processed(tmp_path)
-    _login(client)
-    rows = [{"prefix": "1201200", "change": "new", "new_inter": "0.001"}]
-
-    _save_custom_diff(job_id, {
-        "new": 2, "removed": 0, "increase": 0, "decrease": 0, "unchanged": 0,
-        "prefix_count": 2, "active_prefix_count": 10}, rows)
-    small = client.get(f"/jobs/{job_id}/diff")
-    assert "Full-vs-Delta warning" in small.text and "20%" in small.text
-
-    _save_custom_diff(job_id, {
-        "new": 1, "removed": 0, "increase": 0, "decrease": 0, "unchanged": 0,
-        "prefix_count": 9, "active_prefix_count": 10}, rows)
-    full = client.get(f"/jobs/{job_id}/diff")
-    assert "Full-vs-Delta warning" not in full.text
-
-
-def test_unavailable_active_deck_shows_red_banner_and_blocks(client, tmp_path):
+def test_review_diff_shows_unavailable_and_retry(client, tmp_path):
     job_id = _with_diff(tmp_path, error="portal down")
     _login(client)
 
-    page = client.get(f"/jobs/{job_id}/diff")
+    page = client.get(f"/jobs/{job_id}/review")
 
     assert page.status_code == 200
-    assert "Could not read the active deck" in page.text
-    assert "portal down" in page.text
-    assert "approval is blocked" in page.text
-
-
-def test_diff_not_computed_yet(client, tmp_path):
-    job_id = _processed(tmp_path)
-    _login(client)
-
-    page = client.get(f"/jobs/{job_id}/diff")
-
-    assert page.status_code == 200
-    assert "Not computed yet" in page.text
+    assert "Rate diff against the active deck is unavailable" in page.text
+    assert "Retry diff" in page.text
+    assert "Approval is not available yet" in page.text
+    assert 'name="deck_type"' not in page.text
 
 
 def test_diff_csv_download_is_attachment_and_formula_safe(client, tmp_path):
@@ -228,49 +180,3 @@ def test_diff_csv_download_is_attachment_and_formula_safe(client, tmp_path):
     guarded = client.get(f"/jobs/{job_id}/diff.csv")
     assert "'=HYPERLINK" in guarded.text
     assert "\n=HYPERLINK" not in guarded.text
-
-
-def test_diff_page_has_no_inline_script_or_style(client, tmp_path):
-    job_id = _with_diff(tmp_path)
-    _login(client)
-
-    html = client.get(f"/jobs/{job_id}/diff").text
-
-    assert not re.search(r"<script(?![^>]*\bsrc=)", html)
-    assert not re.search(r"\sstyle=", html)
-
-
-def test_100k_row_diff_page_is_fast(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "WEB_USERNAME", "admin")
-    monkeypatch.setattr(config, "WEB_PASSWORD_HASH", PASSWORD_HASH)
-    monkeypatch.setattr(config, "WEB_SECRET_KEY", "test-secret-key")
-    monkeypatch.setattr(config, "WEB_COOKIE_SECURE", False)
-    monkeypatch.setattr(security, "login_throttle", security.LoginThrottle())
-    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
-    job_id = jobs.create_job(trunk_id=87)
-    conn = db.connect()
-    try:
-        with conn:
-            conn.executemany(
-                "INSERT INTO job_diff_rows"
-                " (job_id, prefix, change, old_inter, new_inter, pct_inter)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                ((job_id, f"1{i:06d}", "increase" if i % 2 else "decrease",
-                  "0.001", "0.002", f"{(i % 100) - 50}.50") for i in range(100_000)))
-            conn.execute(
-                "INSERT INTO job_diff_summary"
-                " (job_id, active_deck_id, counts_json, billing_terms_changed, computed_at)"
-                " VALUES (?, 7, '{\"prefix_count\": 100000, \"active_prefix_count\": 100000}'"
-                ", 0, '2026-12-15T12:00:00Z')", (job_id,))
-    finally:
-        conn.close()
-    client = TestClient(create_app(), follow_redirects=False)
-    _login(client)
-
-    start = time.perf_counter()
-    page = client.get(f"/jobs/{job_id}/diff?sort=pct&order=desc")
-    elapsed = time.perf_counter() - start
-
-    assert page.status_code == 200
-    assert "Page 1 of 1000" in page.text
-    assert elapsed < 0.3

@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
-import math
 from pathlib import Path
-from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import (FileResponse, HTMLResponse, RedirectResponse, Response)
@@ -15,6 +13,7 @@ import csvsafe
 import db
 import jobs
 import preview
+import rate_graph
 from cleaner import read_clean
 from domain import parse_billing_cycle
 from mapper import to_template
@@ -22,10 +21,9 @@ from webapp.deps import render
 
 from webapp.routes.job_context import (
     _attachment_disposition, _context, _discard_command, _job_or_404,
-    _mapping_context, _notice_text, _parse_mapping, _render_activate_page,
+    _mapping_context, _parse_mapping, _render_activate_page,
     _render_review, _render_rollback_page, _render_understood,
-    _schedule_echo, _source_preview, _status_context, DIFF_CHANGES, DIFF_PAGE_SIZE,
-    EDITABLE_STATUSES,
+    _schedule_echo, _source_preview, _status_context,
 )
 
 router = APIRouter()
@@ -212,6 +210,37 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
     return render(request, "jobs/preview.html", context)
 
 
+@router.get("/jobs/{job_id}/graph", response_class=HTMLResponse)
+def job_graph(request: Request, job_id: int) -> HTMLResponse:
+    context = _context(job_id, active_tab="graph")
+    converted = [f for f in context["files"] if f["role"] == "converted"]
+    metric = rate_graph.parse_metric(request.query_params.get("metric"))
+    file_param = request.query_params.get("file_id", "")
+    selected = next((f for f in converted if str(f["id"]) == file_param), None)
+    if selected is None and converted:
+        selected = converted[0]
+    graph = None
+    if selected is not None and Path(selected["path"]).is_file():
+        graph = rate_graph.compute_file(selected["path"], metric)
+    elif selected is not None:
+        graph = {"metric": metric, "metric_label": rate_graph.METRIC_COLUMNS[metric][1],
+                 "count": 0, "invalid": 0, "buckets": [],
+                 "error": "converted deck file is missing on disk"}
+    else:
+        graph = {"metric": metric, "metric_label": rate_graph.METRIC_COLUMNS[metric][1],
+                 "count": 0, "invalid": 0, "buckets": [],
+                 "error": "no converted deck is available yet"}
+    max_count = max((bucket["count"] for bucket in graph.get("buckets", [])), default=0)
+    context.update({
+        "converted": converted, "selected": selected, "graph": graph,
+        "metric": metric, "metric_options": [
+            {"key": key, "label": label} for key, (_column, label) in
+            rate_graph.METRIC_COLUMNS.items()],
+        "max_bucket_count": max_count,
+    })
+    return render(request, "jobs/graph.html", context)
+
+
 @router.get("/jobs/{job_id}/files", response_class=HTMLResponse)
 def job_files(request: Request, job_id: int) -> HTMLResponse:
     ctx = _context(job_id, active_tab="files")
@@ -245,107 +274,10 @@ def job_file_download(request: Request, job_id: int, file_id: int) -> Response:
     return FileResponse(path, media_type="application/octet-stream", headers=headers)
 
 
-@router.get("/jobs/{job_id}/diff", response_class=HTMLResponse)
-def job_diff(request: Request, job_id: int) -> HTMLResponse:
-    context = _context(job_id, active_tab="diff")
-    job = context["job"]
-    summary = context["diff_summary"]
-    conn = db.connect()
-    detail_pruned_at = None
-    try:
-        detail_pruned_at = jobs.get_diff_detail_pruned(job_id, conn=conn)
-        change = request.query_params.get("change", "all").strip().lower()
-        if change not in {key for key, _ in DIFF_CHANGES}:
-            change = "all"
-        q = request.query_params.get("q", "").strip()
-        sort = request.query_params.get("sort", "prefix").strip().lower()
-        if sort not in ("prefix", "pct"):
-            sort = "prefix"
-        order = request.query_params.get("order", "asc").strip().lower()
-        if order not in ("asc", "desc"):
-            order = "asc"
-        page_raw = request.query_params.get("page", "1")
-        page = int(page_raw) if page_raw.isdigit() and int(page_raw) > 0 else 1
-        rows: list[dict] = []
-        total = 0
-        pages = 1
-        unavailable = False
-        delta_warning = None
-        if detail_pruned_at and summary and not summary["counts"].get("unavailable"):
-            # The summary is permanent; the large per-prefix table was aged out. Do not make
-            # the empty table look like a failed or missing diff.
-            active_count = int(summary["counts"].get("active_prefix_count") or 0)
-            prefix_count = int(summary["counts"].get("prefix_count") or 0)
-            if active_count > 0 and prefix_count < config.PREFIX_COUNT_FULL_WARN * active_count:
-                delta_warning = {
-                    "prefix_count": prefix_count,
-                    "active_prefix_count": active_count,
-                    "ratio": prefix_count / active_count,
-                    "threshold": config.PREFIX_COUNT_FULL_WARN,
-                }
-        elif summary and not summary["counts"].get("unavailable"):
-            rows, total = jobs.query_diff_rows(
-                job_id, change=None if change == "all" else change, q=q,
-                sort=sort, order=order, page=page, page_size=DIFF_PAGE_SIZE, conn=conn)
-            pages = max(1, math.ceil(total / DIFF_PAGE_SIZE)) if total else 1
-            counts = summary["counts"]
-            active_count = int(counts.get("active_prefix_count") or 0)
-            prefix_count = int(counts.get("prefix_count") or 0)
-            if active_count > 0 and prefix_count < config.PREFIX_COUNT_FULL_WARN * active_count:
-                delta_warning = {
-                    "prefix_count": prefix_count,
-                    "active_prefix_count": active_count,
-                    "ratio": prefix_count / active_count,
-                    "threshold": config.PREFIX_COUNT_FULL_WARN,
-                }
-        elif summary:
-            unavailable = True
-    finally:
-        conn.close()
-
-    def _url(**overrides) -> str:
-        state = {"change": change, "q": q, "sort": sort, "order": order, "page": page}
-        state.update(overrides)
-        pairs: list[tuple[str, str]] = []
-        if state.get("change") and state["change"] != "all":
-            pairs.append(("change", str(state["change"])))
-        if state.get("q"):
-            pairs.append(("q", str(state["q"])))
-        if state.get("sort"):
-            pairs.append(("sort", str(state["sort"])))
-        if state.get("order"):
-            pairs.append(("order", str(state["order"])))
-        try:
-            page_value = int(state.get("page") or 1)
-        except (TypeError, ValueError):
-            page_value = 1
-        if page_value > 1:
-            pairs.append(("page", str(page_value)))
-        query = urlencode(pairs)
-        return f"/jobs/{job_id}/diff" + (f"?{query}" if query else "")
-
-    prefix_order = "desc" if sort == "prefix" and order == "asc" else "asc"
-    pct_order = "desc" if sort == "pct" and order == "asc" else "asc"
-    chip_links = [{"key": key, "label": label,
-                   "href": _url(change=key, page=1),
-                   "active": key == change} for key, label in DIFF_CHANGES]
-    context.update({
-        "summary": summary,
-        "detail_pruned_at": detail_pruned_at,
-        "editable": job["status"] in EDITABLE_STATUSES,
-        "notice": _notice_text(request.query_params.get("notice")),
-        "unavailable": unavailable, "rows": rows, "total": total, "page": page,
-        "pages": pages, "change": change, "q": q, "sort": sort, "order": order,
-        "counts": summary["counts"] if summary else {},
-        "avg": summary.get("avg_change_pct") if summary else None,
-        "billing_terms_changed": summary.get("billing_terms_changed") if summary else 0,
-        "delta_warning": delta_warning, "chip_links": chip_links,
-        "prefix_href": _url(sort="prefix", order=prefix_order, page=1),
-        "pct_href": _url(sort="pct", order=pct_order, page=1),
-        "prev_href": _url(page=page - 1) if page > 1 else None,
-        "next_href": _url(page=page + 1) if page < pages else None,
-    })
-    return render(request, "jobs/diff.html", context)
+@router.get("/jobs/{job_id}/diff")
+def job_diff(request: Request, job_id: int) -> RedirectResponse:
+    """The filterable diff now lives inline on Review Deck; keep old links working."""
+    return RedirectResponse(f"/jobs/{job_id}/review#review-diff", status_code=303)
 
 
 @router.get("/jobs/{job_id}/diff.csv")

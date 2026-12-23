@@ -99,8 +99,8 @@ def test_upload_collects_inputs_and_auto_starts_processing(client):
         "effective_date": "2026-12-16", "billing_cycle": "12/6",
     }, files={"files": ("deck.csv", CSV.encode(), "text/csv")})
     assert response.status_code == 303
-    assert response.headers["location"].endswith("?notice=processing_started")
-    job_id = int(response.headers["location"].split("?")[0].rsplit("/", 1)[1])
+    assert "?notice=" not in response.headers["location"]
+    job_id = int(response.headers["location"].rsplit("/", 1)[1])
     job = jobs.get_job(job_id)
     assert job["status"] == "received"
     assert job["effective_date"] == "2026-12-16"
@@ -161,7 +161,7 @@ def test_process_button_transitions_once_and_saves_do_not_requeue(client, tmp_pa
     processed = client.post(f"/jobs/{job_id}/process",
                             data={"csrf_token": process_token})
     assert processed.status_code == 303
-    assert processed.headers["location"].endswith("?notice=reprocess_started")
+    assert processed.headers["location"] == f"/jobs/{job_id}/review"
     assert jobs.get_job(job_id)["status"] == "received"
 
     again = client.post(f"/jobs/{job_id}/process",

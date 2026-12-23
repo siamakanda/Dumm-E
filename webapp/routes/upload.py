@@ -248,8 +248,7 @@ def upload_submit(
             # Do not leave archive orphans behind when the job row could not be written.
             uploads.remove_unreferenced([path for _staged, path in committed])
             raise
-        return RedirectResponse(f"/jobs/{job_id}?notice=processing_started",
-                                status_code=303)
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     finally:
         if not keep_staging and staging_dir.is_dir():
             shutil.rmtree(staging_dir, ignore_errors=True)

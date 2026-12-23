@@ -104,8 +104,8 @@ def test_upload_auto_starts_processing_once(client, monkeypatch):
     }, files={"files": ("deck.csv", CSV, "text/csv")})
 
     assert response.status_code == 303
-    assert response.headers["location"].endswith("?notice=processing_started")
-    job_id = int(response.headers["location"].split("?", 1)[0].rsplit("/", 1)[1])
+    assert "?notice=" not in response.headers["location"]
+    job_id = int(response.headers["location"].rsplit("/", 1)[1])
     job = jobs.get_job(job_id)
     assert job["status"] == "received"
     assert job["billing_cycle_confirmed"] == 1  # submitted cycle is confirmed at upload
@@ -378,16 +378,17 @@ def test_job_root_opens_the_current_actionable_step(client, tmp_path):
     assert "Schedule activation" in schedule.text and 'name="activate_date"' in schedule.text
 
 
-def test_breadcrumb_uses_three_workflow_steps(client, tmp_path):
+def test_breadcrumb_uses_two_workflow_steps(client, tmp_path):
     job_id = _ready_job(tmp_path)
     _login(client)
     html = client.get(f"/jobs/{job_id}/review").text
-    for label, path in (("Upload Files", "upload"), ("Review Deck", "review"),
-                        ("Activate", "activate")):
+    for label, path in (("Review Deck", "review"), ("Activate", "activate")):
         assert f'href="/jobs/{job_id}/{path}"' in html
         assert f">{label}</a>" in html
-    assert ">Publish</a>" not in html
-    assert f'href="/jobs/{job_id}/mapping"' in html  # Review Deck reference tab
+    assert ">Upload Files</a>" not in html and ">Publish</a>" not in html
+    assert f'href="/jobs/{job_id}/graph"' in html  # Review Deck reference tab
+    assert f'href="/jobs/{job_id}/preview"' in html
+    assert f'href="/jobs/{job_id}/mapping"' not in html  # normal task needs no mapping tab
     assert f'href="/jobs/{job_id}/review" aria-current="page"' in html
 
 

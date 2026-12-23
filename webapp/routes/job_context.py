@@ -29,7 +29,7 @@ DIFF_PAGE_SIZE = 100
 DIFF_CHANGES = (("all", "All"), ("new", "New"), ("removed", "Removed"),
                 ("increase", "Increase"), ("decrease", "Decrease"))
 EDITABLE_STATUSES = {"draft", "needs_input", "ready_for_review", "failed"}
-STEP_LABELS = ("Upload Files", "Review Deck", "Publish", "Activate")
+STEP_LABELS = ("Review Deck", "Activate")
 NOTICES = {
     "activation_now_queued": (
         "Activation queued — the worker will switch the trunk to this deck now."),
@@ -159,9 +159,9 @@ def _should_poll(job: dict, *, diff_pending: bool = False,
                  rollback_pending: dict | None = None,
                  discard_pending: dict | None = None) -> bool:
     status = job["status"]
-    if status in ("received", "approved"):
+    if status in ("received", "approved", "scheduled"):
         return True
-    if status in ("uploaded", "scheduled"):
+    if status == "uploaded":
         return discard_pending is not None
     if status == "ready_for_review":
         return bool(diff_pending)
@@ -202,14 +202,12 @@ def _status_context(job_id: int) -> dict:
 
 
 def _steps(job: dict, files: list[dict]) -> list[dict]:
-    """The canonical four-step progress model used by the task workspace."""
+    """The two-step operator task model: Review Deck -> Activate."""
     status = job["status"]
     reviewed = job.get("approved_at") is not None or status in (
         "approved", "uploaded", "scheduled", "active", "rolled_back")
-    published = job.get("switch_deck_id") is not None or status in (
-        "uploaded", "scheduled", "active", "rolled_back")
     activated = status in ("active", "rolled_back")
-    done = [True, reviewed, published, activated]
+    done = [reviewed, activated]
     steps = []
     current_assigned = False
     for label, is_done in zip(STEP_LABELS, done):
@@ -254,6 +252,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
                  if job.get("trunk_id") is not None else None)
         trunks = directory.list_trunks(conn=conn)
         diff_summary = jobs.get_diff_summary(job_id, conn=conn)
+        diff_detail_pruned_at = jobs.get_diff_detail_pruned(job_id, conn=conn)
         diff_progress = jobs.get_diff_progress(job_id, conn=conn)
         job_progress = jobs.get_job_progress(job_id, conn=conn)
         learning_review = (learning.rows_for_job(job_id, conn=conn)
@@ -360,6 +359,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         "trunk": trunk, "trunks": trunks, "extracted": _extracted(job),
         "steps": _steps(job, files), "active_tab": active_tab,
         "editable": editable, "notice": _notice_text(notice),
+        "has_converted": any(f.get("role") == "converted" for f in files),
         "form_trunk_id": form_trunk_id,
         "form_effective_date": form_effective_date,
         "form_billing_cycle": form_billing_cycle,
@@ -390,6 +390,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         "discard_failed": discard_failed,
         "retryable": job["status"] == "failed", "errors": errors or [],
         "diff_summary": diff_summary, "warnings": warnings,
+        "diff_detail_pruned_at": diff_detail_pruned_at,
         "diff_progress": diff_progress, "diff_pending": diff_pending,
         "job_progress": job_progress, "conversion_pending": conversion_pending,
         "error_findings": error_findings,

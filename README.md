@@ -91,16 +91,18 @@ Normal workflow:
 
 1. **Upload a Deck** — choose trunk, optional billing cycle and effective date; upload starts
    processing once. Later input edits require explicit Reprocess.
-2. **Upload Files** (`/jobs/{id}/upload`) — the single place to view files and edit trunk,
-   effective date, billing cycle, merge setting and column mapping. Start/reprocess processing
-   here; later stages show inputs read-only.
-3. **Review Deck** (`/jobs/{id}/review`) — validation findings, rate diff, warnings and
-   **Approve & Publish**. Preview, full diff, mapping, files and history are reference tabs
-   inside this step.
-4. **Activate** (`/jobs/{id}/activate`) — publishing progress and verification after approval,
+2. **Review Deck** (`/jobs/{id}/review`) — validation findings, inline rate diff with filters and
+   pagination, warnings and **Approve & Publish**. Reference tabs are Rate graph, Preview,
+   mapping (only when needed), Files and History.
+3. **Activate** (`/jobs/{id}/activate`) — publishing progress and verification after approval,
    Retry publish on failure, then **Activate now** or schedule a UTC date/time. Also shows the
    current schedule with change/cancel, live deck and rollback, or reschedule after an activation
    failure.
+
+**Edit inputs** (`/jobs/{id}/upload`) is an optional utility page reached from Review Deck (or
+directly when input is required). It is the single place to edit trunk, effective date, billing
+cycle, merge setting and column mapping, and to start/reprocess processing; it is not a separate
+workflow step.
 5. **Rollback** — restores the trunk's previous deck. The rolled-back deck is deleted only when
    Dumm-E created it and no trunk still references it.
 

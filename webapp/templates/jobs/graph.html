@@ -1,0 +1,92 @@
+{% extends "jobs/base.html" %}
+{% block tab_content %}
+<section class="card rate-graph-card" id="rate-graph">
+  <div class="card-head">
+    <div>
+      <div class="eyebrow">Review Deck &middot; Rate graph</div>
+      <h2>Prefix distribution by rate</h2>
+      <p class="card-sub">
+        Number of prefixes in each price band of the converted deck
+        {% if selected %}&mdash; <span class="mono">{{ selected.original_name or selected.path }}</span>{% endif %}.
+      </p>
+    </div>
+    <span class="pill">{{ graph.metric_label }}</span>
+  </div>
+
+  <div class="rate-graph-controls">
+    <nav class="chips" aria-label="Rate column">
+      {% for opt in metric_options %}
+        <a class="chip {% if opt.key == metric %}selected{% endif %}"
+           href="/jobs/{{ job.id }}/graph?metric={{ opt.key }}{% if selected %}&amp;file_id={{ selected.id }}{% endif %}">{{ opt.label }}</a>
+      {% endfor %}
+    </nav>
+    {% if converted | length > 1 %}
+      <form method="get" action="/jobs/{{ job.id }}/graph" class="inline rate-graph-file-form auto-submit">
+        <input type="hidden" name="metric" value="{{ metric }}">
+        <label class="select-field" for="graph-file">
+          <span class="sr-only">Converted file</span>
+          <select id="graph-file" name="file_id" aria-label="Converted file">
+            {% for f in converted %}
+              <option value="{{ f.id }}" {% if selected and selected.id == f.id %}selected{% endif %}>{{ f.original_name or f.path }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit" class="button secondary compact">Show</button>
+      </form>
+    {% endif %}
+  </div>
+
+  {% if graph.error %}
+    <div role="alert" class="callout warning">
+      <span class="callout-icon" aria-hidden="true">⚠</span>
+      <div><strong>Rate graph unavailable</strong><p>{{ graph.error }}</p></div>
+    </div>
+  {% elif not graph.count %}
+    <p class="muted">No numeric rates were found in this converted deck.</p>
+  {% else %}
+    <div class="cards rate-graph-summary">
+      <div class="metric"><span class="metric-value">{{ graph.count }}</span><span class="metric-label">Prefixes plotted</span></div>
+      <div class="metric"><span class="metric-value mono">{{ graph.min }}</span><span class="metric-label">Lowest rate</span></div>
+      <div class="metric"><span class="metric-value mono">{{ graph.max }}</span><span class="metric-label">Highest rate</span></div>
+      <div class="metric"><span class="metric-value mono">{{ graph.median }}</span><span class="metric-label">Median rate</span></div>
+    </div>
+
+    <div class="rate-bars" role="img" aria-label="{{ graph.metric_label }} distribution across {{ graph.buckets | length }} price band(s)">
+      {% for bucket in graph.buckets %}
+        <div class="rate-bar-row">
+          <span class="rate-bar-label mono">{{ bucket.label }}</span>
+          <progress class="rate-bar-progress" max="{{ max_bucket_count or 1 }}" value="{{ bucket.count }}"
+                    aria-label="{{ bucket.count }} prefixes from {{ bucket.low }} to {{ bucket.high }}"></progress>
+          <span class="rate-bar-value"><strong>{{ bucket.count }}</strong><span class="muted">{{ "%.1f" | format(bucket.pct) }}%</span></span>
+        </div>
+      {% endfor %}
+    </div>
+
+    <p class="settings-meta">
+      Price bands are {% if graph.all_equal %}a single value{% else %}{{ graph.step }} wide{% endif %};
+      the last band includes its upper boundary.{% if graph.invalid %} {{ graph.invalid }} invalid or blank row(s) were not plotted.{% endif %}
+    </p>
+
+    <details class="advanced-panel rate-graph-table">
+      <summary>Show as table</summary>
+      <div class="table-wrap">
+        <table class="data">
+          <caption>{{ graph.metric_label }} price bands</caption>
+          <thead>
+            <tr><th scope="col">Rate band</th><th scope="col">Prefixes</th><th scope="col">Share</th></tr>
+          </thead>
+          <tbody>
+            {% for bucket in graph.buckets %}
+              <tr>
+                <td class="mono">{{ bucket.low }} &ndash; {{ bucket.high }}{% if bucket.last %} (inclusive){% endif %}</td>
+                <td>{{ bucket.count }}</td>
+                <td>{{ "%.1f" | format(bucket.pct) }}%</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  {% endif %}
+</section>
+{% endblock %}

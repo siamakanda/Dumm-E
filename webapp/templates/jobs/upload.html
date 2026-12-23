@@ -1,5 +1,9 @@
 {% extends "jobs/base.html" %}
 {% block tab_content %}
+<div class="card-sub-row">
+  <p class="muted small-note">Edit inputs utility &mdash; saving or reprocessing never approves or publishes the deck.</p>
+  <a class="button secondary compact" href="/jobs/{{ job.id }}/review">Back to Review Deck</a>
+</div>
 <div class="task-two-col">
   <div class="task-main-col">
     <section class="card" id="source-files">

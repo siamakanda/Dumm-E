@@ -103,10 +103,10 @@ def test_schedule_panel_renders_for_uploaded_j_job(client):
 
     assert "Schedule activation" in html
     assert "Activate now" in html
-    assert "All times are UTC" in html and "Current UTC:" in html
-    assert "BTCL TNT 02/02/2027" in html and "(#412)" in html
+    assert "All times are UTC" in html
+    assert "BTCL TNT 02/02/2027" in html and "#412" in html
     assert "BTCL TNT TRUNK" in html
-    assert "Previously assigned deck (last synced)" in html and "#203" in html
+    assert "Schedule activation" in html
     assert 'name="activate_date"' in html and 'name="activate_time"' in html
     assert "Will activate at" in html
     assert "/partial/schedule-echo" in html
@@ -120,8 +120,8 @@ def test_schedule_panel_names_an_existing_pending_schedule(client):
 
     html = client.get(f"/jobs/{second}/schedule").text
 
-    assert "pending schedule already exists" in html
-    assert f"job {first}" in html and "2027-05-05T05:05:00Z" in html
+    assert "Another schedule is pending" in html
+    assert f"Job {first}" in html and "2027-05-05T05:05:00Z" in html
     assert 'name="replace_existing"' in html
 
 

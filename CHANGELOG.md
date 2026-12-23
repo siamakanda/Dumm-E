@@ -23,12 +23,19 @@
   redirects to `/settings`. The top bar shows a live server-synchronised UTC date/time clock, the
   account block has an explicit **Sign out** button instead of making the identity itself a logout
   control, and the Upload a Deck picker accumulates additional files across selections and drops.
-  Task pages are split into three steps: **Upload Files / Review Deck / Activate**. Inputs are
-  edited only on Upload Files and shown read-only on Review Deck, reference views are nested
-  under Review Deck, status is one banner, and activation choice moved out of Review into
-  Activate. Publishing progress, verification and Retry publish are folded into Activate, so there
-  is no separate Publish page; `/jobs/{id}/publish` redirects to `/activate`. Old `/understood`
-  and `/schedule` task URLs remain as aliases.
+  Task pages are a two-step workspace: **Review Deck → Activate**. Inputs are edited on an
+  optional **Edit inputs** utility page and shown read-only on Review Deck; reference views
+  (Rate graph, Preview, conditional Mapping, Files, History) are nested under Review Deck, status
+  is one banner, and activation choice moved out of Review into Activate. Publishing progress,
+  verification and Retry publish are folded into Activate, so there is no separate Publish page;
+  `/jobs/{id}/publish` redirects to `/activate`. The separate Full diff page was removed (the
+  Review diff table handles filters/pagination and CSV download); `/jobs/{id}/diff` redirects to
+  Review. Old `/understood` and `/schedule` task URLs remain as aliases.
+- **Rate graph:** new Review Deck tab shows the converted deck's rate distribution as an HTML/CSS
+  histogram by price band (8–12 rounded bands), with a metric selector for Inter / Intra /
+  Indeterminate, prefix counts and percentages, lowest/highest/median summary, and an accessible
+  table fallback. Rates are streamed from the converted CSV with Decimal parsing; no chart
+  library or pandas load is added.
 - **Multi-user accounts:** SQLite `users` table (migration `014_users.sql`), legacy `.env` admin
   seeded only while the table is empty, Settings → Dashboard users card (add/edit username,
   display name and role, enable/disable, reset password, delete with confirmation), roles

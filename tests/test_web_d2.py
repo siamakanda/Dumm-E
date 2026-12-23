@@ -200,16 +200,18 @@ def test_retry_diff_clears_unavailable_summary_and_audits(client, tmp_path):
     jobs.set_diff_progress(job_id, "unavailable", error="429 rate limit")
     _login(client)
 
-    page = client.get(f"/jobs/{job_id}/diff")
+    page = client.get(f"/jobs/{job_id}/review")
     assert "Retry diff" in page.text
     assert f"/jobs/{job_id}/diff/retry" in page.text
+    assert client.get(f"/jobs/{job_id}/diff").headers["location"] == (
+        f"/jobs/{job_id}/review#review-diff")
     token = _token(page.text)
 
     assert client.post(f"/jobs/{job_id}/diff/retry").status_code == 403
     response = client.post(f"/jobs/{job_id}/diff/retry",
                            data={"csrf_token": token})
     assert response.status_code == 303
-    assert response.headers["location"] == f"/jobs/{job_id}/diff?notice=diff_retry"
+    assert response.headers["location"] == f"/jobs/{job_id}/review?notice=diff_retry"
     assert jobs.get_diff_summary(job_id) is None
     assert jobs.get_diff_progress(job_id) is None
     event = jobs.events_for(job_id)[-1]
@@ -235,8 +237,7 @@ def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
     review = client.get(f"/jobs/{job_id}/review").text
     assert "Rate diff is still computing" in review
     assert 'name="deck_type"' not in review
-    diff_page = client.get(f"/jobs/{job_id}/diff").text
-    assert "Rate diff computing" in diff_page and "1500" in diff_page
+    assert client.get(f"/jobs/{job_id}/diff").status_code == 303
 
     working = client.get(f"/jobs/{job_id}/partial/status")
     assert working.status_code == 200
@@ -313,7 +314,7 @@ def test_page_status_poll_swaps_actions_without_full_refresh(client):
     same = client.get(f"/jobs/{job_id}/partial/status?page_status=scheduled")
     assert same.status_code == 200
     assert "HX-Refresh" not in same.headers
-    assert "hx-trigger" not in same.text
+    assert 'hx-trigger="every 5s [canPoll()]"' in same.text
 
     jobs.transition(job_id, "active", action="activated", actor="system")
     changed = client.get(f"/jobs/{job_id}/partial/status?page_status=scheduled")
@@ -350,19 +351,21 @@ def test_breadcrumb_lists_every_workflow_step_with_always_visible_pages(client, 
     assert 'class="breadcrumb"' in html
     assert 'href="/dashboard"' in html
     assert f"Task #{job_id}" in html
-    for label, path in (("Upload Files", "upload"), ("Review Deck", "review"),
-                        ("Activate", "activate")):
+    for label, path in (("Review Deck", "review"), ("Activate", "activate")):
         assert f'href="/jobs/{job_id}/{path}"' in html and f">{label}</a>" in html
-    assert ">Publish</a>" not in html
+    assert ">Upload Files</a>" not in html and ">Publish</a>" not in html
     for path in ("upload", "mapping", "review", "activate"):
         assert client.get(f"/jobs/{job_id}/{path}").status_code == 200
     assert client.get(f"/jobs/{job_id}/publish").status_code == 303
-    assert f'href="/jobs/{job_id}/upload" aria-current="page"' in html
+    # The edit utility belongs to Review Deck and is not a separate workflow step.
+    assert f'href="/jobs/{job_id}/review" aria-current="page"' in html
     assert 'class="steps"' not in html
     review = client.get(f"/jobs/{job_id}/review").text
     assert 'class="tabs secondary-tabs task-reference-tabs"' in review
-    for label in (">Review<", ">Preview<", ">Full diff<", ">Mapping<", ">Files<", ">History<"):
+    for label in (">Review<", ">Rate graph<", ">Preview<", ">Files<", ">History<"):
         assert label in review
+    assert ">Full diff<" not in review
+    assert ">Mapping<" not in review  # normal known-layout tasks hide the mapping editor
     css = (config.ROOT / "webapp/static/app.css").read_text(encoding="utf-8")
     assert ".breadcrumb ol" in css and "flex-direction: row" in css
     assert "flex-wrap: nowrap" in css and "white-space: nowrap" in css
@@ -477,7 +480,7 @@ def test_status_partial_polls_while_working_and_stops_when_waiting(client):
     assert "hx-trigger" not in stopped.text
 
 
-@pytest.mark.parametrize("status", ["needs_input", "scheduled", "active", "rolled_back"])
+@pytest.mark.parametrize("status", ["needs_input", "uploaded", "active", "rolled_back"])
 def test_terminal_or_waiting_statuses_stop_polling(client, status):
     _seed_trunk()
     job_id = jobs.create_job(status=status, trunk_id=87)

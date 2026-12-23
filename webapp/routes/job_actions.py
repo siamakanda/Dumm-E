@@ -186,8 +186,7 @@ def job_process(request: Request, job_id: int) -> HTMLResponse:
                         details={"previous_status": current}, conn=conn)
     finally:
         conn.close()
-    notice = "reprocess_started" if action == "reprocess" else "processing_started"
-    return _job_redirect(job_id, suffix="/review", notice=notice)
+    return _job_redirect(job_id, suffix="/review")
 
 
 @router.post("/jobs/{job_id}/discard", response_class=HTMLResponse,
@@ -787,7 +786,7 @@ def job_diff_retry(request: Request, job_id: int) -> RedirectResponse:
                        from_status=job["status"], to_status=job["status"], conn=conn)
     finally:
         conn.close()
-    return _job_redirect(job_id, suffix="/diff", notice="diff_retry")
+    return _job_redirect(job_id, suffix="/review", notice="diff_retry")
 
 
 @router.post("/jobs/{job_id}/retry-publish", dependencies=[Depends(csrf_protect)])

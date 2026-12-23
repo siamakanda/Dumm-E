@@ -188,7 +188,7 @@ def test_upload_creates_job_and_archives_the_file(client):
     assert response.status_code == 303
     location = response.headers["location"]
     assert location.startswith("/jobs/")
-    assert location.endswith("?notice=processing_started")
+    assert "?notice=" not in location
     job_id = int(location.split("?", 1)[0].rsplit("/", 1)[1])
 
     job = jobs.get_job(job_id)
