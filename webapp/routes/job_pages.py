@@ -215,27 +215,74 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
     context = _context(job_id, active_tab="graph")
     converted = [f for f in context["files"] if f["role"] == "converted"]
     metric = rate_graph.parse_metric(request.query_params.get("metric"))
+    metric_label = rate_graph.METRIC_COLUMNS[metric][1]
     step_raw = str(request.query_params.get("step") or "auto").strip().lower()
     step_value = rate_graph.parse_step(step_raw)
     selected_step = str(step_value) if step_value is not None else "auto"
-    file_param = request.query_params.get("file_id", "")
-    selected = next((f for f in converted if str(f["id"]) == file_param), None)
-    if selected is None and converted:
-        selected = converted[0]
+    summary = context.get("diff_summary")
+    comparison = None
+    compare_note = None
+    selected = None
     graph = None
-    if selected is not None and Path(selected["path"]).is_file():
-        graph = rate_graph.compute_file(selected["path"], metric, step=step_value)
-    elif selected is not None:
-        graph = {"metric": metric, "metric_label": rate_graph.METRIC_COLUMNS[metric][1],
-                 "count": 0, "invalid": 0, "buckets": [],
-                 "error": "converted deck file is missing on disk"}
+
+    if context.get("diff_detail_pruned_at"):
+        compare_note = (
+            "Per-prefix diff detail aged out, so the active-deck comparison is not available; "
+            "showing the uploaded deck only.")
+    elif summary is None:
+        if context.get("diff_pending"):
+            compare_note = (
+                "The rate diff is still being computed; the active-deck comparison appears "
+                "after the diff completes. Showing the uploaded deck only for now.")
+        elif (context.get("diff_progress") or {}).get("state") == "failed":
+            compare_note = (
+                "The active-deck diff could not be computed; showing the uploaded deck only.")
+        else:
+            compare_note = (
+                "No active-deck diff is available yet; showing the uploaded deck only.")
+    elif summary.get("active_deck_id") is None:
+        compare_note = (
+            "No active deck is assigned to this trunk (or its rates are unavailable), so "
+            "there is nothing to compare against; showing the uploaded deck only.")
     else:
-        graph = {"metric": metric, "metric_label": rate_graph.METRIC_COLUMNS[metric][1],
-                 "count": 0, "invalid": 0, "buckets": [],
-                 "error": "no converted deck is available yet"}
-    max_count = max((bucket["count"] for bucket in graph.get("buckets", [])), default=0)
+        rates = jobs.diff_rate_values(job_id, metric)
+        if rates["rows"]:
+            comparison = rate_graph.compare_values(
+                rates["old"], rates["new"], step=step_value)
+            comparison.update({
+                "metric": metric, "metric_label": metric_label,
+                "old_deck_id": summary.get("active_deck_id"),
+                "chart": rate_graph.chart_geometry(comparison),
+            })
+        else:
+            compare_note = (
+                "The active-deck diff has no per-prefix rows; showing the uploaded deck only.")
+
+    if comparison is not None:
+        graph = comparison
+    else:
+        file_param = request.query_params.get("file_id", "")
+        selected = next((f for f in converted if str(f["id"]) == file_param), None)
+        if selected is None and converted:
+            selected = converted[0]
+        if selected is not None and Path(selected["path"]).is_file():
+            graph = rate_graph.compute_file(selected["path"], metric, step=step_value)
+        elif selected is not None:
+            graph = {"metric": metric, "metric_label": metric_label,
+                     "count": 0, "invalid": 0, "buckets": [],
+                     "error": "converted deck file is missing on disk"}
+        else:
+            graph = {"metric": metric, "metric_label": metric_label,
+                     "count": 0, "invalid": 0, "buckets": [],
+                     "error": "no converted deck is available yet"}
+
+    max_count = max((
+        bucket.get("count", max(bucket.get("old_count", 0),
+                                bucket.get("new_count", 0)))
+        for bucket in graph.get("buckets", [])), default=0)
     context.update({
         "converted": converted, "selected": selected, "graph": graph,
+        "comparison": comparison is not None, "compare_note": compare_note,
         "metric": metric, "metric_options": [
             {"key": key, "label": label} for key, (_column, label) in
             rate_graph.METRIC_COLUMNS.items()],

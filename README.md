@@ -92,8 +92,9 @@ Normal workflow:
 1. **Upload a Deck** — choose trunk, optional billing cycle and effective date; upload starts
    processing once. Later input edits require explicit Reprocess.
 2. **Review Deck** (`/jobs/{id}/review`) — validation findings, inline rate diff with filters and
-   pagination, warnings and **Approve & Publish**. Reference tabs are Rate graph, Preview,
-   mapping (only when needed), Files and History.
+   pagination, warnings and **Approve & Publish**. Reference tabs are Rate graph (uploaded deck
+   vs active-deck comparison when the diff is available), Preview, mapping (only when needed),
+   Files and History.
 3. **Activate** (`/jobs/{id}/activate`) — publishing progress and verification after approval,
    Retry publish on failure, then **Activate now** or schedule a UTC date/time. Also shows the
    current schedule with change/cancel, live deck and rollback, or reschedule after an activation

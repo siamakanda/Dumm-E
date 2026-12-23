@@ -4,11 +4,19 @@
   <div class="card-head">
     <div>
       <div class="eyebrow">Review Deck &middot; Rate graph</div>
-      <h2>Prefix distribution by rate</h2>
-      <p class="card-sub">
-        Number of prefixes in each price band of the converted deck
-        {% if selected %}&mdash; <span class="mono">{{ selected.original_name or selected.path }}</span>{% endif %}.
-      </p>
+      {% if comparison %}
+        <h2>Rate comparison — uploaded deck vs active deck #{{ graph.old_deck_id }}</h2>
+        <p class="card-sub">
+          Prefix counts per price band for the uploaded deck (NEW) and the active deck (OLD)
+          on this trunk.
+        </p>
+      {% else %}
+        <h2>Prefix distribution by rate</h2>
+        <p class="card-sub">
+          Number of prefixes in each price band of the converted deck
+          {% if selected %}&mdash; <span class="mono">{{ selected.original_name or selected.path }}</span>{% endif %}.
+        </p>
+      {% endif %}
     </div>
     <span class="pill">{{ graph.metric_label }}</span>
   </div>
@@ -17,12 +25,12 @@
     <nav class="chips" aria-label="Rate column">
       {% for opt in metric_options %}
         <a class="chip {% if opt.key == metric %}selected{% endif %}"
-           href="/jobs/{{ job.id }}/graph?metric={{ opt.key }}{% if selected_step != 'auto' %}&amp;step={{ selected_step }}{% endif %}{% if selected %}&amp;file_id={{ selected.id }}{% endif %}">{{ opt.label }}</a>
+           href="/jobs/{{ job.id }}/graph?metric={{ opt.key }}{% if selected_step != 'auto' %}&amp;step={{ selected_step }}{% endif %}{% if not comparison and selected %}&amp;file_id={{ selected.id }}{% endif %}">{{ opt.label }}</a>
       {% endfor %}
     </nav>
     <form method="get" action="/jobs/{{ job.id }}/graph" class="inline rate-graph-file-form auto-submit">
       <input type="hidden" name="metric" value="{{ metric }}">
-      {% if selected %}<input type="hidden" name="file_id" value="{{ selected.id }}">{% endif %}
+      {% if not comparison and selected %}<input type="hidden" name="file_id" value="{{ selected.id }}">{% endif %}
       <label class="select-field" for="graph-step">
         <span class="sr-only">Band width</span>
         <select id="graph-step" name="step" aria-label="Band width">
@@ -33,7 +41,7 @@
       </label>
       <button type="submit" class="button secondary compact">Apply</button>
     </form>
-    {% if converted | length > 1 %}
+    {% if not comparison and converted | length > 1 %}
       <form method="get" action="/jobs/{{ job.id }}/graph" class="inline rate-graph-file-form auto-submit">
         <input type="hidden" name="metric" value="{{ metric }}">
         <input type="hidden" name="step" value="{{ selected_step }}">
@@ -50,13 +58,177 @@
     {% endif %}
   </div>
 
+  {% if compare_note %}
+    <p class="callout info rate-graph-note" role="status">
+      <span class="callout-icon" aria-hidden="true">ℹ</span>
+      <span>{{ compare_note }}</span>
+    </p>
+  {% endif %}
+
   {% if graph.error %}
     <div role="alert" class="callout warning">
       <span class="callout-icon" aria-hidden="true">⚠</span>
       <div><strong>Rate graph unavailable</strong><p>{{ graph.error }}</p></div>
     </div>
+  {% elif comparison %}
+    {% if not graph.new.count and not graph.old.count %}
+      <p class="muted">No numeric rates were found for this comparison.</p>
+      {% if graph.old.invalid or graph.new.invalid %}
+        <p class="settings-meta">
+          Invalid or blank rows skipped:
+          NEW {{ graph.new.invalid }}, OLD {{ graph.old.invalid }}.
+        </p>
+      {% endif %}
+    {% else %}
+      <div class="rate-compare-legend" aria-label="Legend">
+        <span class="rate-compare-legend-item">
+          <span class="rate-compare-swatch new" aria-hidden="true"></span>
+          <strong>NEW</strong> uploaded deck
+        </span>
+        <span class="rate-compare-legend-item">
+          <span class="rate-compare-swatch old" aria-hidden="true"></span>
+          <strong>OLD</strong> active deck #{{ graph.old_deck_id }}
+        </span>
+      </div>
+
+      <div class="table-wrap rate-compare-summary-wrap">
+        <table class="data rate-compare-summary">
+          <caption class="sr-only">{{ graph.metric_label }} comparison summary</caption>
+          <thead>
+            <tr>
+              <th scope="col">Summary</th>
+              <th scope="col">Uploaded (NEW)</th>
+              <th scope="col">Active (OLD)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Prefixes plotted</th>
+              <td>{{ graph.new.count }}</td>
+              <td>{{ graph.old.count }}</td>
+            </tr>
+            <tr>
+              <th scope="row">Lowest rate</th>
+              <td class="mono">{{ graph.new.min }}</td>
+              <td class="mono">{{ graph.old.min }}</td>
+            </tr>
+            <tr>
+              <th scope="row">Median rate</th>
+              <td class="mono">{{ graph.new.median }}</td>
+              <td class="mono">{{ graph.old.median }}</td>
+            </tr>
+            <tr>
+              <th scope="row">Highest rate</th>
+              <td class="mono">{{ graph.new.max }}</td>
+              <td class="mono">{{ graph.old.max }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <figure class="rate-compare-figure">
+        <div class="rate-compare-chart-wrap">
+          <svg class="rate-compare-chart"
+               viewBox="0 0 {{ graph.chart.width }} {{ graph.chart.height }}"
+               role="img"
+               aria-label="{{ graph.metric_label }} comparison: uploaded NEW deck vs active OLD deck #{{ graph.old_deck_id }} by price band">
+            <g aria-hidden="true">
+              {% for tick in graph.chart.ticks %}
+                <line class="rate-compare-grid-line"
+                      x1="{{ graph.chart.left }}" x2="{{ graph.chart.width - graph.chart.right }}"
+                      y1="{{ tick.y }}" y2="{{ tick.y }}"></line>
+                <text class="rate-compare-axis-label rate-compare-y-label"
+                      x="{{ graph.chart.left - 8 }}" y="{{ tick.y + 4 }}"
+                      text-anchor="end">{{ tick.label }}</text>
+              {% endfor %}
+              <line class="rate-compare-baseline"
+                    x1="{{ graph.chart.left }}" x2="{{ graph.chart.width - graph.chart.right }}"
+                    y1="{{ graph.chart.baseline }}" y2="{{ graph.chart.baseline }}"></line>
+            </g>
+            <g class="rate-compare-bars">
+              {% for bar in graph.chart.bars %}
+                <rect class="rate-compare-bar old"
+                      x="{{ bar.old_x }}" y="{{ bar.old_y }}"
+                      width="{{ bar.old_width }}" height="{{ bar.old_height }}"
+                      rx="2">
+                  <title>OLD active deck #{{ graph.old_deck_id }}: {{ bar.old_count }} prefixes in {{ bar.label }} ({{ "%.1f" | format(bar.old_pct) }}%)</title>
+                </rect>
+                <rect class="rate-compare-bar new"
+                      x="{{ bar.new_x }}" y="{{ bar.new_y }}"
+                      width="{{ bar.new_width }}" height="{{ bar.new_height }}"
+                      rx="2">
+                  <title>NEW uploaded deck: {{ bar.new_count }} prefixes in {{ bar.label }} ({{ "%.1f" | format(bar.new_pct) }}%)</title>
+                </rect>
+              {% endfor %}
+            </g>
+            <g aria-hidden="true">
+              {% for bar in graph.chart.bars %}
+                {% if loop.first or loop.index0 % 2 == 0 or loop.last %}
+                  <text class="rate-compare-axis-label rate-compare-x-label"
+                        x="{{ bar.center }}" y="{{ graph.chart.height - 26 }}"
+                        text-anchor="middle">{{ bar.tick }}</text>
+                {% endif %}
+              {% endfor %}
+              <text class="rate-compare-axis-title"
+                    x="{{ graph.chart.left + graph.chart.plot_width / 2 }}"
+                    y="{{ graph.chart.height - 6 }}"
+                    text-anchor="middle">Rate band</text>
+            </g>
+          </svg>
+        </div>
+        <figcaption class="settings-meta">
+          Overlaid bars share the same price bands and baseline; the shorter bar is drawn in
+          front. Hover a bar for exact counts, or use the table below.
+        </figcaption>
+      </figure>
+
+      <p class="settings-meta">
+        {% if graph.all_equal %}All plotted rates are the same value.
+        {% else %}Band width: {{ graph.step }}.{% endif %}
+        {% if graph.truncated %}The final bar groups {{ graph.overflow_count }} rate(s) at or above its lower boundary
+        (NEW {{ graph.overflow_new }}, OLD {{ graph.overflow_old }});
+        the summary covers the full decks.{% else %}The last band includes its upper boundary.{% endif %}
+        {% if graph.old.invalid or graph.new.invalid %}
+          Invalid or blank rows skipped: NEW {{ graph.new.invalid }}, OLD {{ graph.old.invalid }}.
+        {% endif %}
+      </p>
+
+      <details class="advanced-panel rate-graph-table">
+        <summary>Show as table</summary>
+        <div class="table-wrap">
+          <table class="data">
+            <caption>{{ graph.metric_label }} comparison by price band</caption>
+            <thead>
+              <tr>
+                <th scope="col">Rate band</th>
+                <th scope="col">NEW count</th>
+                <th scope="col">NEW share</th>
+                <th scope="col">OLD count</th>
+                <th scope="col">OLD share</th>
+                <th scope="col">Difference (NEW &minus; OLD)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for bucket in graph.buckets %}
+                <tr>
+                  <td class="mono">{% if bucket.overflow %}{{ bucket.label }}{% else %}{{ bucket.low }} &ndash; {{ bucket.high }}{% if bucket.last %} (inclusive){% endif %}{% endif %}</td>
+                  <td>{{ bucket.new_count }}</td>
+                  <td>{{ "%.1f" | format(bucket.new_pct) }}%</td>
+                  <td>{{ bucket.old_count }}</td>
+                  <td>{{ "%.1f" | format(bucket.old_pct) }}%</td>
+                  <td>{% if bucket.diff > 0 %}+{% endif %}{{ bucket.diff }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    {% endif %}
   {% elif not graph.count %}
     <p class="muted">No numeric rates were found in this converted deck.</p>
+    {% if graph.invalid %}
+      <p class="settings-meta">{{ graph.invalid }} invalid or blank row(s) were not plotted.</p>
+    {% endif %}
   {% else %}
     <div class="cards rate-graph-summary">
       <div class="metric"><span class="metric-value">{{ graph.count }}</span><span class="metric-label">Prefixes plotted</span></div>

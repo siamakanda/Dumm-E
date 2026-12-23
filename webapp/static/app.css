@@ -1245,6 +1245,26 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
 .rate-bar-progress::-moz-progress-bar { background: var(--accent); border-radius: 6px; }
 .rate-bar-value { display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; font-size: 12px; }
 .rate-bar-value .muted { font-size: 10.5px; }
+.rate-graph-note { margin: 10px 0 14px; }
+.rate-compare-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 10px 0 12px; font-size: 12px; color: var(--text); }
+.rate-compare-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.rate-compare-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid #6b6200; vertical-align: -2px; }
+.rate-compare-swatch.new { background: #22b14c; border-color: #0e5c24; }
+.rate-compare-swatch.old { background: #fff200; }
+.rate-compare-summary-wrap { max-width: 560px; margin: 0 0 14px; }
+.rate-compare-summary th[scope="row"] { font-weight: 600; color: var(--muted); }
+.rate-compare-summary td { font-variant-numeric: tabular-nums; }
+.rate-compare-figure { margin: 0 0 10px; }
+.rate-compare-chart-wrap { overflow-x: auto; padding: 4px 0 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.rate-compare-chart { width: 100%; min-width: 620px; height: auto; }
+.rate-compare-grid-line { stroke: var(--border); stroke-width: 1; }
+.rate-compare-baseline { stroke: var(--border-strong); stroke-width: 1.5; }
+.rate-compare-axis-label { fill: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; }
+.rate-compare-axis-title { fill: var(--muted); font-size: 11px; }
+.rate-compare-bar { stroke-width: 1; }
+.rate-compare-bar:hover { stroke-width: 2; }
+.rate-compare-bar.old { fill: #fff200; stroke: #6b6200; }
+.rate-compare-bar.new { fill: #22b14c; stroke: #0e5c24; }
 .review-summary-card .facts { margin: 8px 0 0; }
 .review-summary-card .warning { margin-top: 12px; }
 .confirm-inputs-card { padding: 18px 20px; }

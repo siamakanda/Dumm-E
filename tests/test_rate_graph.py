@@ -1,4 +1,5 @@
 """Rate-distribution graph: histogram bins and the Review Deck graph tab."""
+import datetime as dt
 import pathlib
 import re
 import sys
@@ -120,8 +121,8 @@ def _login(client):
     assert response.status_code == 303
 
 
-def _job_with_converted(tmp_path):
-    job_id = jobs.create_job(trunk_id=None, status="ready_for_review")
+def _job_with_converted(tmp_path, *, status="ready_for_review"):
+    job_id = jobs.create_job(trunk_id=None, status=status)
     path = tmp_path / "converted.csv"
     path.write_text(
         "prefix,destination,inter_rate,intra_rate,indeterminate_rate,connect_fee,"
@@ -176,3 +177,230 @@ def test_graph_requires_auth_and_is_unavailable_without_converted_file(client):
     page = client.get(f"/jobs/{job_id}/graph")
     assert page.status_code == 200
     assert "no converted deck is available yet" in page.text
+
+
+def _save_comparison_diff(job_id, *, active_deck_id=203):
+    rows = [
+        {"prefix": "1201200", "change": "increase", "pct_inter": "100.00",
+         "old_inter": "0.001", "new_inter": "0.002",
+         "old_intra": "0.010", "new_intra": "0.020",
+         "old_indet": "0.100", "new_indet": "0.200"},
+        {"prefix": "1201201", "change": "decrease", "pct_inter": "-66.67",
+         "old_inter": "0.003", "new_inter": "0.001",
+         "old_intra": "0.030", "new_intra": "0.010",
+         "old_indet": "0.300", "new_indet": "0.100"},
+        {"prefix": "1201202", "change": "new", "pct_inter": None,
+         "old_inter": None, "new_inter": "0.005",
+         "old_intra": None, "new_intra": "0.050",
+         "old_indet": None, "new_indet": "0.500"},
+        {"prefix": "1201203", "change": "removed", "pct_inter": None,
+         "old_inter": "0.007", "new_inter": None,
+         "old_intra": "0.070", "new_intra": None,
+         "old_indet": "0.700", "new_indet": None},
+    ]
+    jobs.save_diff(job_id, {
+        "active_deck_id": active_deck_id,
+        "counts": {"prefix_count": 4, "active_prefix_count": 3,
+                   "new": 1, "removed": 1, "increase": 1, "decrease": 1},
+        "avg_change_pct": {"inter_rate": 10.0}, "billing_terms_changed": 0,
+        "computed_at": "2026-12-15T12:00:00Z",
+    }, rows)
+
+
+def test_compare_histograms_uses_shared_bands_and_overlaid_counts():
+    old_values = [Decimal("0.001")] * 4 + [Decimal("0.003")] * 2
+    new_values = [Decimal("0.001")] * 6 + [Decimal("0.002")]
+    result = rate_graph.compare_histograms(
+        old_values, new_values, step=Decimal("0.002"))
+
+    assert result["step"] == "0.0020"
+    assert len(result["buckets"]) == 2
+    assert result["old"]["count"] == 6 and result["new"]["count"] == 7
+    assert (result["old"]["min"], result["old"]["max"], result["old"]["median"]) == (
+        "0.0010", "0.0030", "0.0010")
+    assert (result["new"]["min"], result["new"]["max"], result["new"]["median"]) == (
+        "0.0010", "0.0020", "0.0010")
+    first, last = result["buckets"]
+    assert (first["old_count"], first["new_count"], first["diff"]) == (4, 6, 2)
+    assert (last["old_count"], last["new_count"], last["diff"]) == (2, 1, -1)
+    assert last["last"] is True
+    assert sum(b["old_count"] for b in result["buckets"]) == 6
+    assert sum(b["new_count"] for b in result["buckets"]) == 7
+
+
+def test_compare_histograms_has_one_shared_overflow_bucket():
+    old_values = [Decimal("0.001")] * 4 + [Decimal("0.015")] * 2
+    new_values = [Decimal("0.002")] * 3 + [Decimal("0.020")]
+    result = rate_graph.compare_histograms(
+        old_values, new_values, step=Decimal("0.001"))
+
+    assert result["truncated"] is True
+    assert result["overflow_old"] == 2 and result["overflow_new"] == 1
+    assert result["buckets"][-1]["label"] == "≥ 0.0150"
+    assert result["buckets"][-1]["old_count"] == 2
+    assert result["buckets"][-1]["new_count"] == 1
+    assert result["buckets"][-1]["overflow"] is True
+    assert result["old"]["max"] == "0.0150"
+    assert result["new"]["max"] == "0.0200"
+
+
+def test_compare_values_skips_invalid_and_blank_rows_per_series():
+    result = rate_graph.compare_values(
+        ["0.001", "", "bad", "-1"], ["0.002", "0.003", "", None])
+
+    assert result["old"]["count"] == 1 and result["old"]["invalid"] == 3
+    assert result["new"]["count"] == 2 and result["new"]["invalid"] == 2
+    assert sum(b["old_count"] for b in result["buckets"]) == 1
+    assert sum(b["new_count"] for b in result["buckets"]) == 2
+
+    empty = rate_graph.compare_values([], [])
+    assert empty["old"]["count"] == 0 and empty["new"]["count"] == 0
+    assert empty["buckets"] == []
+
+
+def test_diff_rate_values_reads_each_metric_columns():
+    job_id = jobs.create_job()
+    _save_comparison_diff(job_id)
+
+    inter = jobs.diff_rate_values(job_id, "inter")
+    assert inter["rows"] == 4
+    assert inter["old"] == ["0.001", "0.003", "0.007"]
+    assert inter["new"] == ["0.002", "0.001", "0.005"]
+
+    intra = jobs.diff_rate_values(job_id, "intra")
+    assert intra["old"] == ["0.010", "0.030", "0.070"]
+    assert intra["new"] == ["0.020", "0.010", "0.050"]
+
+    indeterminate = jobs.diff_rate_values(job_id, "indeterminate")
+    assert indeterminate["old"] == ["0.100", "0.300", "0.700"]
+    assert indeterminate["new"] == ["0.200", "0.100", "0.500"]
+
+
+def test_chart_geometry_overlays_bars_on_a_shared_baseline():
+    compared = rate_graph.compare_histograms(
+        [Decimal("0.001")] * 4 + [Decimal("0.003")] * 2,
+        [Decimal("0.001")] * 6 + [Decimal("0.002")],
+        step=Decimal("0.002"))
+    chart = rate_graph.chart_geometry(compared)
+
+    assert len(chart["bars"]) == 2
+    assert chart["ticks"][-1]["y"] == chart["top"]
+    assert chart["ticks"][0]["y"] == chart["baseline"]
+    for bar in chart["bars"]:
+        assert bar["old_x"] + bar["old_width"] / 2 == bar["center"]
+        assert bar["new_x"] + bar["new_width"] / 2 == bar["center"]
+        assert bar["old_width"] > bar["new_width"]
+        assert bar["old_y"] + bar["old_height"] == chart["baseline"]
+        assert bar["new_y"] + bar["new_height"] == chart["baseline"]
+        if bar["old_count"]:
+            assert bar["old_height"] >= 1
+        if bar["new_count"]:
+            assert bar["new_height"] >= 1
+
+
+def test_graph_compares_uploaded_deck_with_active_deck(client, tmp_path):
+    job_id = _job_with_converted(tmp_path)
+    extra = tmp_path / "part2.csv"
+    extra.write_text("prefix,destination,inter_rate\n1201299,NANPA,0.005\n",
+                     encoding="utf-8")
+    jobs.add_file(job_id, role="converted", path=str(extra), sha256="z" * 64,
+                  size_bytes=extra.stat().st_size,
+                  original_name="part2.converted.csv")
+    _save_comparison_diff(job_id)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/graph")
+
+    assert page.status_code == 200
+    html = page.text
+    assert "Rate comparison — uploaded deck vs active deck #203" in html
+    assert 'class="rate-compare-chart"' in html
+    assert html.count('class="rate-compare-bar old"') == 12
+    assert html.count('class="rate-compare-bar new"') == 12
+    assert "NEW" in html and "OLD" in html and "uploaded deck" in html
+    assert "Active (OLD)" in html and "Uploaded (NEW)" in html
+    assert "0.0070" in html and "0.0050" in html
+    assert "Difference (NEW &minus; OLD)" in html
+    assert "Show as table" in html
+    assert 'class="rate-compare-bar old"' in html
+    assert 'id="graph-file"' not in html
+    assert "converted deck" not in html.split("Prefix counts per price band", 1)[1][:120]
+
+    intra = client.get(f"/jobs/{job_id}/graph?metric=intra")
+    assert intra.status_code == 200
+    assert "Intra rate" in intra.text
+    assert "0.0700" in intra.text and "0.0500" in intra.text
+    assert "Rate comparison" in intra.text
+
+
+def test_graph_comparison_respects_manual_band_width(client, tmp_path):
+    job_id = _job_with_converted(tmp_path)
+    _save_comparison_diff(job_id)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/graph?metric=inter&step=0.002")
+
+    assert page.status_code == 200
+    assert "Band width: 0.0020." in page.text
+    assert "0.0000 &ndash; 0.0020" in page.text
+    assert "0.0060 &ndash; 0.0080 (inclusive)" in page.text
+    assert '<option value="0.002" selected' in page.text
+    assert page.text.count('class="rate-compare-bar old"') == 4
+    assert page.text.count('class="rate-compare-bar new"') == 4
+
+
+def test_graph_comparison_reports_skipped_invalid_rates(client, tmp_path):
+    job_id = _job_with_converted(tmp_path)
+    jobs.save_diff(job_id, {
+        "active_deck_id": 203, "counts": {"prefix_count": 2},
+        "avg_change_pct": None, "billing_terms_changed": 0,
+        "computed_at": "2026-12-15T12:00:00Z",
+    }, [
+        {"prefix": "1201200", "change": "increase",
+         "old_inter": "0.001", "new_inter": "0.002"},
+        {"prefix": "1201201", "change": "increase",
+         "old_inter": "", "new_inter": "bad"},
+    ])
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/graph")
+
+    assert page.status_code == 200
+    assert "Invalid or blank rows skipped: NEW 1, OLD 1." in page.text
+    assert re.search(
+        r"Prefixes plotted</th>\s*<td>1</td>\s*<td>1</td>", page.text)
+    assert page.text.count('class="rate-compare-bar old"') == 10
+    assert page.text.count('class="rate-compare-bar new"') == 10
+
+
+def test_graph_falls_back_to_uploaded_deck_when_comparison_is_unavailable(
+        client, tmp_path):
+    job_id = _job_with_converted(tmp_path)
+    _save_comparison_diff(job_id, active_deck_id=None)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/graph")
+    assert page.status_code == 200
+    assert "No active deck is assigned to this trunk" in page.text
+    assert 'class="rate-compare-chart"' not in page.text
+    assert 'class="rate-bar-row"' in page.text
+
+
+def test_graph_explains_pending_diff_and_aged_out_detail(client, tmp_path):
+    pending_id = _job_with_converted(tmp_path)
+    _login(client)
+    pending = client.get(f"/jobs/{pending_id}/graph")
+    assert "rate diff is still being computed" in pending.text
+    assert 'class="rate-compare-chart"' not in pending.text
+
+    pruned_id = _job_with_converted(tmp_path, status="active")
+    _save_comparison_diff(pruned_id)
+    stamp = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=60)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+    result = jobs.prune_expired_diff_details(now=stamp)
+    assert pruned_id in result["job_ids"]
+    pruned = client.get(f"/jobs/{pruned_id}/graph")
+    assert pruned.status_code == 200
+    assert "Per-prefix diff detail aged out" in pruned.text
+    assert 'class="rate-compare-chart"' not in pruned.text
+    assert 'class="rate-bar-row"' in pruned.text

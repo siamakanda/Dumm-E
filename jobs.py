@@ -607,6 +607,31 @@ def list_diff_rows(job_id: int, *,
         return [dict(row) for row in rows]
 
 
+_DIFF_RATE_PAIRS = {
+    "inter": ("old_inter", "new_inter"),
+    "intra": ("old_intra", "new_intra"),
+    "indeterminate": ("old_indet", "new_indet"),
+}
+
+
+def diff_rate_values(job_id: int, metric: str = "inter", *,
+                     conn: sqlite3.Connection | None = None) -> dict:
+    """Old/new rate text for every diff row, for the comparison histogram.
+
+    ``None`` means the prefix was absent from that deck; an empty/invalid string is kept so the
+    histogram can report it as an invalid rate instead of silently dropping a real row.
+    """
+    old_col, new_col = _DIFF_RATE_PAIRS.get(str(metric or "").lower(),
+                                             _DIFF_RATE_PAIRS["inter"])
+    with _conn(conn) as active:
+        rows = active.execute(
+            f"SELECT {old_col}, {new_col} FROM job_diff_rows"
+            " WHERE job_id=? ORDER BY prefix", (job_id,)).fetchall()
+    old_values = [row[0] for row in rows if row[0] is not None]
+    new_values = [row[1] for row in rows if row[1] is not None]
+    return {"old": old_values, "new": new_values, "rows": len(rows)}
+
+
 def query_events(*, job_id: int | None = None, actor: str | None = None,
                  action: str | None = None, ts_from: str | None = None,
                  ts_to: str | None = None, page: int = 1, page_size: int = 100,

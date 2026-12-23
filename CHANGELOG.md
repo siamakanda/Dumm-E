@@ -31,13 +31,17 @@
   `/jobs/{id}/publish` redirects to `/activate`. The separate Full diff page was removed (the
   Review diff table handles filters/pagination and CSV download); `/jobs/{id}/diff` redirects to
   Review. Old `/understood` and `/schedule` task URLs remain as aliases.
-- **Rate graph:** new Review Deck tab shows the converted deck's rate distribution as an HTML/CSS
+- **Rate graph:** Review Deck tab shows the uploaded deck's rate distribution as an HTML/CSS
   histogram by price band, with a metric selector for Inter / Intra / Indeterminate, selectable
   band width (Auto or fixed steps) and prefix counts/percentages, lowest/highest/median summary,
   and an accessible table fallback. Auto mode sizes bands for the dense range through p95 and
   groups the tail into one explicit overflow bar, so a few high rates do not flatten the chart
-  into one bucket. Rates are streamed from the converted CSV with Decimal parsing; no chart
-  library or pandas load is added.
+  into one bucket. When the diff has per-prefix rows and an active deck, the tab becomes an
+  overlaid comparison: shared bands, NEW uploaded green over OLD active yellow, compact summary,
+  NEW/OLD/difference table and native bar tooltips. Fallbacks show the uploaded deck only with
+  a note when no active deck exists, the diff is pending/failed, or diff detail aged out. Rates
+  are streamed from the converted CSV (or diff rows) with Decimal parsing; no chart library or
+  pandas load is added.
 - **Multi-user accounts:** SQLite `users` table (migration `014_users.sql`), legacy `.env` admin
   seeded only while the table is empty, Settings → Dashboard users card (add/edit username,
   display name and role, enable/disable, reset password, delete with confirmation), roles
