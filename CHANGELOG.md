@@ -36,12 +36,13 @@
   band width (Auto or fixed steps) and prefix counts/percentages, lowest/highest/median summary,
   and an accessible table fallback. Auto mode sizes bands for the dense range through p95 and
   groups the tail into one explicit overflow bar, so a few high rates do not flatten the chart
-  into one bucket. When the diff has per-prefix rows and an active deck, the tab becomes an
-  overlaid comparison: shared bands, NEW uploaded green over OLD active yellow, compact summary,
-  NEW/OLD/difference table and native bar tooltips. Fallbacks show the uploaded deck only with
-  a note when no active deck exists, the diff is pending/failed, or diff detail aged out. Rates
-  are streamed from the converted CSV (or diff rows) with Decimal parsing; no chart library or
-  pandas load is added.
+  into one bucket. When the diff has per-prefix rows and an active deck, the tab becomes a
+  paired horizontal bar comparison: shared bands and count scale, OLD active yellow and NEW
+  uploaded green bars per band with exact counts/shares, a NEW - OLD delta badge, compact
+  summary, and an accessible table. Fallbacks show the uploaded deck only with a note when no
+  active deck exists, the diff is pending/failed, or diff detail aged out. Rates are streamed
+  from the converted CSV (or diff rows) with Decimal parsing; no chart library or pandas load
+  is added.
 - **Multi-user accounts:** SQLite `users` table (migration `014_users.sql`), legacy `.env` admin
   seeded only while the table is empty, Settings → Dashboard users card (add/edit username,
   display name and role, enable/disable, reset password, delete with confirmation), roles

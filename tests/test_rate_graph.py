@@ -276,28 +276,6 @@ def test_diff_rate_values_reads_each_metric_columns():
     assert indeterminate["new"] == ["0.200", "0.100", "0.500"]
 
 
-def test_chart_geometry_overlays_bars_on_a_shared_baseline():
-    compared = rate_graph.compare_histograms(
-        [Decimal("0.001")] * 4 + [Decimal("0.003")] * 2,
-        [Decimal("0.001")] * 6 + [Decimal("0.002")],
-        step=Decimal("0.002"))
-    chart = rate_graph.chart_geometry(compared)
-
-    assert len(chart["bars"]) == 2
-    assert chart["ticks"][-1]["y"] == chart["top"]
-    assert chart["ticks"][0]["y"] == chart["baseline"]
-    for bar in chart["bars"]:
-        assert bar["old_x"] + bar["old_width"] / 2 == bar["center"]
-        assert bar["new_x"] + bar["new_width"] / 2 == bar["center"]
-        assert bar["old_width"] > bar["new_width"]
-        assert bar["old_y"] + bar["old_height"] == chart["baseline"]
-        assert bar["new_y"] + bar["new_height"] == chart["baseline"]
-        if bar["old_count"]:
-            assert bar["old_height"] >= 1
-        if bar["new_count"]:
-            assert bar["new_height"] >= 1
-
-
 def test_graph_compares_uploaded_deck_with_active_deck(client, tmp_path):
     job_id = _job_with_converted(tmp_path)
     extra = tmp_path / "part2.csv"
@@ -314,15 +292,22 @@ def test_graph_compares_uploaded_deck_with_active_deck(client, tmp_path):
     assert page.status_code == 200
     html = page.text
     assert "Rate comparison — uploaded deck vs active deck #203" in html
-    assert 'class="rate-compare-chart"' in html
-    assert html.count('class="rate-compare-bar old"') == 12
-    assert html.count('class="rate-compare-bar new"') == 12
+    assert 'class="rate-compare-bars"' in html
+    assert html.count('class="rate-compare-row"') == 12
+    assert html.count('class="rate-compare-progress old"') == 12
+    assert html.count('class="rate-compare-progress new"') == 12
+    assert html.count('class="rate-compare-delta up"') == 2
+    assert html.count('class="rate-compare-delta down"') == 2
+    assert html.count('class="rate-compare-delta zero"') == 8
     assert "NEW" in html and "OLD" in html and "uploaded deck" in html
     assert "Active (OLD)" in html and "Uploaded (NEW)" in html
     assert "0.0070" in html and "0.0050" in html
     assert "Difference (NEW &minus; OLD)" in html
+    assert "NEW &minus; OLD" in html
+    assert "Both series share one count scale" in html
+    assert 'aria-label="OLD active deck #203: 1 prefixes in 0.0010 – 0.0015' in html
+    assert 'aria-label="NEW uploaded deck: 1 prefixes in 0.0020 – 0.0025' in html
     assert "Show as table" in html
-    assert 'class="rate-compare-bar old"' in html
     assert 'id="graph-file"' not in html
     assert "converted deck" not in html.split("Prefix counts per price band", 1)[1][:120]
 
@@ -345,8 +330,10 @@ def test_graph_comparison_respects_manual_band_width(client, tmp_path):
     assert "0.0000 &ndash; 0.0020" in page.text
     assert "0.0060 &ndash; 0.0080 (inclusive)" in page.text
     assert '<option value="0.002" selected' in page.text
-    assert page.text.count('class="rate-compare-bar old"') == 4
-    assert page.text.count('class="rate-compare-bar new"') == 4
+    assert page.text.count('class="rate-compare-row"') == 4
+    assert page.text.count('class="rate-compare-progress old"') == 4
+    assert page.text.count('class="rate-compare-progress new"') == 4
+    assert 'class="rate-compare-delta up"' in page.text
 
 
 def test_graph_comparison_reports_skipped_invalid_rates(client, tmp_path):
@@ -369,8 +356,9 @@ def test_graph_comparison_reports_skipped_invalid_rates(client, tmp_path):
     assert "Invalid or blank rows skipped: NEW 1, OLD 1." in page.text
     assert re.search(
         r"Prefixes plotted</th>\s*<td>1</td>\s*<td>1</td>", page.text)
-    assert page.text.count('class="rate-compare-bar old"') == 10
-    assert page.text.count('class="rate-compare-bar new"') == 10
+    assert page.text.count('class="rate-compare-row"') == 10
+    assert page.text.count('class="rate-compare-progress old"') == 10
+    assert page.text.count('class="rate-compare-progress new"') == 10
 
 
 def test_graph_falls_back_to_uploaded_deck_when_comparison_is_unavailable(
@@ -382,7 +370,8 @@ def test_graph_falls_back_to_uploaded_deck_when_comparison_is_unavailable(
     page = client.get(f"/jobs/{job_id}/graph")
     assert page.status_code == 200
     assert "No active deck is assigned to this trunk" in page.text
-    assert 'class="rate-compare-chart"' not in page.text
+    assert 'class="rate-compare-bars"' not in page.text
+    assert 'class="rate-compare-row"' not in page.text
     assert 'class="rate-bar-row"' in page.text
 
 
@@ -391,7 +380,7 @@ def test_graph_explains_pending_diff_and_aged_out_detail(client, tmp_path):
     _login(client)
     pending = client.get(f"/jobs/{pending_id}/graph")
     assert "rate diff is still being computed" in pending.text
-    assert 'class="rate-compare-chart"' not in pending.text
+    assert 'class="rate-compare-bars"' not in pending.text
 
     pruned_id = _job_with_converted(tmp_path, status="active")
     _save_comparison_diff(pruned_id)
@@ -402,5 +391,5 @@ def test_graph_explains_pending_diff_and_aged_out_detail(client, tmp_path):
     pruned = client.get(f"/jobs/{pruned_id}/graph")
     assert pruned.status_code == 200
     assert "Per-prefix diff detail aged out" in pruned.text
-    assert 'class="rate-compare-chart"' not in pruned.text
+    assert 'class="rate-compare-bars"' not in pruned.text
     assert 'class="rate-bar-row"' in pruned.text

@@ -252,7 +252,6 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
             comparison.update({
                 "metric": metric, "metric_label": metric_label,
                 "old_deck_id": summary.get("active_deck_id"),
-                "chart": rate_graph.chart_geometry(comparison),
             })
         else:
             compare_note = (

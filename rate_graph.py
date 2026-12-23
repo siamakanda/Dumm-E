@@ -10,7 +10,6 @@ not flatten the whole graph into one bucket.
 from __future__ import annotations
 
 import csv
-import math
 from bisect import bisect_left, bisect_right
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -290,67 +289,3 @@ def compute_file(path: str | Path, metric: str = DEFAULT_METRIC,
     result.update({"metric": metric_key, "metric_label": label, "invalid": invalid,
                    "error": None})
     return result
-
-
-def _axis_maximum(value: int) -> int:
-    if value <= 0:
-        return 1
-    magnitude = 10 ** int(math.floor(math.log10(value)))
-    for multiplier in (Decimal("1"), Decimal("1.2"), Decimal("1.5"), Decimal("2"),
-                       Decimal("2.5"), Decimal("3"), Decimal("4"), Decimal("5"),
-                       Decimal("6"), Decimal("8"), Decimal("10")):
-        candidate = multiplier * magnitude
-        if Decimal(value) <= candidate:
-            return int(candidate)
-    return 10 * magnitude
-
-
-def chart_geometry(compared: dict, *, width: int = 760, height: int = 300) -> dict:
-    """Compute SVG rect geometry for overlaid OLD/NEW bars sharing one baseline."""
-    left, right, top, bottom = 52, 16, 18, 58
-    plot_width = width - left - right
-    plot_height = height - top - bottom
-    baseline = height - bottom
-    buckets = compared.get("buckets") or []
-    maximum = max(
-        [bucket["old_count"] for bucket in buckets] +
-        [bucket["new_count"] for bucket in buckets] + [0])
-    axis_max = _axis_maximum(maximum)
-    slot = plot_width / max(1, len(buckets))
-    bar_old_width = max(10.0, min(30.0, slot * 0.58))
-    bar_new_width = max(8.0, bar_old_width - 6.0)
-    rows = []
-    for index, bucket in enumerate(buckets):
-        center = left + slot * (index + 0.5)
-        old_height = (round(plot_height * bucket["old_count"] / axis_max)
-                      if bucket["old_count"] else 0)
-        new_height = (round(plot_height * bucket["new_count"] / axis_max)
-                      if bucket["new_count"] else 0)
-        if bucket["old_count"] and old_height == 0:
-            old_height = 1
-        if bucket["new_count"] and new_height == 0:
-            new_height = 1
-        rows.append({
-            **bucket,
-            "center": round(center, 2),
-            "old_x": round(center - bar_old_width / 2, 2),
-            "new_x": round(center - bar_new_width / 2, 2),
-            "old_width": round(bar_old_width, 2),
-            "new_width": round(bar_new_width, 2),
-            "old_y": baseline - old_height,
-            "new_y": baseline - new_height,
-            "old_height": old_height,
-            "new_height": new_height,
-            "tick": (f"≥{bucket['low']}" if bucket["overflow"] else bucket["low"]),
-        })
-    ticks = []
-    for fraction in (0.0, 0.25, 0.5, 0.75, 1.0):
-        y = baseline - plot_height * fraction
-        ticks.append({"y": round(y, 2),
-                      "label": f"{int(round(axis_max * fraction)):,}"})
-    return {
-        "width": width, "height": height, "left": left, "right": right,
-        "top": top, "bottom": bottom, "plot_width": round(plot_width, 2),
-        "plot_height": plot_height, "baseline": baseline,
-        "axis_max": axis_max, "ticks": ticks, "bars": rows,
-    }
