@@ -28,13 +28,36 @@ def test_histogram_creates_readable_price_bands():
     assert result["count"] == 7
     assert (result["min"], result["max"], result["median"]) == (
         "0.0001", "0.0100", "0.0014")
-    assert result["step"] == "0.0010"
-    assert len(result["buckets"]) == 10
-    assert result["buckets"][0]["count"] == 2
-    assert result["buckets"][1]["count"] == 3
-    assert result["buckets"][-1]["count"] == 1
-    assert result["buckets"][-1]["last"] is True
+    assert result["step"] == "0.0002"
+    assert result["truncated"] is True and result["overflow_count"] == 1
+    assert result["buckets"][0]["count"] == 1
+    assert result["buckets"][-1]["overflow"] is True
+    assert result["buckets"][-1]["label"] == "≥ 0.0028"
     assert sum(bucket["count"] for bucket in result["buckets"]) == 7
+
+
+def test_auto_bands_focus_on_the_concentrated_range_not_the_outliers():
+    values = ([Decimal("0.0007")] * 600 + [Decimal("0.0012")] * 1000 +
+              [Decimal("0.003")] * 200 + [Decimal("0.006")] * 120 +
+              [Decimal("0.023")] * 10 + [Decimal("0.0696")] * 4)
+    result = rate_graph.histogram(values)
+
+    assert result["step"] == "0.0005"
+    assert result["truncated"] is True
+    first = result["buckets"][0]
+    assert (first["low"], first["high"]) == ("0.0005", "0.0010")
+    assert first["pct"] < 50.0
+    assert result["buckets"][-1]["overflow"] is True
+    assert result["max"] == "0.0696"
+    assert sum(bucket["count"] for bucket in result["buckets"]) == len(values)
+
+
+def test_manual_step_controls_band_width():
+    values = [Decimal("0.001")] * 4 + [Decimal("0.003")] * 2 + [Decimal("0.02")]
+    result = rate_graph.histogram(values, step=Decimal("0.005"))
+    assert result["step"] == "0.0050"
+    assert result["buckets"][0]["label"] == "0.0000 – 0.0050"
+    assert result["buckets"][0]["count"] == 6
 
 
 def test_histogram_handles_single_value_and_empty_input():
@@ -130,9 +153,11 @@ def test_graph_tab_renders_bars_summary_and_metric_switch(client, tmp_path):
     assert ">Full diff<" not in html
     assert "4" in html  # prefixes plotted
     assert "0.0010" in html and "0.0100" in html
-    assert html.count('class="rate-bar-row"') == 9
-    assert html.count('class="rate-bar-progress"') == 9
-    assert 'value="2"' in html
+    assert html.count('class="rate-bar-row"') == 15
+    assert html.count('class="rate-bar-progress"') == 15
+    assert "≥ 0.0038" in html
+    assert 'id="graph-step"' in html
+    assert '<option value="0.0005"' in html
     assert re.search(rf'href="/jobs/{job_id}/graph\?metric=intra[^"]*"', html)
     assert "Show as table" in html
 

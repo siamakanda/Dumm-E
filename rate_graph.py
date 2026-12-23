@@ -2,6 +2,10 @@
 
 Pure aggregation over Decimal rate strings: no pandas import and no whole-file DataFrame in
 memory. The web layer streams one converted CSV at a time with ``csv.reader``.
+
+Auto band selection focuses detail on the dense part of the rate distribution (up to the 95th
+percentile) and groups the long tail into one explicit overflow bar, so a few expensive rates do
+not flatten the whole graph into one bucket.
 """
 from __future__ import annotations
 
@@ -15,7 +19,14 @@ METRIC_COLUMNS = {
     "indeterminate": ("indeterminate_rate", "Indeterminate rate"),
 }
 DEFAULT_METRIC = "inter"
-TARGET_BUCKETS = 12
+MAX_BUCKETS = 14
+STEP_OPTIONS = ("auto", "0.0001", "0.0002", "0.00025", "0.0005", "0.001",
+                "0.002", "0.0025", "0.005", "0.01", "0.02", "0.05", "0.1")
+_NICE_MANTISSAS = (Decimal("1"), Decimal("2"), Decimal("2.5"), Decimal("5"))
+_NICE_STEPS = tuple(sorted({
+    mantissa * (Decimal(10) ** exponent)
+    for exponent in range(-7, 4) for mantissa in _NICE_MANTISSAS
+}))
 
 
 def parse_metric(value) -> str:
@@ -23,17 +34,16 @@ def parse_metric(value) -> str:
     return key if key in METRIC_COLUMNS else DEFAULT_METRIC
 
 
-def _nice_step(low: Decimal, high: Decimal) -> Decimal:
-    span = high - low
-    if span <= 0:
-        return Decimal("1")
-    raw = span / Decimal(TARGET_BUCKETS)
-    base = Decimal(1).scaleb(raw.adjusted())
-    for multiplier in (Decimal("1"), Decimal("2"), Decimal("2.5"), Decimal("5"), Decimal("10")):
-        candidate = base * multiplier
-        if raw <= candidate:
-            return candidate
-    return base * Decimal("10")
+def parse_step(value) -> Decimal | None:
+    """Return a positive Decimal step, or ``None`` for auto/default/invalid values."""
+    text = str(value or "").strip().lower()
+    if not text or text == "auto":
+        return None
+    try:
+        step = Decimal(text)
+    except InvalidOperation:
+        return None
+    return step if step.is_finite() and step > 0 else None
 
 
 def _floor_to(value: Decimal, step: Decimal) -> Decimal:
@@ -52,10 +62,26 @@ def _fmt(value: Decimal, places: int) -> str:
     return f"{value:.{places}f}"
 
 
-def histogram(values: list[Decimal], *, target_buckets: int = TARGET_BUCKETS) -> dict:
+def choose_step(low: Decimal, high: Decimal, ordered: list[Decimal],
+                *, max_buckets: int = MAX_BUCKETS) -> Decimal:
+    """Pick a nice step sized for the dense part (up to p95) with ~10-12 detailed bands."""
+    if high <= low:
+        return Decimal("1")
+    dense_end = ordered[min(len(ordered) - 1, int(0.95 * (len(ordered) - 1)))]
+    if dense_end <= low:
+        dense_end = high
+    target = (dense_end - low) / Decimal(max(1, max_buckets - 2))
+    for step in _NICE_STEPS:
+        if step >= target:
+            return step
+    return _NICE_STEPS[-1]
+
+
+def histogram(values: list[Decimal], *, step: Decimal | None = None,
+              max_buckets: int = MAX_BUCKETS) -> dict:
     """Build a compact histogram dict from parsed non-negative Decimal rates."""
     if not values:
-        return {"count": 0, "buckets": [], "steps": 0, "all_equal": False}
+        return {"count": 0, "buckets": [], "step": "0.0000", "all_equal": False}
     ordered = sorted(values)
     low, high = ordered[0], ordered[-1]
     count = len(ordered)
@@ -67,54 +93,66 @@ def histogram(values: list[Decimal], *, target_buckets: int = TARGET_BUCKETS) ->
         return {
             "count": count, "min": _fmt(low, places), "max": _fmt(high, places),
             "median": _fmt(median, places), "step": _fmt(Decimal(0), places),
-            "all_equal": True, "raw_min": low, "raw_max": high,
+            "all_equal": True, "truncated": False, "overflow_count": 0,
             "buckets": [{
                 "low": _fmt(low, places), "high": _fmt(high, places),
                 "label": _fmt(low, places), "count": count, "pct": 100.0,
-                "last": True,
+                "last": True, "overflow": False,
             }],
         }
-    step = _nice_step(low, high)
-    start = _floor_to(low, step)
-    end = _ceil_to(high, step)
-    places = _places(step)
-    # A boundary exactly on max is represented by its own upper edge; otherwise the final band
-    # reaches past the maximum. Bands are [low, high), except the last which includes its high.
-    number = int((end - start) / step)
-    if number <= 0:
-        number = 1
-    buckets = []
+    used_step = step or choose_step(low, high, ordered, max_buckets=max_buckets)
+    start = _floor_to(low, used_step)
+    cutoff = start + used_step * max_buckets
+    overflow = high > cutoff
+    places = max(_places(used_step), -min(low, used_step).normalize().as_tuple().exponent
+                 if low > 0 else 0)
+    if not overflow:
+        number = max(1, int((_ceil_to(high, used_step) - start) / used_step))
+    else:
+        number = max_buckets
+    buckets: list[dict] = []
     for index in range(number):
-        band_low = start + step * index
-        band_high = band_low + step
-        if index == number - 1:
+        band_low = start + used_step * index
+        band_high = band_low + used_step
+        last_regular = index == number - 1 and not overflow
+        if last_regular:
             bucket_count = sum(1 for value in ordered if band_low <= value <= band_high)
         else:
             bucket_count = sum(1 for value in ordered if band_low <= value < band_high)
-        last = index == number - 1
         low_text = _fmt(band_low, places)
         high_text = _fmt(band_high, places)
         buckets.append({
             "low": low_text, "high": high_text,
-            "label": low_text if low == high else (
-                f"{low_text} – {high_text}" + (" (inclusive)" if last else "")),
+            "label": f"{low_text} – {high_text}",
             "count": bucket_count,
             "pct": round(100.0 * bucket_count / count, 1) if count else 0.0,
-            "last": last,
-            "index": index,
+            "last": last_regular, "overflow": False,
+        })
+    overflow_count = 0
+    if overflow:
+        overflow_count = sum(1 for value in ordered if value >= cutoff)
+        cutoff_text = _fmt(cutoff, places)
+        buckets.append({
+            "low": cutoff_text, "high": None,
+            "label": f"≥ {cutoff_text}",
+            "count": overflow_count,
+            "pct": round(100.0 * overflow_count / count, 1) if count else 0.0,
+            "last": True, "overflow": True,
         })
     return {
         "count": count, "min": _fmt(low, places), "max": _fmt(high, places),
-        "median": _fmt(median, places), "step": _fmt(step, places),
-        "all_equal": False, "raw_min": low, "raw_max": high,
-        "buckets": buckets,
+        "median": _fmt(median, places), "step": _fmt(used_step, places),
+        "all_equal": False, "truncated": overflow, "overflow_count": overflow_count,
+        "raw_min": low, "raw_max": high, "buckets": buckets,
     }
 
 
-def compute_file(path: str | Path, metric: str = DEFAULT_METRIC) -> dict:
+def compute_file(path: str | Path, metric: str = DEFAULT_METRIC,
+                 step: str | Decimal | None = None) -> dict:
     """Stream one converted CSV and return its histogram plus invalid-row count."""
     metric_key = parse_metric(metric)
     column_name, label = METRIC_COLUMNS[metric_key]
+    parsed_step = step if isinstance(step, Decimal) else parse_step(step)
     values: list[Decimal] = []
     invalid = 0
     try:
@@ -151,7 +189,8 @@ def compute_file(path: str | Path, metric: str = DEFAULT_METRIC) -> dict:
     except OSError as exc:
         return {"metric": metric_key, "metric_label": label, "count": 0, "invalid": 0,
                 "buckets": [], "error": f"could not read converted deck: {exc}"}
-    result = histogram(values)
+    result = histogram(values, step=parsed_step)
     result.update({"metric": metric_key, "metric_label": label, "invalid": invalid,
+                   "step_requested": "auto" if parsed_step is None else str(step),
                    "error": None})
     return result

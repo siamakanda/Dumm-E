@@ -215,13 +215,16 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
     context = _context(job_id, active_tab="graph")
     converted = [f for f in context["files"] if f["role"] == "converted"]
     metric = rate_graph.parse_metric(request.query_params.get("metric"))
+    step_raw = str(request.query_params.get("step") or "auto").strip().lower()
+    step_value = rate_graph.parse_step(step_raw)
+    selected_step = str(step_value) if step_value is not None else "auto"
     file_param = request.query_params.get("file_id", "")
     selected = next((f for f in converted if str(f["id"]) == file_param), None)
     if selected is None and converted:
         selected = converted[0]
     graph = None
     if selected is not None and Path(selected["path"]).is_file():
-        graph = rate_graph.compute_file(selected["path"], metric)
+        graph = rate_graph.compute_file(selected["path"], metric, step=step_value)
     elif selected is not None:
         graph = {"metric": metric, "metric_label": rate_graph.METRIC_COLUMNS[metric][1],
                  "count": 0, "invalid": 0, "buckets": [],
@@ -236,6 +239,7 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
         "metric": metric, "metric_options": [
             {"key": key, "label": label} for key, (_column, label) in
             rate_graph.METRIC_COLUMNS.items()],
+        "selected_step": selected_step, "step_options": rate_graph.STEP_OPTIONS,
         "max_bucket_count": max_count,
     })
     return render(request, "jobs/graph.html", context)

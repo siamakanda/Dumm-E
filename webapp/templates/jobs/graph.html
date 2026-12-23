@@ -17,12 +17,26 @@
     <nav class="chips" aria-label="Rate column">
       {% for opt in metric_options %}
         <a class="chip {% if opt.key == metric %}selected{% endif %}"
-           href="/jobs/{{ job.id }}/graph?metric={{ opt.key }}{% if selected %}&amp;file_id={{ selected.id }}{% endif %}">{{ opt.label }}</a>
+           href="/jobs/{{ job.id }}/graph?metric={{ opt.key }}{% if selected_step != 'auto' %}&amp;step={{ selected_step }}{% endif %}{% if selected %}&amp;file_id={{ selected.id }}{% endif %}">{{ opt.label }}</a>
       {% endfor %}
     </nav>
+    <form method="get" action="/jobs/{{ job.id }}/graph" class="inline rate-graph-file-form auto-submit">
+      <input type="hidden" name="metric" value="{{ metric }}">
+      {% if selected %}<input type="hidden" name="file_id" value="{{ selected.id }}">{% endif %}
+      <label class="select-field" for="graph-step">
+        <span class="sr-only">Band width</span>
+        <select id="graph-step" name="step" aria-label="Band width">
+          {% for option in step_options %}
+            <option value="{{ option }}" {% if option == selected_step %}selected{% endif %}>{% if option == 'auto' %}Auto band width{% else %}Band width {{ option }}{% endif %}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit" class="button secondary compact">Apply</button>
+    </form>
     {% if converted | length > 1 %}
       <form method="get" action="/jobs/{{ job.id }}/graph" class="inline rate-graph-file-form auto-submit">
         <input type="hidden" name="metric" value="{{ metric }}">
+        <input type="hidden" name="step" value="{{ selected_step }}">
         <label class="select-field" for="graph-file">
           <span class="sr-only">Converted file</span>
           <select id="graph-file" name="file_id" aria-label="Converted file">
@@ -56,15 +70,17 @@
         <div class="rate-bar-row">
           <span class="rate-bar-label mono">{{ bucket.label }}</span>
           <progress class="rate-bar-progress" max="{{ max_bucket_count or 1 }}" value="{{ bucket.count }}"
-                    aria-label="{{ bucket.count }} prefixes from {{ bucket.low }} to {{ bucket.high }}"></progress>
+                    aria-label="{{ bucket.count }} prefixes in {{ bucket.label }}"></progress>
           <span class="rate-bar-value"><strong>{{ bucket.count }}</strong><span class="muted">{{ "%.1f" | format(bucket.pct) }}%</span></span>
         </div>
       {% endfor %}
     </div>
 
     <p class="settings-meta">
-      Price bands are {% if graph.all_equal %}a single value{% else %}{{ graph.step }} wide{% endif %};
-      the last band includes its upper boundary.{% if graph.invalid %} {{ graph.invalid }} invalid or blank row(s) were not plotted.{% endif %}
+      {% if graph.all_equal %}All plotted rates are the same value.
+      {% else %}Band width: {{ graph.step }}.{% endif %}
+      {% if graph.truncated %}The final bar groups {{ graph.overflow_count }} rate(s) at or above its lower boundary; the lowest/highest summary covers the full deck.{% else %}The last band includes its upper boundary.{% endif %}
+      {% if graph.invalid %} {{ graph.invalid }} invalid or blank row(s) were not plotted.{% endif %}
     </p>
 
     <details class="advanced-panel rate-graph-table">
@@ -78,7 +94,7 @@
           <tbody>
             {% for bucket in graph.buckets %}
               <tr>
-                <td class="mono">{{ bucket.low }} &ndash; {{ bucket.high }}{% if bucket.last %} (inclusive){% endif %}</td>
+                <td class="mono">{% if bucket.overflow %}{{ bucket.label }}{% else %}{{ bucket.low }} &ndash; {{ bucket.high }}{% if bucket.last %} (inclusive){% endif %}{% endif %}</td>
                 <td>{{ bucket.count }}</td>
                 <td>{{ "%.1f" | format(bucket.pct) }}%</td>
               </tr>

@@ -32,9 +32,11 @@
   Review diff table handles filters/pagination and CSV download); `/jobs/{id}/diff` redirects to
   Review. Old `/understood` and `/schedule` task URLs remain as aliases.
 - **Rate graph:** new Review Deck tab shows the converted deck's rate distribution as an HTML/CSS
-  histogram by price band (8–12 rounded bands), with a metric selector for Inter / Intra /
-  Indeterminate, prefix counts and percentages, lowest/highest/median summary, and an accessible
-  table fallback. Rates are streamed from the converted CSV with Decimal parsing; no chart
+  histogram by price band, with a metric selector for Inter / Intra / Indeterminate, selectable
+  band width (Auto or fixed steps) and prefix counts/percentages, lowest/highest/median summary,
+  and an accessible table fallback. Auto mode sizes bands for the dense range through p95 and
+  groups the tail into one explicit overflow bar, so a few high rates do not flatten the chart
+  into one bucket. Rates are streamed from the converted CSV with Decimal parsing; no chart
   library or pandas load is added.
 - **Multi-user accounts:** SQLite `users` table (migration `014_users.sql`), legacy `.env` admin
   seeded only while the table is empty, Settings → Dashboard users card (add/edit username,
