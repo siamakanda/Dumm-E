@@ -1,14 +1,35 @@
-# Example systemd *user* oneshot for nightly SQLite backups (D8/M10).
-# Install at ~/.config/systemd/user/dumm-e-backup.service (adjust paths to your checkout),
-# with dumm-e-backup.timer, then: systemctl --user daemon-reload && systemctl --user enable --now dumm-e-backup.timer
 [Unit]
 Description=Dumm-E nightly SQLite backup
 
 [Service]
 Type=oneshot
-WorkingDirectory=/root/Dumm-E
+User=dumme
+Group=dumme
+WorkingDirectory=/opt/dumm-e
+Environment=HOME=/var/lib/dumm-e
 UMask=0077
-ExecStart=/root/Dumm-E/.venv/bin/python /root/Dumm-E/dumm_e.py --backup-db
-ExecStart=/root/Dumm-E/.venv/bin/python /root/Dumm-E/dumm_e.py --verify-latest-backup
-StandardOutput=append:/root/Dumm-E/logs/backup.log
-StandardError=append:/root/Dumm-E/logs/backup.log
+ExecStart=/opt/dumm-e/.venv/bin/python /opt/dumm-e/dumm_e.py --backup-db
+ExecStart=/opt/dumm-e/.venv/bin/python /opt/dumm-e/dumm_e.py --verify-latest-backup
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectClock=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+ReadWritePaths=/opt/dumm-e/data /opt/dumm-e/logs /opt/dumm-e/inbox /var/lib/dumm-e
+
+StandardOutput=append:/opt/dumm-e/logs/backup.log
+StandardError=append:/opt/dumm-e/logs/backup.log

@@ -25,8 +25,6 @@ from cleaner import read_clean
 from mapper import resolve_columns
 from webapp.deps import render
 
-STOP_POLLING = {"ready_for_review", "needs_input", "uploaded", "scheduled", "active",
-                "failed", "rolled_back"}
 DIFF_PAGE_SIZE = 100
 DIFF_CHANGES = (("all", "All"), ("new", "New"), ("removed", "Removed"),
                 ("increase", "Increase"), ("decrease", "Decrease"))
@@ -59,6 +57,8 @@ NOTICES = {
     "retry_queued": "Retry queued.",
     "publish_retry_queued": "Retry publish queued — the worker will resume publishing without reconverting.",
     "activation_rescheduled": "Activation rescheduled.",
+    "task_archived": "Task archived and hidden from the default dashboard list.",
+    "task_unarchived": "Task restored to the default dashboard list.",
     "file_removed": "Source file removed.",
     "discard_requested": (
         "Discard requested — the worker will remove the uploaded deck from the switch and "
@@ -312,6 +312,10 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
     form_replace = bool(values.get("replace_existing", False))
     if values and ("activate_date" in values or "activate_time" in values):
         echo_text, _ = _schedule_echo(form_schedule_date, form_schedule_time, now_moment)
+    review_activate_date = values.get("activate_date", form_schedule_date)
+    review_activate_time = values.get("activate_time", form_schedule_time)
+    review_schedule_echo, _ = _schedule_echo(
+        review_activate_date, review_activate_time, now_moment)
     discard_failed = None
     for event in reversed(events):
         action = event.get("action")
@@ -365,8 +369,9 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         "form_schedule_time": form_schedule_time,
         "form_replace": form_replace,
         "review_activation": values.get("activation_mode", "scheduled"),
-        "review_activate_date": values.get("activate_date", form_schedule_date),
-        "review_activate_time": values.get("activate_time", form_schedule_time),
+        "review_activate_date": review_activate_date,
+        "review_activate_time": review_activate_time,
+        "review_schedule_echo": review_schedule_echo,
         "review_replace": bool(values.get("replace_existing", form_replace)),
         "selected_deck_type": values.get("deck_type"),
         "acknowledged_warning_ids": set(values.get("acknowledged") or []),
@@ -376,6 +381,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         "rollback_confirm": values.get("rollback_confirm", ""),
         "rollback_note": rollback_note,
         "deletable": job["status"] in jobs.DELETABLE_STATUSES,
+        "archivable": job["status"] in ("active", "rolled_back"),
         "discardable": (job["status"] in jobs.DISCARDABLE_STATUSES
                         and not discard_pending),
         "discard_pending": discard_pending,

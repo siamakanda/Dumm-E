@@ -59,8 +59,6 @@ ARCHIVE_DIR = Path(os.getenv("ARCHIVE_DIR", str(DATA_DIR / "archive")))
 EXPORTS_DIR = Path(os.getenv("EXPORTS_DIR", str(DATA_DIR / "exports")))
 # Last-used choices (trunk etc.) so the UI can pre-select them.
 STATE_FILE = Path(os.getenv("STATE_FILE", str(DATA_DIR / "state.json")))
-# Held while the TUI or the tray daemon is alive. The Windows worker runs only then.
-SESSION_LOCK = DATA_DIR / "session.lock"
 # Held by the continuous dashboard worker (--worker) so two workers cannot run at once.
 WORKER_LOCK = DATA_DIR / "worker.lock"
 
@@ -74,6 +72,9 @@ DIFF_MAX_ROWS = int(os.getenv("DIFF_MAX_ROWS", "1000000"))
 # restarts do not refetch a huge deck; entries are validated against the deck's rate_count.
 DIFF_CACHE_DIR = Path(os.getenv("DIFF_CACHE_DIR", str(DATA_DIR / "diff_cache")))
 DIFF_CACHE_SECONDS = int(os.getenv("DIFF_CACHE_SECONDS", "86400"))
+# Once a task is active or rolled back, its per-prefix diff rows are no longer needed for a
+# decision. Keep the summary permanently and drop the large detail table after this many days.
+DIFF_DETAIL_RETENTION_DAYS = int(os.getenv("DIFF_DETAIL_RETENTION_DAYS", "3"))
 # A transiently unavailable diff (e.g. 429) is retried automatically after this delay, up to
 # this many total attempts; re-queueing the job resets the attempt count.
 DIFF_RETRY_SECONDS = int(os.getenv("DIFF_RETRY_SECONDS", "60"))
@@ -165,10 +166,17 @@ ASSIGN_MAX_LATENESS_HOURS = int(os.getenv("ASSIGN_MAX_LATENESS_HOURS", "24"))
 
 # ---- SQLite backups (M10 / D8) -------------------------------------------
 BACKUP_DIR = Path(os.getenv("BACKUP_DIR", str(DATA_DIR / "backups")))
-BACKUP_KEEP = int(os.getenv("BACKUP_KEEP", "14"))
+BACKUP_KEEP = int(os.getenv("BACKUP_KEEP", "3"))
 PRE_RESTORE_KEEP = int(os.getenv("PRE_RESTORE_KEEP", "5"))
 # Archive cleanup only deletes unreferenced files older than this (job_files references are kept).
 ARCHIVE_RETENTION_DAYS = int(os.getenv("ARCHIVE_RETENTION_DAYS", "180"))
+# Finished (active/rolled-back) tasks keep their archived originals/converted files for review
+# for this many days after activation/rollback; then the files are removed and the task metadata
+# stays. 0 disables this automatic cleanup.
+ARCHIVE_FILE_RETENTION_DAYS = int(os.getenv("ARCHIVE_FILE_RETENTION_DAYS", "14"))
+# Archived (terminal) tasks older than this can be removed with --cleanup-archived-tasks --yes.
+# 0 disables the cleanup. The switch deck and its ownership ledger are never touched.
+ARCHIVED_TASK_RETENTION_DAYS = int(os.getenv("ARCHIVED_TASK_RETENTION_DAYS", "30"))
 # Deck retention (--prune-decks): keep the currently assigned deck + newest N Dumm-E decks/trunk.
 DECK_KEEP_PER_TRUNK = int(os.getenv("DECK_KEEP_PER_TRUNK", "4"))
 
@@ -222,14 +230,8 @@ TIMING_ENABLED = os.getenv("TIMING_ENABLED", "1").strip().lower() not in (
 TIMING_LOG = Path(os.getenv("TIMING_LOG", str(ROOT / "logs" / "timings.jsonl")))
 TIMING_LOG_MAX_BYTES = int(os.getenv("TIMING_LOG_MAX_BYTES", "5242880"))
 
-# ---- worker schedule (step 7, the hourly/daily poll) ---------------------
-# How often the worker wakes to process due assignments. Configurable from the panel; the
-# allowed values are the slots the UI offers, so a hand-edited state file cannot smuggle in
-# an interval the backends cannot express.
-WORKER_INTERVAL_MINUTES = int(os.getenv("WORKER_INTERVAL_MINUTES", "60"))
-WORKER_INTERVAL_SLOTS = (5, 10, 15, 20, 30, 60, 120)
-
-# The one storage contract for queue timestamps: ISO-8601 UTC, second precision, trailing Z.
+# The worker runs continuously under the systemd unit and ticks on WORKER_TICK_SECONDS. The
+# one storage contract for queue timestamps is ISO-8601 UTC, second precision, trailing Z.
 # assignments.py writes it, dates.py converts into it, and the SQLite UNIQUE(deck_id,
 # trunk_id, run_at) constraint plus the due-index all depend on this exact shape.
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"

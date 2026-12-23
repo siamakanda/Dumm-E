@@ -245,7 +245,32 @@ def _detail_lines(details: dict, *, indent: int = 0) -> list[str]:
 EMAIL_RECIPIENTS_MANAGED_KEY = "email_recipients_managed"
 EMAIL_FROM_OVERRIDE_KEY = "notify_email_from_override"
 EMAIL_SUBJECT_PREFIX_OVERRIDE_KEY = "notify_email_subject_prefix_override"
+EMAIL_EVENT_PREFS_KEY = "notify_email_events"
+EMAIL_TEST_LAST_KEY = "notify_test_last_at"
 MAX_EMAIL_RECIPIENTS = 50
+EMAIL_EVENT_CATEGORIES = (
+    ("activation", "Deck activated"),
+    ("failures", "Failures & rollbacks"),
+    ("portal", "Portal API health"),
+)
+_EMAIL_EVENT_GROUPS = {
+    "deck_activated": "activation",
+    "job_failed": "failures",
+    "job_rejected": "failures",
+    "job_needs_input": "failures",
+    "job_activation_blocked": "failures",
+    "assignment_failed": "failures",
+    "assignment_missed": "failures",
+    "rollback_failed": "failures",
+    "backup_failed": "failures",
+    "task_discard_failed": "failures",
+    "task_discard_warning": "failures",
+    "worker_error": "failures",
+    "rollback": "failures",
+    "portal_api_broken": "portal",
+    "portal_api_urgent": "portal",
+    "portal_api_recovered": "portal",
+}
 _EMAIL_ADDRESS_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 
 
@@ -507,11 +532,20 @@ def save_email_options(*, email_from: str = "", subject_prefix: str = "",
     from_value = " ".join(str(email_from or "").replace("\r", " ").replace(
         "\n", " ").split())
     if from_value:
-        parsed_name, address = parseaddr(from_value)
-        if (not address or not _EMAIL_ADDRESS_RE.match(address)
-                or (parsed_name and "<" not in from_value and ">" not in from_value)):
+        parsed = getaddresses([from_value])
+        if len(parsed) != 1:
+            raise ValueError(
+                "From address must be a single address, e.g. Dumm-E <alerts@example.com>.")
+        parsed_name, address = parsed[0]
+        display_name = " ".join(str(parsed_name or "").split())
+        if (not address or address != parsed[0][1] or len(address) > 254
+                or not _EMAIL_ADDRESS_RE.match(address)
+                or any(ch in address for ch in " ,;<>")):
             raise ValueError(
                 "From address must be valid, e.g. Dumm-E <alerts@example.com>.")
+        if len(display_name) > 100:
+            raise ValueError("From display name must be at most 100 characters.")
+        from_value = formataddr((display_name, address)) if display_name else address
     prefix_value = " ".join(str(subject_prefix or "").replace("\r", " ").replace(
         "\n", " ").split())
     if len(prefix_value) > 40:
@@ -522,6 +556,69 @@ def save_email_options(*, email_from: str = "", subject_prefix: str = "",
             _setting_set(active, EMAIL_FROM_OVERRIDE_KEY, from_value or None)
             _setting_set(active, EMAIL_SUBJECT_PREFIX_OVERRIDE_KEY, prefix_value or None)
             return {"email_from": from_value, "subject_prefix": prefix_value}
+    finally:
+        _close_conn(active, owned)
+
+
+def email_event_preferences(*, conn=None) -> dict:
+    """Which event groups are delivered to email (defaults: all enabled)."""
+    active, owned = _open_conn(conn)
+    try:
+        raw = _setting_value(active, EMAIL_EVENT_PREFS_KEY)
+    finally:
+        _close_conn(active, owned)
+    stored = {}
+    if raw:
+        try:
+            loaded = json.loads(raw)
+            if isinstance(loaded, dict):
+                stored = loaded
+        except ValueError:
+            stored = {}
+    return {key: bool(stored.get(key, True)) for key, _label in EMAIL_EVENT_CATEGORIES}
+
+
+def save_email_event_preferences(enabled: dict, *, conn=None) -> dict:
+    prefs = {key: bool(enabled.get(key)) for key, _label in EMAIL_EVENT_CATEGORIES}
+    active, owned = _open_conn(conn)
+    try:
+        with active:
+            _setting_set(active, EMAIL_EVENT_PREFS_KEY, json.dumps(prefs, sort_keys=True))
+            return prefs
+    finally:
+        _close_conn(active, owned)
+
+
+def _email_event_allowed(event: str, *, conn=None) -> bool:
+    if str(event) == "test_email":
+        return True
+    group = _EMAIL_EVENT_GROUPS.get(str(event))
+    if group is None:
+        return True
+    return bool(email_event_preferences(conn=conn).get(group, True))
+
+
+def email_event_groups() -> list[tuple[str, str]]:
+    return list(EMAIL_EVENT_CATEGORIES)
+
+
+def claim_email_test_slot(cooldown_seconds: int = 2, *, now: str | None = None,
+                          conn=None) -> bool:
+    """Atomically record a test-email attempt; False while within the cooldown."""
+    stamp = now or db.now_utc()
+    active, owned = _open_conn(conn)
+    try:
+        with active:
+            current = _setting_value(active, EMAIL_TEST_LAST_KEY)
+            if current:
+                try:
+                    elapsed = (_parse(stamp) - _parse(current)).total_seconds()
+                except (TypeError, ValueError):
+                    elapsed = None
+                if elapsed is not None and elapsed < max(0, int(cooldown_seconds)):
+                    return False
+            _setting_set(active, EMAIL_TEST_LAST_KEY, stamp)
+            return True
     finally:
         _close_conn(active, owned)
 
@@ -560,6 +657,8 @@ def email_settings_summary(*, conn=None) -> dict:
         "env_subject_prefix": env_prefix,
         "effective_from": from_override or env_from or str(config.NOTIFY_SMTP_USER or ""),
         "effective_subject_prefix": prefix_override or env_prefix,
+        "event_preferences": email_event_preferences(conn=conn),
+        "event_categories": list(EMAIL_EVENT_CATEGORIES),
     }
 
 
@@ -751,19 +850,29 @@ def _deliver_row(notification_id: int, *, now: str | None = None,
 
 def send(event: str, message: str, *, level: str = "error", job_id: int | None = None,
          details: dict | None = None, dedupe_key: str | None = None,
-         cooldown_seconds: int = 0) -> dict:
-    """Queue + attempt one notification immediately; transient failures retry in the background."""
+         cooldown_seconds: int = 0, deliver_now: bool = True) -> dict:
+    """Queue one notification; optionally attempt delivery immediately.
+
+    Web routes pass ``deliver_now=False`` so SMTP latency never blocks an HTTP request —
+    the worker dispatcher delivers the pending row within seconds.
+    """
     name = _channel_name()
     if name in ("", "none", "off"):
         return {"sent": False, "channel": "none", "skipped": True}
+    if name in ("email", "smtp") and not _email_event_allowed(event):
+        return {"sent": False, "channel": name, "skipped": True, "filtered": True,
+                "event": event}
     text = message if message.startswith("[Dumm-E]") else f"[Dumm-E] {message}"
     stamp = db.now_utc()
     try:
         notification_id = _enqueue(
             event, text, level=level, job_id=job_id, details=details, channel=name,
-            dedupe_key=dedupe_key, cooldown_seconds=cooldown_seconds, claimed=True,
-            now=stamp)
+            dedupe_key=dedupe_key, cooldown_seconds=cooldown_seconds,
+            claimed=bool(deliver_now), now=stamp)
     except Exception:  # noqa: BLE001 - DB outage: fall back to a direct best-effort send
+        if not deliver_now:
+            return {"sent": False, "channel": name, "queued": False,
+                    "error": "notification store unavailable"}
         try:
             return _dispatch(name, event=event, text=text, level=level, job_id=job_id,
                              details=details)
@@ -771,6 +880,9 @@ def send(event: str, message: str, *, level: str = "error", job_id: int | None =
             return {"sent": False, "channel": name, "error": _redact(str(exc))}
     if notification_id is None:
         return {"sent": False, "channel": name, "skipped": True, "deduplicated": True}
+    if not deliver_now:
+        return {"sent": False, "channel": name, "queued": True, "pending": True,
+                "notification_id": notification_id}
     return _deliver_row(notification_id, now=stamp, already_claimed=True)
 
 
@@ -832,6 +944,68 @@ def deliver_pending(*, limit: int | None = None, now: str | None = None) -> list
     return results
 
 
+def recent_notifications(*, limit: int = 15, conn=None) -> list[dict]:
+    """Newest outbox rows for the Settings delivery history (never raises)."""
+    count = min(50, max(1, int(limit)))
+    owned = conn is None
+    active = conn
+    try:
+        if active is None:
+            active = db.connect()
+        rows = active.execute(
+            "SELECT id, event, level, message, status, channel, attempts, last_error,"
+            " created_at, updated_at, sent_at, next_attempt_at"
+            " FROM notifications ORDER BY id DESC LIMIT ?", (count,)).fetchall()
+        out = []
+        for row in rows:
+            item = {
+                "id": int(row[0]), "event": str(row[1] or ""),
+                "level": str(row[2] or ""), "message": str(row[3] or ""),
+                "status": str(row[4] or ""), "channel": str(row[5] or ""),
+                "attempts": int(row[6] or 0),
+                "last_error": str(row[7]) if row[7] is not None else None,
+                "created_at": row[8], "updated_at": row[9], "sent_at": row[10],
+                "next_attempt_at": row[11],
+            }
+            out.append(item)
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+    finally:
+        if owned and active is not None:
+            active.close()
+
+
+def retry_failed_notifications(*, ids=None, conn=None, now: str | None = None) -> int:
+    """Requeue failed outbox rows (all failed, or just the supplied ids)."""
+    stamp = now or db.now_utc()
+    owned = conn is None
+    active = conn
+    wanted = [int(value) for value in (ids or [])]
+    try:
+        if active is None:
+            active = db.connect()
+        with active:
+            if wanted:
+                placeholders = ",".join("?" * len(wanted))
+                cur = active.execute(
+                    f"UPDATE notifications SET status='pending', attempts=0,"
+                    f" next_attempt_at=?, claimed_at=NULL, last_error=NULL, updated_at=?"
+                    f" WHERE status='failed' AND id IN ({placeholders})",
+                    [stamp, stamp, *wanted])
+            else:
+                cur = active.execute(
+                    "UPDATE notifications SET status='pending', attempts=0,"
+                    " next_attempt_at=?, claimed_at=NULL, last_error=NULL, updated_at=?"
+                    " WHERE status='failed'", (stamp, stamp))
+            return int(cur.rowcount or 0)
+    except Exception:  # noqa: BLE001
+        return 0
+    finally:
+        if owned and active is not None:
+            active.close()
+
+
 def queue_summary(*, conn=None) -> dict:
     """Delivery queue counts for Settings/diagnostics."""
     name = _channel_name()
@@ -839,6 +1013,8 @@ def queue_summary(*, conn=None) -> dict:
     active = conn
     counts = {"pending": 0, "sending": 0, "sent": 0, "failed": 0}
     last_error = None
+    last_sent_at = None
+    last_failed_at = None
     try:
         if active is None:
             active = db.connect()
@@ -850,6 +1026,12 @@ def queue_summary(*, conn=None) -> dict:
             "SELECT last_error FROM notifications WHERE status='failed'"
             " AND last_error IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
         last_error = str(last[0]) if last else None
+        sent = active.execute(
+            "SELECT MAX(sent_at) FROM notifications WHERE status='sent'").fetchone()
+        last_sent_at = str(sent[0]) if sent and sent[0] else None
+        failed = active.execute(
+            "SELECT MAX(updated_at) FROM notifications WHERE status='failed'").fetchone()
+        last_failed_at = str(failed[0]) if failed and failed[0] else None
     except Exception:  # noqa: BLE001 - diagnostics must never fail
         pass
     finally:
@@ -862,4 +1044,6 @@ def queue_summary(*, conn=None) -> dict:
         "sent": counts["sent"],
         "failed": counts["failed"],
         "last_error": last_error,
+        "last_sent_at": last_sent_at,
+        "last_failed_at": last_failed_at,
     }

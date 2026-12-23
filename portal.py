@@ -48,7 +48,6 @@ _STATUS_KINDS = {
 DEFINITIVE_FAILURE_KINDS = frozenset({
     "endpoint_moved", "auth", "schema", "login_html", "http_error", "unknown",
 })
-TRANSIENT_FAILURE_KINDS = frozenset({"unreachable", "server_error", "rate_limited"})
 FAILURE_KIND_LABELS = {
     "endpoint_moved": "endpoint moved or method changed",
     "auth": "credentials expired or auth scheme changed",

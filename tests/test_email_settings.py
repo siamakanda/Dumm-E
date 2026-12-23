@@ -10,10 +10,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import admin_audit
 import config
+import db
 import notify
 from webapp import security
 from webapp.app import create_app
-import webapp.routes.system as system_routes
 
 PASSWORD_HASH = security.hash_password("s3cret")
 TOKEN_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
@@ -27,7 +27,6 @@ def app(monkeypatch):
     monkeypatch.setattr(config, "WEB_COOKIE_SECURE", False)
     monkeypatch.setattr(security, "login_throttle", security.LoginThrottle())
     monkeypatch.setattr(security, "password_throttle", security.LoginThrottle())
-    monkeypatch.setattr(system_routes, "_EMAIL_TEST_LAST", {})
     return create_app()
 
 
@@ -104,16 +103,16 @@ def test_system_page_shows_env_fallback_and_start_managing(client, monkeypatch):
     _email_config(monkeypatch)
     _login(client)
 
-    html = client.get("/system").text
+    html = client.get("/settings/notifications").text
     assert "Email notifications" in html
     assert "Using recipients from .env" in html
     assert "env-one@example.com" in html and "env-two@example.com" in html
     assert "Start managing recipients" in html
     assert 'id="email-new"' not in html
 
-    response = client.post("/system/email/manage", data={"csrf_token": _token(html)})
+    response = client.post("/settings/notifications/manage", data={"csrf_token": _token(html)})
     assert response.status_code == 303
-    assert response.headers["location"] == "/system?notice=email_imported"
+    assert response.headers["location"] == "/settings/notifications?notice=email_imported"
     summary = notify.email_settings_summary()
     assert summary["managed"] is True
     assert [r["email"] for r in summary["recipients"]] == [
@@ -123,7 +122,7 @@ def test_system_page_shows_env_fallback_and_start_managing(client, monkeypatch):
               if row.get("event") == "email_recipients_imported"]
     assert events and events[-1]["imported"] == 2
 
-    managed = client.get("/system").text
+    managed = client.get("/settings/notifications").text
     assert "Using recipients from .env" not in managed
     assert 'id="email-new"' in managed
     assert "env-one@example.com" in managed
@@ -134,47 +133,53 @@ def test_add_edit_toggle_delete_recipient_routes(client, monkeypatch):
     _email_config(monkeypatch)
     _login(client)
     notify.start_managing_email_recipients()
-    page = client.get("/system").text
+    page = client.get("/settings/notifications").text
     token = _token(page)
 
-    added = client.post("/system/email/recipients", data={
+    added = client.post("/settings/notifications/recipients", data={
         "csrf_token": token, "email": "Ops@Example.com", "name": "  Operations  "})
     assert added.status_code == 303
-    assert added.headers["location"] == "/system?notice=email_recipient_added"
+    assert added.headers["location"] == "/settings/notifications?notice=email_recipient_added"
     row = next(r for r in notify.email_settings_summary()["recipients"]
                if r["email"] == "ops@example.com")
     assert row["name"] == "Operations" and row["active"] is True
 
-    invalid = client.post("/system/email/recipients", data={
+    invalid = client.post("/settings/notifications/recipients", data={
         "csrf_token": token, "email": "not-an-email", "name": "Bad"})
     assert invalid.status_code == 400
     assert "valid email address" in invalid.text
     assert 'value="not-an-email"' in invalid.text
 
-    duplicate = client.post("/system/email/recipients", data={
+    duplicate = client.post("/settings/notifications/recipients", data={
         "csrf_token": token, "email": "ops@example.com"})
     assert duplicate.status_code == 400
     assert "already in the list" in duplicate.text
 
-    edited = client.post(f"/system/email/recipients/{row['id']}", data={
+    edited = client.post(f"/settings/notifications/recipients/{row['id']}", data={
         "csrf_token": token, "email": "oncall@example.com", "name": "On-call"})
     assert edited.status_code == 303
-    assert edited.headers["location"] == "/system?notice=email_recipient_updated"
+    assert edited.headers["location"] == "/settings/notifications?notice=email_recipient_updated"
     updated = next(r for r in notify.email_settings_summary()["recipients"]
                    if r["id"] == row["id"])
     assert updated["email"] == "oncall@example.com" and updated["name"] == "On-call"
 
-    disabled = client.post(f"/system/email/recipients/{row['id']}/toggle",
+    disabled = client.post(f"/settings/notifications/recipients/{row['id']}/toggle",
                            data={"csrf_token": token})
-    assert disabled.headers["location"] == "/system?notice=email_recipient_disabled"
+    assert disabled.headers["location"] == "/settings/notifications?notice=email_recipient_disabled"
     assert next(r for r in notify.email_settings_summary()["recipients"]
                 if r["id"] == row["id"])["active"] is False
-    enabled = client.post(f"/system/email/recipients/{row['id']}/toggle",
+    enabled = client.post(f"/settings/notifications/recipients/{row['id']}/toggle",
                           data={"csrf_token": token})
-    assert enabled.headers["location"] == "/system?notice=email_recipient_enabled"
+    assert enabled.headers["location"] == "/settings/notifications?notice=email_recipient_enabled"
 
-    deleted = client.post(f"/system/email/recipients/{row['id']}/delete",
-                          data={"csrf_token": token})
+    unconfirmed = client.post(f"/settings/notifications/recipients/{row['id']}/delete",
+                              data={"csrf_token": token})
+    assert unconfirmed.status_code == 400
+    assert "Confirm recipient deletion" in unconfirmed.text
+    assert any(r["id"] == row["id"] for r in notify.email_settings_summary()["recipients"])
+
+    deleted = client.post(f"/settings/notifications/recipients/{row['id']}/delete",
+                          data={"csrf_token": token, "confirm": "1"})
     assert deleted.status_code == 303
     assert all(r["id"] != row["id"] for r in
                notify.email_settings_summary()["recipients"])
@@ -183,17 +188,17 @@ def test_add_edit_toggle_delete_recipient_routes(client, monkeypatch):
                      "email_recipient_toggled", "email_recipient_deleted"):
         assert expected in actions
 
-    missing = client.post("/system/email/recipients/9999/toggle",
+    missing = client.post("/settings/notifications/recipients/9999/toggle",
                           data={"csrf_token": token})
     assert missing.status_code == 404
 
 
 def test_recipient_routes_require_auth_and_csrf(client):
-    assert client.post("/system/email/manage").status_code == 303
+    assert client.post("/settings/notifications/manage").status_code == 303
     _login(client)
-    assert client.post("/system/email/recipients", data={"email": "a@b.com"}).status_code == 403
-    assert client.post("/system/email/test").status_code == 403
-    assert client.post("/system/email/options", data={"email_from": "x@y.com"}).status_code == 403
+    assert client.post("/settings/notifications/recipients", data={"email": "a@b.com"}).status_code == 403
+    assert client.post("/settings/notifications/test").status_code == 403
+    assert client.post("/settings/notifications/options", data={"email_from": "x@y.com"}).status_code == 403
 
 
 def test_managed_delivery_uses_active_recipients_and_never_falls_back(client, monkeypatch):
@@ -201,8 +206,8 @@ def test_managed_delivery_uses_active_recipients_and_never_falls_back(client, mo
     smtp_cls = _enable_fake_smtp(monkeypatch)
     _login(client)
     notify.start_managing_email_recipients()
-    token = _token(client.get("/system").text)
-    client.post("/system/email/recipients", data={
+    token = _token(client.get("/settings/notifications").text)
+    client.post("/settings/notifications/recipients", data={
         "csrf_token": token, "email": "third@example.com", "name": "Third"})
     rows = notify.email_settings_summary()["recipients"]
     second = next(r for r in rows if r["email"] == "env-two@example.com")
@@ -214,7 +219,7 @@ def test_managed_delivery_uses_active_recipients_and_never_falls_back(client, mo
     assert "third@example.com" in to_header and "env-one@example.com" in to_header
     assert "env-two@example.com" in to_header
 
-    client.post(f"/system/email/recipients/{second['id']}/toggle",
+    client.post(f"/settings/notifications/recipients/{second['id']}/toggle",
                 data={"csrf_token": token})
     assert notify.send("test_email", "again")["sent"] is True
     to_header = smtp_cls.instances[-1].messages[-1]["To"]
@@ -222,8 +227,8 @@ def test_managed_delivery_uses_active_recipients_and_never_falls_back(client, mo
     assert "env-one@example.com" in to_header
 
     for row in notify.email_settings_summary()["recipients"]:
-        client.post(f"/system/email/recipients/{row['id']}/delete",
-                    data={"csrf_token": token})
+        client.post(f"/settings/notifications/recipients/{row['id']}/delete",
+                    data={"csrf_token": token, "confirm": "1"})
     failed = notify.send("test_email", "none left")
     assert failed["sent"] is False
     assert "No active email recipients configured" in failed["error"]
@@ -241,32 +246,38 @@ def test_sender_and_subject_overrides(client, monkeypatch):
     smtp_cls = _enable_fake_smtp(monkeypatch)
     _login(client)
     notify.start_managing_email_recipients()
-    token = _token(client.get("/system").text)
+    token = _token(client.get("/settings/notifications").text)
 
-    saved = client.post("/system/email/options", data={
+    saved = client.post("/settings/notifications/options", data={
         "csrf_token": token,
         "email_from": "Dumm-E Alerts <alerts2@example.com>",
         "email_subject_prefix": "[Rates]",
     })
     assert saved.status_code == 303
-    assert saved.headers["location"] == "/system?notice=email_options_saved"
+    assert saved.headers["location"] == "/settings/notifications?notice=email_options_saved"
     summary = notify.email_settings_summary()
     assert summary["effective_from"] == "Dumm-E Alerts <alerts2@example.com>"
     assert summary["effective_subject_prefix"] == "[Rates]"
-    page = client.get("/system").text
+    page = client.get("/settings/notifications").text
     assert "alerts2@example.com" in page and "[Rates]" in page
 
-    invalid = client.post("/system/email/options", data={
+    invalid = client.post("/settings/notifications/options", data={
         "csrf_token": token, "email_from": "bad-from", "email_subject_prefix": "x" * 41})
     assert invalid.status_code == 400
     assert "From address" in invalid.text or "Subject prefix" in invalid.text
+
+    multiple = client.post("/settings/notifications/options", data={
+        "csrf_token": token, "email_from": "a@example.com, b@example.com",
+        "email_subject_prefix": "[X]"})
+    assert multiple.status_code == 400
+    assert "single address" in multiple.text
 
     assert notify.send("test_email", "override check")["sent"] is True
     message = smtp_cls.instances[-1].messages[-1]
     assert message["From"] == "Dumm-E Alerts <alerts2@example.com>"
     assert message["Subject"].startswith("[Rates] test email:")
 
-    cleared = client.post("/system/email/options", data={
+    cleared = client.post("/settings/notifications/options", data={
         "csrf_token": token, "email_from": "", "email_subject_prefix": ""})
     assert cleared.status_code == 303
     summary = notify.email_settings_summary()
@@ -274,7 +285,7 @@ def test_sender_and_subject_overrides(client, monkeypatch):
     assert summary["from_override"] == "" and summary["subject_prefix_override"] == ""
     assert summary["effective_from"] == "Dumm-E <alerts@example.com>"
     assert summary["effective_subject_prefix"] == "[Dumm-E]"
-    assert "Reset email settings to .env" not in client.get("/system").text
+    assert "Reset email settings to .env" not in client.get("/settings/notifications").text
 
 
 def test_test_email_button_and_guards(client, monkeypatch):
@@ -282,23 +293,33 @@ def test_test_email_button_and_guards(client, monkeypatch):
     smtp_cls = _enable_fake_smtp(monkeypatch)
     _login(client)
     notify.start_managing_email_recipients()
-    token = _token(client.get("/system").text)
+    token = _token(client.get("/settings/notifications").text)
 
-    sent = client.post("/system/email/test", data={"csrf_token": token})
+    sent = client.post("/settings/notifications/test", data={"csrf_token": token})
     assert sent.status_code == 303
-    assert sent.headers["location"] == "/system?notice=email_test_sent"
+    assert sent.headers["location"] == "/settings/notifications?notice=email_test_sent"
+    # The web request queues the test email without blocking on SMTP.
+    assert smtp_cls.instances == []
+    assert notify.queue_summary()["pending"] == 1
+    delivered = notify.deliver_pending()
+    assert delivered and delivered[0]["sent"] is True
     message = smtp_cls.instances[-1].messages[-1]
     assert "test notification from dumm-e" in message.get_content().lower()
     assert "env-one@example.com" in message["To"]
     assert "Requested by:" in message.get_content() or "requested_by" in message.get_content()
 
-    throttled = client.post("/system/email/test", data={"csrf_token": token})
+    throttled = client.post("/settings/notifications/test", data={"csrf_token": token})
     assert throttled.status_code == 429
     assert "Wait a moment" in throttled.text
 
-    monkeypatch.setattr(system_routes, "_EMAIL_TEST_LAST", {})
+    conn = db.connect()
+    try:
+        with conn:
+            conn.execute("DELETE FROM settings WHERE key='notify_test_last_at'")
+    finally:
+        conn.close()
     monkeypatch.setattr(config, "NOTIFY_CHANNEL", "none")
-    disabled = client.post("/system/email/test", data={"csrf_token": token})
+    disabled = client.post("/settings/notifications/test", data={"csrf_token": token})
     assert disabled.status_code == 400
     assert "NOTIFY_CHANNEL=email" in disabled.text
 
@@ -371,3 +392,88 @@ def test_health_alert_uses_dashboard_managed_recipients(monkeypatch):
     to_header = message["To"]
     assert "Ops <ops@example.com>" in to_header and "On-call <oncall@example.com>" in to_header
     assert "legacy@example.com" not in to_header
+
+
+def test_email_event_preferences_filter_only_email_events(client, monkeypatch):
+    _email_config(monkeypatch)
+    smtp_cls = _enable_fake_smtp(monkeypatch)
+    _login(client)
+    notify.start_managing_email_recipients()
+    token = _token(client.get("/settings/notifications").text)
+
+    saved = client.post("/settings/notifications/events", data={
+        "csrf_token": token, "failures": "1", "portal": "1"})
+    assert saved.status_code == 303
+    assert saved.headers["location"] == "/settings/notifications?notice=email_events_saved"
+    prefs = notify.email_event_preferences()
+    assert prefs == {"activation": False, "failures": True, "portal": True}
+    page = client.get("/settings/notifications").text
+    assert "Email events" in page and "Deck activated" in page
+
+    activated = notify.send("deck_activated", "Deck is live")
+    assert activated["filtered"] is True and activated["skipped"] is True
+    assert smtp_cls.instances == [] and notify.queue_summary()["pending"] == 0
+
+    assert notify.send("job_failed", "failure")["sent"] is True
+    assert len(smtp_cls.instances) == 1
+    assert notify.send("portal_api_broken", "portal")["sent"] is True
+    assert notify.send("test_email", "test")["sent"] is True
+    assert len(smtp_cls.instances) == 3
+
+    # Enabling activation again lets the next activation email through.
+    assert client.post("/settings/notifications/events", data={
+        "csrf_token": token, "activation": "1", "failures": "1", "portal": "1"
+    }).status_code == 303
+    assert notify.send("deck_activated", "Deck is live again")["sent"] is True
+    assert "deck activated" in smtp_cls.instances[-1].messages[-1]["Subject"].lower()
+
+
+def test_outbox_history_and_retry_failed_notifications(client, monkeypatch):
+    _email_config(monkeypatch)
+    smtp_cls = _enable_fake_smtp(monkeypatch)
+    _login(client)
+    notify.start_managing_email_recipients()
+    token = _token(client.get("/settings/notifications").text)
+
+    class FailingSMTP:
+        def __init__(self, *args, **kwargs):
+            raise OSError("smtp down")
+
+    monkeypatch.setattr(notify.smtplib, "SMTP", FailingSMTP)
+    failed = notify.send("job_failed", "first failure", job_id=7)
+    assert failed["sent"] is False and failed["queued"] is True
+    # Exhaust retries quickly: force the row to failed.
+    conn = db.connect()
+    try:
+        with conn:
+            conn.execute(
+                "UPDATE notifications SET status='failed', attempts=6,"
+                " last_error='smtp down', updated_at='2026-12-23T00:00:00Z'"
+                " WHERE id=?", (failed["notification_id"],))
+    finally:
+        conn.close()
+    summary = notify.queue_summary()
+    assert summary["failed"] == 1 and summary["last_error"] == "smtp down"
+
+    page = client.get("/settings/notifications").text
+    assert "Recent notifications" in page and "first failure" in page
+    assert "smtp down" in page and "Retry all failed" in page
+
+    # Restore working SMTP and retry through the dashboard route.
+    smtp_cls = _enable_fake_smtp(monkeypatch)
+    retried = client.post("/settings/notifications/retry-failed", data={
+        "csrf_token": token, "notification_id": str(failed["notification_id"])})
+    assert retried.status_code == 303
+    assert retried.headers["location"] == "/settings/notifications?notice=email_failed_retried"
+    assert notify.queue_summary()["failed"] == 0
+    assert notify.queue_summary()["pending"] == 1
+    delivered = notify.deliver_pending()
+    assert delivered and delivered[0]["sent"] is True
+    message = smtp_cls.instances[-1].messages[-1]
+    assert message["Subject"].startswith("[Dumm-E] job failed:")
+
+    # No failed rows left -> notice instead of a spurious retry.
+    none_left = client.post("/settings/notifications/retry-failed", data={"csrf_token": token})
+    assert none_left.headers["location"] == "/settings/notifications?notice=email_no_failed"
+    actions = [row.get("event") for row in admin_audit.records()]
+    assert "email_notifications_retried" in actions

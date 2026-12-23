@@ -380,7 +380,7 @@ def test_system_page_lists_recent_commands(client):
     commands.enqueue("sync_trunks", requested_by="admin")
     _login(client)
 
-    html = client.get("/system").text
+    html = client.get("/settings/diagnostics").text
 
     assert "Recent commands" in html
     assert "sync_trunks" in html and "pending" in html

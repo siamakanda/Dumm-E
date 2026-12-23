@@ -1,7 +1,8 @@
-{% extends "base.html" %}
-{% block title %}Trunks &mdash; Dumm-E{% endblock %}
-{% block content %}
-<h1>Trunks</h1>
+{% extends "settings/base.html" %}
+{% block page_title %}Trunks{% endblock %}
+{% block page_subtitle %}Synced switch trunks and their currently active rate decks.{% endblock %}
+{% block breadcrumb_current %}<span class="crumb-sep" aria-hidden="true">›</span> <span>Trunks</span>{% endblock %}
+{% block settings_content %}
 
 <section class="card">
   <form method="post" action="/trunks/sync" class="inline">

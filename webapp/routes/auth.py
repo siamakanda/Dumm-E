@@ -62,7 +62,8 @@ async def login_submit(request: Request, username: str = Form(""),
         return render(request, "login.html",
                       {"error": "Too many failed attempts. Try again later."},
                       status_code=429)
-    if not security.check_credentials(username, password):
+    user = security.authenticate_user(username, password)
+    if user is None:
         security.login_throttle.record_failure(ip)
         web_log.emit_request("login_failure", request, level="warn", status=401,
                              attempted_user=attempted, reason="invalid credentials")
@@ -71,10 +72,15 @@ async def login_submit(request: Request, username: str = Form(""),
                       status_code=401)
     security.login_throttle.reset(ip)
     request.session.clear()
-    request.session["user"] = str(username)
+    request.session["user"] = user["username"]
+    request.session["user_id"] = user["id"]
+    request.session["role"] = user["role"]
+    request.session["display_name"] = user["display_name"]
+    request.session["user_epoch"] = str(user["session_epoch"])
     request.session["csrf_token"] = security.new_csrf_token()
     request.session["pw_epoch"] = security.password_epoch()
-    web_log.emit_request("login_success", request, status=303)
+    web_log.emit_request("login_success", request, status=303, actor=user["username"],
+                         role=user["role"])
     return RedirectResponse("/", status_code=303)
 
 

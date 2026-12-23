@@ -203,8 +203,6 @@ def test_the_same_deck_cannot_be_queued_twice_on_one_trunk():
 
 def test_the_install_hint_names_install_sh_on_systemd(monkeypatch, capsys):
     monkeypatch.setattr("scheduling.scheduler.installed", lambda: False)
-    monkeypatch.setattr("scheduling.scheduler.backend", lambda: "systemd")
-    monkeypatch.setattr("scheduling.scheduler.configured_interval", lambda: 60)
 
     schedule(FakePortal(), now="2026-11-30T00:00:00Z")
 

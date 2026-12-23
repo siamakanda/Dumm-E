@@ -5,9 +5,7 @@ import datetime as dt
 from typing import Any
 
 import assignments
-import config
 import scheduler
-import worker_schedule
 from dates import (display_date, display_local, display_utc, local_now_text,
                    require_date, require_time, to_local_instant, utc_midnight)
 from domain import MissingInput
@@ -84,16 +82,13 @@ def schedule_after_upload(
             console.field("When", console.dim(result["note"]))
         return result or {"job_id": job_id, "status": assignments.PENDING}
     installed = scheduler.installed()
-    schedule = worker_schedule.label(scheduler.configured_interval())
     if installed:
-        console.field("Worker", console.dim(f"{schedule} - installed"))
+        console.field("Worker", console.dim("systemd service - installed"))
     elif installed is False:
-        installer = config.ROOT / ("install.sh" if scheduler.backend() == "systemd"
-                                   else "install.bat")
-        console.field("Worker", console.dim(f"{schedule} - not installed yet"))
-        console.field("Install", console.dim(f'run "{installer}" once'))
+        console.field("Worker", console.dim("systemd service - not installed yet"))
+        console.field("Install", console.dim('run "./install.sh" once'))
     else:
-        console.field("Worker", console.dim(f"{schedule} (install the worker once)"))
+        console.field("Worker", console.dim("systemd not available on this host"))
     return {"job_id": job_id, "status": assignments.PENDING, "run_at": run_at}
 
 

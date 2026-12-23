@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ self.page_title() }} &mdash; Dumm-E{% endblock %}
+{% block topbar_breadcrumb %}Dashboard <span class="crumb-sep" aria-hidden="true">›</span> <a href="/settings">Settings</a>{% block breadcrumb_current %}{% endblock %}{% endblock %}
+{% block content %}
+<div class="settings-layout">
+  <div class="page-heading">
+    <div>
+      <h1>{% block page_title %}Settings{% endblock %}</h1>
+      <p class="page-subtitle">{% block page_subtitle %}{% endblock %}</p>
+    </div>
+    {% block page_actions %}{% endblock %}
+  </div>
+  <nav class="settings-nav" aria-label="Settings sections">
+    <a href="/settings" {% if request.url.path == '/settings' %}aria-current="page"{% endif %}>Overview</a>
+    <a href="/trunks" {% if request.url.path.startswith('/trunks') %}aria-current="page"{% endif %}>Trunks</a>
+    {% if is_admin %}<a href="/settings/users" {% if request.url.path.startswith('/settings/users') %}aria-current="page"{% endif %}>Users</a>{% endif %}
+    {% if is_admin %}<a href="/settings/notifications" {% if request.url.path.startswith('/settings/notifications') %}aria-current="page"{% endif %}>Notifications</a>{% endif %}
+    <a href="/learning" {% if request.url.path.startswith('/learning') %}aria-current="page"{% endif %}>Mappings</a>
+    <a href="/audit" {% if request.url.path.startswith('/audit') %}aria-current="page"{% endif %}>Audit</a>
+    {% if is_admin %}<a href="/settings/diagnostics" {% if request.url.path.startswith('/settings/diagnostics') %}aria-current="page"{% endif %}>Diagnostics</a>{% endif %}
+    <a href="/settings/account" {% if request.url.path.startswith('/settings/account') %}aria-current="page"{% endif %}>My account</a>
+  </nav>
+  <div class="settings-content">
+    {% if notice %}<div role="status" class="notice">{{ notice }}</div>{% endif %}
+    {% block settings_content %}{% endblock %}
+  </div>
+</div>
+{% endblock %}

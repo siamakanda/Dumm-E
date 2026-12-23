@@ -221,7 +221,9 @@ def job_diff(request: Request, job_id: int) -> HTMLResponse:
     job = context["job"]
     summary = context["diff_summary"]
     conn = db.connect()
+    detail_pruned_at = None
     try:
+        detail_pruned_at = jobs.get_diff_detail_pruned(job_id, conn=conn)
         change = request.query_params.get("change", "all").strip().lower()
         if change not in {key for key, _ in DIFF_CHANGES}:
             change = "all"
@@ -239,7 +241,19 @@ def job_diff(request: Request, job_id: int) -> HTMLResponse:
         pages = 1
         unavailable = False
         delta_warning = None
-        if summary and not summary["counts"].get("unavailable"):
+        if detail_pruned_at and summary and not summary["counts"].get("unavailable"):
+            # The summary is permanent; the large per-prefix table was aged out. Do not make
+            # the empty table look like a failed or missing diff.
+            active_count = int(summary["counts"].get("active_prefix_count") or 0)
+            prefix_count = int(summary["counts"].get("prefix_count") or 0)
+            if active_count > 0 and prefix_count < config.PREFIX_COUNT_FULL_WARN * active_count:
+                delta_warning = {
+                    "prefix_count": prefix_count,
+                    "active_prefix_count": active_count,
+                    "ratio": prefix_count / active_count,
+                    "threshold": config.PREFIX_COUNT_FULL_WARN,
+                }
+        elif summary and not summary["counts"].get("unavailable"):
             rows, total = jobs.query_diff_rows(
                 job_id, change=None if change == "all" else change, q=q,
                 sort=sort, order=order, page=page, page_size=DIFF_PAGE_SIZE, conn=conn)
@@ -287,6 +301,7 @@ def job_diff(request: Request, job_id: int) -> HTMLResponse:
                    "active": key == change} for key, label in DIFF_CHANGES]
     context.update({
         "summary": summary,
+        "detail_pruned_at": detail_pruned_at,
         "editable": job["status"] in EDITABLE_STATUSES,
         "notice": _notice_text(request.query_params.get("notice")),
         "unavailable": unavailable, "rows": rows, "total": total, "page": page,

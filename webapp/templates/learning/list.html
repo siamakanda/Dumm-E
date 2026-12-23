@@ -1,13 +1,50 @@
-{% extends "base.html" %}
-{% block title %}Learning &mdash; Dumm-E{% endblock %}
-{% block content %}
-<h1>Learning</h1>
+{% extends "settings/base.html" %}
+{% block page_title %}Mappings{% endblock %}
+{% block page_subtitle %}Remembered column layouts and learned aliases. Column-name aliases are global across all trunks; value transforms stay carrier-scoped.{% endblock %}
+{% block breadcrumb_current %}<span class="crumb-sep" aria-hidden="true">›</span> <span>Mappings</span>{% endblock %}
+{% block settings_content %}
 
 {% if errors %}
   <div role="alert" class="error">
     <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
   </div>
 {% endif %}
+
+<section class="card settings-card remembered-mappings-card" id="remembered-mappings">
+  <div class="card-head">
+    <div>
+      <h2>Remembered Mappings</h2>
+      <p class="card-sub">Reuse known column layouts for repeat carrier files.</p>
+    </div>
+    <a class="text-link" href="/learning">Manage all mappings</a>
+  </div>
+  {% if profiles %}
+    <ul class="mapping-list">
+      {% for p in profiles[:3] %}
+        <li class="mapping-row">
+          <div class="mapping-main">
+            <strong>{{ p.carrier_name or "Unknown carrier" }}{% if p.map_summary %} · {{ p.map_summary }}{% endif %}</strong>
+            <span class="muted">
+              {{ "Active" if p.active else "Not applied to new uploads" }}
+              · Confirmed {{ p.confirmed_at | short_date }}
+              {% if p.review_needed %}<span class="badge severity-warn">Review needed</span>{% endif %}
+            </span>
+          </div>
+          <form method="post" action="/learning/profile/{{ p.id }}/toggle" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="next" value="/learning">
+            <button type="submit" class="button secondary compact">{{ "Disable" if p.active else "Enable" }}</button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+    {% if profiles | length > 3 %}
+      <p class="settings-meta">Showing the 3 most recent of {{ profiles | length }} saved mappings.</p>
+    {% endif %}
+  {% else %}
+    <p class="muted">No remembered mappings yet. Map an unknown file to save one.</p>
+  {% endif %}
+</section>
 
 <section class="card">
   <h2>Global column aliases</h2>

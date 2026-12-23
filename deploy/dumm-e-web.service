@@ -1,18 +1,43 @@
-# Example systemd *user* unit for the dashboard web process.
-# Install at ~/.config/systemd/user/dumm-e-web.service (adjust WorkingDirectory/ExecStart to
-# your checkout), then: systemctl --user daemon-reload && systemctl --user enable --now dumm-e-web
 [Unit]
 Description=Dumm-E dashboard web (uvicorn)
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/root/Dumm-E
+User=dumme
+Group=dumme
+WorkingDirectory=/opt/dumm-e
+Environment=HOME=/var/lib/dumm-e
+Environment=PYTHONUNBUFFERED=1
 UMask=0077
-ExecStart=/root/Dumm-E/.venv/bin/python -m uvicorn webapp.app:app --host 127.0.0.1 --port 8000
-Restart=on-failure
-RestartSec=5
-StandardOutput=append:/root/Dumm-E/logs/web.log
-StandardError=append:/root/Dumm-E/logs/web.log
+ExecStart=/opt/dumm-e/.venv/bin/python -m uvicorn webapp.app:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=3
+
+# --- Hardening --------------------------------------------------------------
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectClock=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+ReadWritePaths=/opt/dumm-e/data /opt/dumm-e/logs /opt/dumm-e/inbox /var/lib/dumm-e
+
+StandardOutput=append:/opt/dumm-e/logs/web.log
+StandardError=append:/opt/dumm-e/logs/web.log
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target

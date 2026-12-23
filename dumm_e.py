@@ -28,11 +28,9 @@ import requests
 import config
 import panel
 import scheduler
-import session_lock
 import setup_check
 import state
 import worker_check
-import worker_schedule
 from scheduling import ask_for_instant, schedule_after_upload
 from worker import report_results, report_rollback, rollback_job, run_due
 from dates import display_local, display_utc, require_date, require_time, to_iso
@@ -90,7 +88,6 @@ ASSIGNMENTS_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 WORKER_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Set Run Interval", ("worker", "interval")),
     ("Test Worker", ("worker", "test")),
     ("Install Worker", ("worker", "install")),
     ("Remove Worker", ("worker", "remove")),
@@ -136,6 +133,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.cleanup_archive:
         return _cleanup_archive(apply=args.yes)
 
+    if args.cleanup_archived_tasks:
+        return _cleanup_archived_tasks(apply=args.yes)
+
+    if args.cleanup_terminal_files:
+        return _cleanup_terminal_files(apply=args.yes)
+
     if args.prune_decks:
         return _prune_decks(apply=args.yes)
 
@@ -148,21 +151,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         return _self_test()
 
-    if args.tray:
-        from tray import run as run_tray
-
-        return run_tray()
-
     ask = _make_ask()
 
     if args.menu or _wants_menu(argv):
         return _menu(ask)
-
-    if args.run_scheduled:
-        # The worker is headless: its output is a log somebody reads hours later, so every run
-        # gets one timestamped line instead of another banner. Without this, `logs/scheduler.log`
-        # is a wall of identical boxes with no way to tell when anything happened.
-        return _run_scheduled_logged()
 
     if args.worker:
         from daemon import run_forever
@@ -279,6 +271,58 @@ def _cleanup_archive(*, apply: bool) -> int:
         console.error(f"could not delete {error['path']}: {error['error']}")
     if not apply and result["would_delete"]:
         print("pass --yes to delete these unreferenced files")
+    return 1 if result["errors"] else 0
+
+
+def _cleanup_archived_tasks(*, apply: bool) -> int:
+    import retention
+
+    try:
+        result = retention.cleanup_archived_tasks(dry_run=not apply)
+    except (OSError, sqlite3.Error) as exc:
+        console.error(str(exc))
+        return 2
+    if result["disabled"]:
+        print("archived task cleanup is disabled (ARCHIVED_TASK_RETENTION_DAYS=0)")
+        return 0
+    verb = "deleted" if apply else "would delete"
+    print(f"archived task cleanup ({'applied' if apply else 'dry-run'}): "
+          f"{result['would_delete_jobs']} task(s), {result['would_delete_files']} file(s) "
+          f"archived before {result['cutoff']}")
+    for item in result["jobs"]:
+        print(f"  {verb}: task #{item['id']} ({item['status']}, archived {item['archived_at']})")
+    for error in result["errors"]:
+        console.error(f"could not delete task #{error['job_id']}: {error['error']}")
+    if not apply and result["would_delete_jobs"]:
+        print("pass --yes to delete these archived tasks locally (switch decks are untouched)")
+    return 1 if result["errors"] else 0
+
+
+def _cleanup_terminal_files(*, apply: bool) -> int:
+    import retention
+
+    try:
+        result = retention.cleanup_terminal_files(dry_run=not apply)
+    except (OSError, sqlite3.Error) as exc:
+        console.error(str(exc))
+        return 2
+    if result["disabled"]:
+        print("terminal archive file cleanup is disabled (ARCHIVE_FILE_RETENTION_DAYS=0)")
+        return 0
+    verb = "deleted" if apply else "would delete"
+    print(f"terminal archive file cleanup ({'applied' if apply else 'dry-run'}): "
+          f"{result['would_delete_files']} file(s) from {result['would_delete_jobs']} task(s), "
+          f"{result['total_bytes']} bytes older than {result['days']} days "
+          f"(cutoff {result['cutoff']})")
+    for item in result["jobs"]:
+        print(f"  {verb}: task #{item['job_id']} ({item['status']}, {len(item['files'])} file(s))")
+        for file_item in item["files"]:
+            print(f"    {file_item['path']} ({file_item['size_bytes']} bytes)")
+    for error in result["errors"]:
+        console.error(f"could not delete {error['path']}: {error['error']}")
+    if not apply and result["would_delete_files"]:
+        print("pass --yes to delete these archived files "
+              "(task rows, summaries and audit history stay)")
     return 1 if result["errors"] else 0
 
 
@@ -405,11 +449,12 @@ def _needs_setup(args: argparse.Namespace) -> bool:
 def _is_interactive_conversion(args: argparse.Namespace) -> bool:
     """The one path that cannot work without credentials."""
     return not any((args.install_scheduler, args.remove_scheduler, args.list_assignments,
-                    args.cancel_assignment is not None, args.run_scheduled, args.test_worker,
-                    args.version, args.status, args.tray, args.dry_run, args.worker,
+                    args.cancel_assignment is not None, args.test_worker,
+                    args.version, args.status, args.dry_run, args.worker,
                     args.backup_db, args.verify_backup, args.verify_latest_backup,
-                    args.restore_db, args.cleanup_archive,
-                    args.prune_decks, args.timing_report, args.check_portal,
+                    args.restore_db, args.cleanup_archive, args.cleanup_archived_tasks,
+                    args.cleanup_terminal_files, args.prune_decks, args.timing_report,
+                    args.check_portal,
                     args.check_portal_export, args.self_test, args.yes, args.force))
 
 
@@ -443,8 +488,6 @@ def _dispatch(args: argparse.Namespace, ask) -> int:
         return _list_assignments()
     if args.cancel_assignment is not None:
         return _cancel_assignment(args.cancel_assignment)
-    if args.run_scheduled:
-        return _run_scheduled()
     if args.test_worker:
         return _test_worker()
     _validate_cli_flags(args)
@@ -509,20 +552,12 @@ def _open_folder_available() -> bool:
 
 
 def _menu(ask) -> int:
-    """Run the control panel under the session lock, then hand off to the tray on Windows."""
-    lock = session_lock.SessionLock(config.SESSION_LOCK)
-    if not lock.acquire():
-        console.error("Dumm-E is already running in the tray or another control panel")
-        return 2
-    try:
-        return _menu_loop(ask)
-    finally:
-        lock.release()
-        _start_tray()
+    """Run the control panel."""
+    return _menu_loop(ask)
 
 
 def _menu_loop(ask) -> int:
-    """The panel loop itself; ``_menu`` owns the session lock around this."""
+    """The panel loop itself."""
     _invalidate_state()
     while True:
         try:
@@ -558,27 +593,6 @@ def _menu_loop(ask) -> int:
             console.blank()
             console.error(str(exc))
             console.pause()
-
-
-def _start_tray() -> None:
-    """Windows only: keep the worker alive with a tray icon after the panel closes."""
-    if os.name != "nt" or os.environ.get("DUMME_NO_TRAY"):
-        return
-    pythonw = Path(sys.executable).with_name("pythonw.exe")
-    exe = str(pythonw if pythonw.exists() else sys.executable)
-    try:
-        subprocess.Popen(
-            [exe, str(config.ROOT / "dumm_e.py"), "--tray"],
-            cwd=str(config.ROOT),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except OSError as exc:
-        from tray import _log
-
-        _log(f"could not start tray: {exc}")
 
 
 # The snapshot is a couple of hundred milliseconds of real work (a subprocess, a schema check and
@@ -698,10 +712,7 @@ def _perform(action: tuple[str, ...], ask) -> bool:
 
 
 def _worker_action(verb: str, ask) -> bool:
-    """Set the interval, run the self-check, or install/remove the worker."""
-    if verb == "interval":
-        _set_interval(ask)
-        return True
+    """Run the self-check, or install/remove the systemd worker."""
     if verb == "test":
         _test_worker()
         return True
@@ -976,29 +987,8 @@ def _retry_assignment(row) -> int:
 
 
 def _install_scheduler() -> int:
-    minutes = scheduler.configured_interval()
-    scheduler.install(minutes)
-    console.ok(f"installed the worker - {worker_schedule.label(minutes)}")
-    return 0
-
-
-def _set_interval(ask) -> int:
-    """Pick the worker interval from the allowed slots, then reinstall so it takes effect."""
-    current = scheduler.configured_interval()
-    slots = list(config.WORKER_INTERVAL_SLOTS)
-    labels = [worker_schedule.menu_label(minutes) +
-              ("  (current)" if minutes == current else "") for minutes in slots]
-    chosen = ask_choice(ask, "worker run interval", labels)
-    if chosen not in labels:
-        return 0
-    minutes = slots[labels.index(chosen)]
-    scheduler.save_interval(minutes)
-    console.ok(f"interval set to {worker_schedule.label(minutes)}")
-    if scheduler.installed():
-        scheduler.install(minutes)
-        console.ok("reinstalled the worker with the new interval")
-    else:
-        console.field("Worker", console.dim("not installed - the interval applies when you install it"))
+    scheduler.install()
+    console.ok("installed the continuous systemd worker service")
     return 0
 
 
@@ -1056,31 +1046,17 @@ def _status(*, as_json: bool = False) -> int:
         return 1
     level, message = scheduler.worker_health(status)
     portal_state = _portal_health_payload()
-    required = session_lock.required()
-    try:
-        active = session_lock.is_held(config.SESSION_LOCK) if required else False
-    except OSError:
-        active = False
     portal_broken = (bool(portal_state.get("enabled", True))
                      and portal_state.get("status") == "broken")
     healthy = level == "ok" and not portal_broken
 
     if as_json:
-        print(json.dumps(_status_payload(level, message, status, active, required,
+        print(json.dumps(_status_payload(level, message, status,
                                          portal_state=portal_state),
                          ensure_ascii=False))
         return 0 if healthy else 1
 
     console.line(f"Worker: {message}")
-    if required:
-        console.line(f"Session: {'active' if active else 'not running'}")
-    else:
-        console.line("Session: not required (headless worker)")
-    if status:
-        if status.get("next_run"):
-            console.line(f"Next run: {display_local(status['next_run'])}")
-        if status.get("interval_minutes"):
-            console.line(f"Interval: {worker_schedule.label(status['interval_minutes'])}")
     console.line(f"Portal API: {portal_state.get('label')}")
     failing = portal_state.get("failing") or []
     if failing:
@@ -1091,21 +1067,14 @@ def _status(*, as_json: bool = False) -> int:
     return 0 if healthy else 1
 
 
-def _status_payload(level: str, message: str, status: dict | None, active: bool,
-                    required: bool = True, *,
+def _status_payload(level: str, message: str, status: dict | None, *,
                     portal_state: dict | None = None) -> dict:
-    """The JSON shape of ``--status``: stable keys, raw timestamps plus a local rendering."""
-    payload: dict = {"level": level, "message": message, "session_active": active,
-                     "session_required": required}
+    """The JSON shape of ``--status``: stable keys plus the raw timestamps."""
+    payload: dict = {"level": level, "message": message}
     if status:
-        for key in ("installed", "enabled", "last_run", "last_result", "next_run",
-                    "interval_minutes", "interactive_only", "locale_error"):
+        for key in ("installed", "enabled", "last_run", "last_result", "interactive_only"):
             if key in status:
                 payload[key] = status[key]
-        if status.get("next_run"):
-            payload["next_run_local"] = display_local(status["next_run"])
-        if status.get("interval_minutes"):
-            payload["interval_label"] = worker_schedule.label(status["interval_minutes"])
     if portal_state is not None:
         payload["portal_api"] = portal_state
     return payload
@@ -1224,67 +1193,6 @@ def _validate_cli_flags(args: argparse.Namespace) -> None:
         raise ValueError("--no-assign cannot be combined with --assign-now or --assign-date")
     if args.dry_run and (args.assign_now or args.assign_date):
         raise ValueError("--dry-run cannot be combined with --assign-now or --assign-date")
-
-
-def _flush_notifications() -> None:
-    try:
-        import notify
-        notify.deliver_pending(limit=config.NOTIFY_FLUSH_LIMIT)
-    except Exception:  # noqa: BLE001 - notification flushing is best-effort
-        pass
-
-
-def _run_scheduled() -> int:
-    """The worker entry point: assign every due deck, then report."""
-    try:
-        with Portal() as portal:
-            results = run_due(portal)
-    finally:
-        _flush_notifications()
-    return report_results(results)
-
-
-def _run_scheduled_logged() -> int:
-    """The worker as a log line: ``2026-12-09 03:00:01  ran  1 assigned  exit 0``.
-
-    Deliberately not the interactive presentation. A headless run has no reader at the time it
-    happens; its output is read later to answer "when did this last run, and did it work", so a
-    timestamp and a result on one line beat a box that repeats identically forever.
-    """
-    stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    if session_lock.required() and not session_lock.is_held(config.SESSION_LOCK):
-        console.line(f"{stamp}  skipped  no active TUI/tray session")
-        return 0
-    try:
-        with Portal() as portal:
-            results = run_due(portal)
-    except (MissingInput, ValueError, OSError, RuntimeError, sqlite3.Error,
-            requests.RequestException) as exc:
-        _flush_notifications()
-        console.line(f"{stamp}  failed  {console.reason(exc)}")
-        return 1
-    except KeyboardInterrupt:
-        console.line(f"{stamp}  interrupted")
-        return 130
-    _flush_notifications()
-    if not results:
-        console.line(f"{stamp}  ran  nothing due")
-        return 0
-    done = sum(1 for result in results if result["status"] == assignments.DONE)
-    retry = sum(1 for result in results if result.get("will_retry"))
-    failed = len(results) - done - retry
-    parts = [f"{done} assigned"]
-    if retry:
-        parts.append(f"{retry} to retry")
-    if failed:
-        parts.append(f"{failed} failed")
-    console.line(f"{stamp}  ran  {', '.join(parts)}")
-    # The per-job detail stays, so a failure is still explainable from the log alone.
-    for result in results:
-        if result["status"] != assignments.DONE:
-            console.line(f"{stamp}    deck {result.get('deck_id')} -> "
-                         f"'{result.get('trunk_name')}': {console.reason(result.get('error'))}")
-    return 1 if failed else 0
 
 
 def _compute_diff(portal, trunk: dict, conversion, args):
@@ -1442,18 +1350,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="convert and validate, then stop before creating a deck")
     parser.add_argument("--no-diff", action="store_true",
                         help="skip the rate diff against the trunk's active deck")
-    parser.add_argument("--run-scheduled", action="store_true",
-                        help="worker mode: assign every due deck and exit")
     parser.add_argument("--worker", action="store_true",
                         help="continuous dashboard worker: tick assignments and commands")
     parser.add_argument("--test-worker", action="store_true",
-                        help="self-check the worker (scheduler, schedule, queue, login) and exit")
+                        help="self-check the worker (systemd, heartbeat, queue, login) and exit")
     parser.add_argument("--status", action="store_true",
-                        help="print worker health and next run, then exit")
+                        help="print worker health and last start, then exit")
     parser.add_argument("--json", action="store_true",
                         help="with --status, print one machine-readable JSON object")
-    parser.add_argument("--tray", action="store_true",
-                        help="keep the Windows worker alive with a system-tray icon")
     parser.add_argument("--version", action="store_true",
                         help="print the version and exit")
     parser.add_argument("--hash-password", action="store_true",
@@ -1472,6 +1376,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="with --restore-db, bypass the live worker/web guard")
     parser.add_argument("--cleanup-archive", action="store_true",
                         help="list (dry-run) old unreferenced archive files; --yes deletes them")
+    parser.add_argument("--cleanup-archived-tasks", action="store_true",
+                        help="dry-run old archived tasks; --yes deletes them locally "
+                             "(never switch decks)")
+    parser.add_argument("--cleanup-terminal-files", action="store_true",
+                        help="dry-run old archived originals/converted files for finished tasks; "
+                             "--yes deletes the files but keeps task metadata")
     parser.add_argument("--prune-decks", action="store_true",
                         help="dry-run deck retention (keep assigned + newest 4 Dumm-E decks/trunk "
                              "on switch + local archive); --yes deletes")
@@ -1486,7 +1396,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--menu", action="store_true",
                         help="show the interactive control panel")
     parser.add_argument("--install-scheduler", action="store_true",
-                        help="install the worker at the configured interval and exit")
+                        help="install the continuous systemd worker service and exit")
     parser.add_argument("--remove-scheduler", action="store_true",
                         help="remove the worker and exit")
     parser.add_argument("--list-assignments", action="store_true",

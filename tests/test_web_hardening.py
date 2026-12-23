@@ -247,7 +247,7 @@ def test_audit_admin_view_filters_and_csv_export(client):
 def test_system_page_shows_recent_security_events(client):
     _login(client)
 
-    page = client.get("/system")
+    page = client.get("/settings/diagnostics")
 
     assert page.status_code == 200
     assert "Recent security events" in page.text

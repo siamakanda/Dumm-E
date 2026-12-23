@@ -35,7 +35,8 @@ def _parse_sort(request: Request) -> str:
     return raw if raw in jobs.QUEUE_SORTS else "newest"
 
 
-def _base_query(statuses, trunk_id, q, sort: str = "newest") -> str:
+def _base_query(statuses, trunk_id, q, sort: str = "newest",
+                archived: bool = False) -> str:
     pairs: list[tuple[str, str]] = [("status", s) for s in statuses]
     if trunk_id is not None:
         pairs.append(("trunk", str(trunk_id)))
@@ -43,6 +44,8 @@ def _base_query(statuses, trunk_id, q, sort: str = "newest") -> str:
         pairs.append(("q", q))
     if sort != "newest":
         pairs.append(("sort", sort))
+    if archived:
+        pairs.append(("archived", "1"))
     return urlencode(pairs)
 
 
@@ -77,12 +80,15 @@ def _assignment_times() -> dict[int, dict]:
 
 def _context(request: Request) -> dict:
     statuses, trunk_id, q = _filters(request)
+    archived = str(request.query_params.get("archived", "")).strip().lower() in (
+        "1", "on", "true", "yes")
     page = _parse_page(request)
     sort = _parse_sort(request)
     rows, total = jobs.queue_jobs(statuses=statuses, trunk_id=trunk_id, q=q,
-                                  page=page, page_size=PAGE_SIZE, sort=sort)
+                                  page=page, page_size=PAGE_SIZE, sort=sort,
+                                  include_archived=archived)
     pages = max(1, math.ceil(total / PAGE_SIZE)) if total else 1
-    base = _base_query(statuses, trunk_id, q, sort)
+    base = _base_query(statuses, trunk_id, q, sort, archived)
     notice = request.query_params.get("notice", "").strip()
     notices = {"draft_discarded": "Task deleted.",
                "task_deleted": "Task deleted.",
@@ -134,7 +140,8 @@ def _context(request: Request) -> dict:
         "total": total,
         "page": page,
         "pages": pages,
-        "has_filters": bool(statuses or trunk_id is not None or q),
+        "has_filters": bool(statuses or trunk_id is not None or q or archived),
+        "include_archived": archived,
         "start_index": start_index,
         "end_index": end_index,
         "summary": summary,

@@ -5,7 +5,7 @@
   <tr class="task-row status-row-{{ job.status }}">
     <td class="task-cell">
       <a class="task-name" href="{{ next_action_href(job.id, job.status, job.failure_stage) }}">{{ job.display_name }}</a>
-      <span class="task-sub"><span class="mono">#{{ job.id }}</span> · {{ job.carrier_name or job.source or "Carrier" }}</span>
+      <span class="task-sub"><span class="mono">#{{ job.id }}</span> · {{ job.carrier_name or job.source or "Carrier" }}{% if job.archived_at %} · Archived{% endif %}</span>
     </td>
     <td class="trunk-cell">{{ job.trunk_name or "—" }}</td>
     <td class="date-cell">{{ job.effective_date | short_date }}</td>

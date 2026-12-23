@@ -1,0 +1,48 @@
+{% extends "settings/base.html" %}
+{% block page_title %}My account{% endblock %}
+{% block page_subtitle %}Change the password for your own dashboard login.{% endblock %}
+{% block breadcrumb_current %} <span class="crumb-sep" aria-hidden="true">›</span> <span>My account</span>{% endblock %}
+{% block settings_content %}
+<section class="card settings-card password-card" id="dashboard-password">
+  <div class="card-head">
+    <div>
+      <h2>Dashboard password</h2>
+      <p class="card-sub">Change the password used to sign in to this dashboard. The current password is required.</p>
+    </div>
+  </div>
+  {% if password_errors %}
+    <div role="alert" class="callout error">
+      <div>
+        <strong>Password not changed</strong>
+        <ul>
+          {% for error in password_errors %}<li>{{ error }}</li>{% endfor %}
+        </ul>
+      </div>
+    </div>
+  {% endif %}
+  <details class="advanced-panel password-details" {% if password_errors %}open{% endif %}>
+    <summary>Change password</summary>
+    <form method="post" action="/settings/account" class="stack password-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="field-group">
+        <label for="current-password">Current password</label>
+        <input id="current-password" name="current_password" type="password"
+               autocomplete="current-password" required>
+      </div>
+      <div class="field-group">
+        <label for="new-password">New password</label>
+        <input id="new-password" name="new_password" type="password"
+               autocomplete="new-password" minlength="12" maxlength="256" required>
+        <span class="helper-text left">At least 12 characters; must differ from the current password.</span>
+      </div>
+      <div class="field-group">
+        <label for="confirm-password">Confirm new password</label>
+        <input id="confirm-password" name="confirm_password" type="password"
+               autocomplete="new-password" minlength="12" maxlength="256" required>
+      </div>
+      <div><button type="submit" class="button primary">Update password</button></div>
+    </form>
+    <p class="settings-meta">Stored as a salted scrypt hash in the local database (included in backups). The <span class="mono">.env</span> <span class="mono">WEB_PASSWORD_HASH</span> is never rewritten and remains the fallback. Changing it signs out other dashboard sessions.</p>
+  </details>
+</section>
+{% endblock %}

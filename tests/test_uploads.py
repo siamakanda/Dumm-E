@@ -129,3 +129,33 @@ def test_find_duplicates_ignores_failed_jobs():
         conn.close()
 
     assert uploads.find_duplicates(["abc"]) == {}
+
+
+def test_cleanup_pending_uploads_removes_only_expired_staging(tmp_path):
+    import os
+    import time
+    import uploads
+
+    root = tmp_path / "upload_pending"
+    old = root / "old-token"
+    fresh = root / "fresh-token"
+    old.mkdir(parents=True)
+    fresh.mkdir()
+    (old / "manifest.json").write_text("{}", encoding="utf-8")
+    (fresh / "manifest.json").write_text("{}", encoding="utf-8")
+    old_time = time.time() - 7200
+    os.utime(old, (old_time, old_time))
+
+    removed = uploads.cleanup_pending_uploads(root=root, max_age_seconds=3600)
+
+    assert removed == 1
+    assert not old.exists()
+    assert fresh.exists()
+
+
+def test_pending_root_sits_beside_the_archive(tmp_path, monkeypatch):
+    import config
+    import uploads
+
+    monkeypatch.setattr(config, "ARCHIVE_DIR", tmp_path / "archive")
+    assert uploads.pending_root() == tmp_path / "upload_pending"

@@ -1,0 +1,130 @@
+{% extends "settings/base.html" %}
+{% block page_title %}{{ target_user.display_name or target_user.username }}{% endblock %}
+{% block page_subtitle %}Manage this user's profile, role, password and access.{% endblock %}
+{% block breadcrumb_current %}<span class="crumb-sep" aria-hidden="true">›</span> <a href="/settings/users">Users</a> <span class="crumb-sep" aria-hidden="true">›</span> <span>{{ target_user.username }}</span>{% endblock %}
+{% block settings_content %}
+{% set own_account = target_user.id == current_user.id %}
+{% if user_errors %}
+  <div role="alert" class="callout error">
+    <span class="callout-icon" aria-hidden="true">✕</span>
+    <div><strong>Change not saved</strong><ul>{% for error in user_errors %}<li>{{ error }}</li>{% endfor %}</ul></div>
+  </div>
+{% endif %}
+<section class="card settings-form-card">
+  <div class="card-head">
+    <div>
+      <h2>Profile and role</h2>
+      <p class="card-sub">@{{ target_user.username }} &middot; last sign-in {% if target_user.last_login_at %}{{ target_user.last_login_at | short_datetime }} UTC{% else %}never{% endif %} &middot; created {{ target_user.created_at | short_datetime }} UTC</p>
+    </div>
+    <span class="pill {{ 'ok' if target_user.active else 'warn' }}">{{ "Active" if target_user.active else "Disabled" }}</span>
+  </div>
+  <form method="post" action="/settings/users/{{ target_user.id }}" class="stack settings-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="settings-form-grid">
+      <div class="field-group">
+        <label for="user-username">Username</label>
+        <input id="user-username" name="username" required minlength="3" maxlength="32"
+               value="{{ user_values.username }}" autocomplete="off">
+      </div>
+      <div class="field-group">
+        <label for="user-display-name">Display name (optional)</label>
+        <input id="user-display-name" name="display_name" maxlength="80"
+               value="{{ user_values.display_name }}">
+      </div>
+      <div class="field-group">
+        <label for="user-role">Role</label>
+        <select id="user-role" name="role">
+          {% for value, label in roles %}
+            <option value="{{ value }}" {% if user_values.role == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <p class="settings-meta">Admins manage users, notifications and diagnostics. Operators run the deck workflow. The last active Admin cannot be demoted, disabled or deleted.</p>
+    <div class="form-actions">
+      <a class="button secondary" href="/settings/users">Back to users</a>
+      <button type="submit" class="button primary">Save changes</button>
+    </div>
+  </form>
+</section>
+
+<section class="card settings-form-card">
+  <div class="card-head">
+    <div>
+      <h2>Password</h2>
+      {% if own_account %}
+        <p class="card-sub">Change your own password from My account; it asks for your current password.</p>
+      {% else %}
+        <p class="card-sub">Reset this user's password. Their other sessions are signed out immediately.</p>
+      {% endif %}
+    </div>
+  </div>
+  {% if password_errors %}
+    <div role="alert" class="callout error">
+      <span class="callout-icon" aria-hidden="true">✕</span>
+      <div><strong>Password not reset</strong><ul>{% for error in password_errors %}<li>{{ error }}</li>{% endfor %}</ul></div>
+    </div>
+  {% endif %}
+  {% if own_account %}
+    <p class="muted">Use <a href="/settings/account">My account</a> to change your own password; it asks for your current password.</p>
+  {% else %}
+    <form method="post" action="/settings/users/{{ target_user.id }}/password" class="stack settings-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="settings-form-grid">
+        <div class="field-group">
+          <label for="reset-password">New password</label>
+          <input id="reset-password" name="new_password" type="password"
+                 autocomplete="new-password" minlength="12" maxlength="256" required>
+        </div>
+        <div class="field-group">
+          <label for="reset-confirm">Confirm password</label>
+          <input id="reset-confirm" name="confirm_password" type="password"
+                 autocomplete="new-password" minlength="12" maxlength="256" required>
+        </div>
+      </div>
+      <p class="settings-meta">At least 12 characters. Share the new password with the user privately.</p>
+      <div class="form-actions">
+        <button type="submit" class="button secondary">Reset password</button>
+      </div>
+    </form>
+  {% endif %}
+</section>
+
+<section class="card settings-form-card">
+  <div class="card-head">
+    <div>
+      <h2>Access</h2>
+      <p class="card-sub">Disabling blocks new sign-ins and invalidates this user's existing sessions. Their history and audit records stay intact.</p>
+    </div>
+  </div>
+  {% if own_account %}
+    <p class="muted">You cannot disable or delete your own account here. Another Admin can do that.</p>
+  {% else %}
+    <form method="post" action="/settings/users/{{ target_user.id }}/toggle" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="button secondary">{{ "Disable account" if target_user.active else "Enable account" }}</button>
+    </form>
+  {% endif %}
+</section>
+
+{% if not own_account %}
+<section class="card settings-form-card danger-zone">
+  <div class="card-head">
+    <div>
+      <h2>Delete user</h2>
+      <p class="card-sub">Permanently removes this login. Audit records and tasks created by this user are kept.</p>
+    </div>
+  </div>
+  <form method="post" action="/settings/users/{{ target_user.id }}/delete" class="stack settings-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="check-row">
+      <input type="checkbox" name="confirm" value="1" required>
+      <span>I understand that <strong>{{ target_user.username }}</strong> will no longer be able to sign in.</span>
+    </label>
+    <div class="form-actions">
+      <button type="submit" class="button danger-button">Delete user</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

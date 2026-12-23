@@ -1,0 +1,51 @@
+{% extends "settings/base.html" %}
+{% block page_title %}Users{% endblock %}
+{% block page_subtitle %}Give each person their own dashboard login. Role changes and password resets take effect immediately.{% endblock %}
+{% block breadcrumb_current %}<span class="crumb-sep" aria-hidden="true">›</span> <span>Users</span>{% endblock %}
+{% block page_actions %}
+  <a class="button primary" href="/settings/users/new">Add user</a>
+{% endblock %}
+{% block settings_content %}
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h2>Dashboard users</h2>
+      <p class="card-sub">{{ users | length }} account{{ "" if users | length == 1 else "s" }}. Admins manage users, notifications and diagnostics; Operators run the rate-deck workflow.</p>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="data users-table">
+      <caption class="sr-only">Dashboard users</caption>
+      <thead>
+        <tr>
+          <th scope="col">User</th>
+          <th scope="col">Role</th>
+          <th scope="col">Status</th>
+          <th scope="col">Last sign-in</th>
+          <th scope="col">Created</th>
+          <th scope="col"><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+          <tr>
+            <td>
+              <strong>{{ u.display_name or u.username }}</strong>
+              {% if u.id == current_user.id %}<span class="pill info">You</span>{% endif %}
+              <div class="mono muted">@{{ u.username }}</div>
+            </td>
+            <td><span class="pill {{ 'info' if u.role == 'admin' else 'neutral' }}">{{ u.role | capitalize }}</span></td>
+            <td><span class="pill {{ 'ok' if u.active else 'warn' }}">{{ "Active" if u.active else "Disabled" }}</span></td>
+            <td>{% if u.last_login_at %}{{ u.last_login_at | short_datetime }} UTC{% else %}<span class="muted">Never</span>{% endif %}</td>
+            <td>{{ u.created_at | short_datetime }} UTC</td>
+            <td class="actions-cell"><a class="button secondary compact" href="/settings/users/{{ u.id }}">Manage</a></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="muted">No dashboard users.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="settings-meta">At least one active Admin must remain. Account changes are recorded in <a href="/audit?view=admin">Audit → Admin audit</a>.</p>
+</section>
+{% endblock %}

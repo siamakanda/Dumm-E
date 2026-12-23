@@ -1,0 +1,5 @@
+# Tests and lint only — not needed on the production host.
+-r requirements.txt
+pytest==9.2.0
+ruff==0.17.7
+httpx==0.29.0

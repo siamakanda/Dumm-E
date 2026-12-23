@@ -193,6 +193,9 @@ def test_approve_can_schedule_in_the_same_action(client, tmp_path):
     assert 'name="activation" value="later"' in html
     assert 'name="activation" value="immediate"' in html
     assert 'name="activate_date"' in html and 'name="activate_time"' in html
+    assert f'hx-get="/jobs/{job_id}/partial/schedule-echo"' in html
+    assert 'id="approve-schedule-echo"' in html
+    assert "Will activate at" in html
 
     response = client.post(f"/jobs/{job_id}/approve", data={
         "csrf_token": _token(html), "deck_type": "full",
@@ -529,3 +532,61 @@ def test_unlinked_scheduled_activation_also_notifies(monkeypatch):
     assert kw["job_id"] is None
     assert kw["details"]["dashboard_job_id"] is None
     assert kw["details"]["previous_deck_id"] == 203
+
+
+def test_archive_hides_active_task_from_dashboard_and_can_be_restored(client):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    active = jobs.create_job(status="active", trunk_id=87)
+    jobs.update_job_fields(active, requested_deck_name="Archived Live Deck")
+    other = jobs.create_job(status="active", trunk_id=87)
+    jobs.update_job_fields(other, requested_deck_name="Visible Live Deck")
+    _login(client)
+
+    page = client.get(f"/jobs/{active}/understood").text
+    assert f'action="/jobs/{active}/archive"' in page
+    token = _token(page)
+    archived = client.post(f"/jobs/{active}/archive", data={"csrf_token": token})
+    assert archived.status_code == 303
+    assert archived.headers["location"].endswith("?notice=task_archived")
+    job = jobs.get_job(active)
+    assert job["archived_at"]
+    assert jobs.status_counts()["active"] == 1
+    assert jobs.status_counts(include_archived=True)["active"] == 2
+
+    dashboard = client.get("/dashboard").text
+    assert "Visible Live Deck" in dashboard and "Archived Live Deck" not in dashboard
+    with_archived = client.get("/dashboard?archived=1").text
+    assert "Visible Live Deck" in with_archived and "Archived Live Deck" in with_archived
+    assert "Include archived" in with_archived
+
+    archived_page = client.get(f"/jobs/{active}/understood").text
+    assert "Archived" in archived_page and f'action="/jobs/{active}/unarchive"' in archived_page
+    restored = client.post(f"/jobs/{active}/unarchive",
+                           data={"csrf_token": _token(archived_page)})
+    assert restored.status_code == 303
+    assert restored.headers["location"].endswith("?notice=task_unarchived")
+    assert jobs.get_job(active)["archived_at"] is None
+    assert "Archived Live Deck" in client.get("/dashboard").text
+
+
+def test_archive_rejects_non_completed_status_and_requires_csrf(client):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    scheduled = jobs.create_job(status="scheduled", trunk_id=87)
+    _login(client)
+    token = _token(client.get(f"/jobs/{scheduled}/understood").text)
+    assert client.post(f"/jobs/{scheduled}/archive",
+                       data={"csrf_token": token}).status_code == 409
+    active = jobs.create_job(status="active", trunk_id=87)
+    assert client.post(f"/jobs/{active}/archive").status_code == 403
+
+
+def test_unknown_paths_return_404_for_anonymous_requests(app):
+    from fastapi.testclient import TestClient as _Client
+
+    anon = _Client(app, follow_redirects=False)
+    for path in ("/health", "/healthz"):
+        assert anon.get(path).status_code == 200
+    unknown = anon.get("/v1/models")
+    assert unknown.status_code == 404 and unknown.json() == {"detail": "Not Found"}
+    assert anon.get("/definitely-not-a-route").status_code == 404
+    assert anon.get("/settings").status_code == 303

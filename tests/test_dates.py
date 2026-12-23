@@ -137,8 +137,8 @@ def test_display_local_converts_an_aware_offset_timestamp():
     assert display_local(value) == expected
 
 
-def test_display_local_accepts_naive_local_time_from_schtasks():
-    """schtasks reports local time with no offset; adding one again would shift it."""
+def test_display_local_accepts_naive_local_timestamps():
+    """A naive local timestamp has no offset; adding one again would shift it."""
     assert display_local("2026-12-08T23:00:00") == "12/08/2026 23:00"
 
 

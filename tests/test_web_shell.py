@@ -60,7 +60,7 @@ def _iter_routes(app):
 
 
 def test_every_non_public_route_requires_auth(app, client):
-    public = {"/login", "/healthz"}
+    public = {"/login", "/healthz", "/health"}
     checked = []
     for route in _iter_routes(app):
         path = getattr(route, "path", None)
@@ -73,12 +73,12 @@ def test_every_non_public_route_requires_auth(app, client):
             response = client.request(method, path, follow_redirects=False)
             assert response.status_code in (302, 303, 307, 401), (method, path)
             checked.append((method, path))
-    assert ("GET", "/system") in checked
+    assert ("GET", "/settings") in checked
     assert ("POST", "/logout") in checked
 
 
 def test_htmx_unauthenticated_gets_401_not_a_redirect(client):
-    response = client.get("/system", headers={"HX-Request": "true"})
+    response = client.get("/settings", headers={"HX-Request": "true"})
 
     assert response.status_code == 401
     assert response.json()["detail"] == "authentication required"
@@ -92,15 +92,15 @@ def test_login_then_system_page_then_logout(client):
     assert "Sign in" in page.text
 
     _login(client)
-    system = client.get("/system")
+    system = client.get("/settings")
     assert system.status_code == 200
-    assert "System" in system.text
+    assert "System Health" in system.text and "Settings" in system.text
 
     token = _token(system.text)
     logout = client.post("/logout", data={"csrf_token": token})
     assert logout.status_code == 303
     assert logout.headers["location"] == "/login"
-    assert client.get("/system").status_code == 303
+    assert client.get("/settings").status_code == 303
 
 
 def test_wrong_credentials_are_rejected(client):
@@ -127,7 +127,7 @@ def test_logout_requires_a_csrf_token_but_accepts_the_header(client):
     _login(client)
     assert client.post("/logout").status_code == 403
 
-    system = client.get("/system")
+    system = client.get("/settings")
     token = _token(system.text)
     ok = client.post("/logout", headers={"X-CSRF-Token": token})
     assert ok.status_code == 303
@@ -171,7 +171,7 @@ def test_rotating_the_client_forwarded_prefix_does_not_evade_the_throttle(app, m
 # --- headers and escaping ---------------------------------------------------
 
 def test_security_headers_are_on_every_response(client):
-    for response in (client.get("/login"), client.get("/system"), client.get("/healthz")):
+    for response in (client.get("/login"), client.get("/settings"), client.get("/healthz")):
         assert response.headers["content-security-policy"] == security.CSP
         assert response.headers["x-content-type-options"] == "nosniff"
         assert response.headers["referrer-policy"] == "same-origin"
@@ -180,12 +180,12 @@ def test_security_headers_are_on_every_response(client):
 def test_authenticated_pages_are_not_cached(client):
     _login(client)
 
-    assert client.get("/system").headers["cache-control"] == "no-store"
+    assert client.get("/settings").headers["cache-control"] == "no-store"
 
 
 def test_pages_have_no_inline_script_or_style(client):
     _login(client)
-    for html in (client.get("/login").text, client.get("/system").text):
+    for html in (client.get("/login").text, client.get("/settings").text):
         assert not re.search(r"<script(?![^>]*\bsrc=)", html)
         assert not re.search(r"\sstyle=", html)
         assert not re.search(r"\son[a-z]+\s*=", html)
@@ -206,14 +206,14 @@ def test_root_redirects_to_system(client):
 
     _login(client)
     authed = client.get("/", follow_redirects=False)
-    assert authed.status_code == 303 and authed.headers["location"] == "/system"
+    assert authed.status_code == 303 and authed.headers["location"] == "/settings"
 
 
 def test_system_page_shows_a_fresh_worker(client):
     health.write_heartbeat(db.now_utc())
     _login(client)
 
-    page = client.get("/system")
+    page = client.get("/settings")
 
     assert page.status_code == 200
     assert "Worker OK" in page.text
@@ -223,28 +223,41 @@ def test_system_page_shows_a_fresh_worker(client):
 def test_system_page_shows_system_health_card(client):
     _login(client)
 
-    page = client.get("/system")
+    page = client.get("/settings")
 
     assert page.status_code == 200
     html = page.text
     assert "System Health" in html
-    assert "CPU load" in html
     assert "Memory (RAM)" in html
     assert "Disk (data directory)" in html
-    assert "Host" in html
+    assert "Portal &amp; Trunks" in html
+    assert "Portal API health" in html
+
+
+def test_diagnostics_page_shows_runtime_and_debug_cards(client):
+    _login(client)
+
+    page = client.get("/settings/diagnostics")
+
+    assert page.status_code == 200
+    html = page.text
+    assert "System &amp; Diagnostics" in html
+    assert "Host health" in html
+    assert "CPU load" in html
     assert "Uptime" in html
     assert "Notifications" in html
+    assert html.index("Host health") < html.index("CPU load")
 
 
 def test_system_page_shows_the_worker_down_banner_when_stale(client):
     health.write_heartbeat("2020-01-01T00:00:00Z")
     _login(client)
 
-    page = client.get("/system")
+    page = client.get("/settings")
 
     assert "Worker down" in page.text
     assert "Worker not responding" in page.text
-    assert "Approvals and activations will not run" in page.text
+    assert "approvals and activations will not run" in page.text
 
 
 def test_unknown_page_renders_an_error_page(client):
@@ -314,15 +327,57 @@ def test_dashboard_is_trimmed_of_redundant_chrome(client):
     assert 'class="topbar-avatar"' not in html
 
 
-def test_system_page_removes_duplicate_diagnostics_and_collapses_forms(client):
+def test_settings_pages_are_split_and_own_their_forms(client):
     _login(client)
 
-    html = client.get("/system").text
+    overview = client.get("/settings").text
+    diagnostics = client.get("/settings/diagnostics").text
+    account = client.get("/settings/account").text
+    users = client.get("/settings/users").text
 
-    assert html.count("System &amp; Diagnostics") == 1
-    assert html.count("Notifications") == 1
-    assert "advanced-details" not in html
-    assert "Host health" in html
-    assert html.index("Host health") < html.index("CPU load")
-    assert 'class="advanced-panel password-details"' in html
-    assert "<summary>Change password</summary>" in html
+    assert "System &amp; Diagnostics" not in overview
+    assert "Dashboard users" not in overview
+    assert "Email notifications" not in overview
+    assert overview.count("Portal API health") == 1
+    assert "System &amp; Diagnostics" in diagnostics
+    assert "Dashboard password" not in diagnostics
+    assert "Dashboard password" in account
+    assert 'class="advanced-panel password-details"' in account
+    assert "<summary>Change password</summary>" in account
+    assert "Dashboard users" in users
+    assert "Add user" in users
+
+
+def test_settings_nav_links_sections(client):
+    _login(client)
+    html = client.get("/settings").text
+    assert 'class="settings-nav"' in html
+    for href in ("/settings", "/trunks", "/settings/users", "/settings/notifications",
+                 "/learning", "/audit", "/settings/diagnostics", "/settings/account"):
+        assert f'href="{href}"' in html
+    assert 'href="/settings" aria-current="page"' in html
+    operators = ("Users", "Notifications", "Diagnostics")
+    for label in operators:
+        assert f">{label}</a>" in html
+    # Operator does not see Admin-only tabs.
+    security.create_user("operator-nav", "operator-nav-pass-123", role="operator")
+    other = TestClient(client.app, follow_redirects=False)
+    login = other.get("/login")
+    token = _token(login.text)
+    assert other.post("/login", data={"username": "operator-nav",
+                                      "password": "operator-nav-pass-123",
+                                      "csrf_token": token}).status_code == 303
+    operator_html = other.get("/settings").text
+    for label in operators:
+        assert f">{label}</a>" not in operator_html
+    assert 'href="/settings/account"' in operator_html
+
+
+def test_default_schedule_helper_uses_future_effective_date_or_now_plus_five():
+    import datetime as dt
+    from webapp.routes.job_context import _default_schedule_values
+
+    now = dt.datetime(2026, 12, 23, 12, 0, tzinfo=dt.timezone.utc)
+    assert _default_schedule_values("2099-06-01", now) == ("2099-06-01", "00:00")
+    assert _default_schedule_values("2020-01-01", now) == ("2026-12-23", "12:05")
+    assert _default_schedule_values(None, now) == ("2026-12-23", "12:05")

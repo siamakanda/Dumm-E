@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Iterable
 
 APP_NAME = "Dumm-E CLI"
-APP_VERSION = "3.14.1"
+APP_VERSION = "3.15.0"
 INDENT = "  "
 LABEL_WIDTH = 13
 RULE_WIDTH = 72
@@ -224,9 +224,6 @@ class Console:
     def cyan(self, text: str) -> str:
         return self._paint("36", text)
 
-    def blue(self, text: str) -> str:
-        return self._paint("34", text)
-
     def accent(self, text: str) -> str:
         return self._paint("35", text)
 
@@ -301,11 +298,6 @@ class Console:
         """The one prompt prefix: accent glyph, bold lowercase question, dim hint."""
         tail = f"  {self.dim(hint)}" if hint else ""
         return f"{INDENT}{self.accent(self.glyphs.prompt)} {self.bold(question)}{tail}"
-
-    def menu_header(self, text: str, hint: str = "") -> str:
-        """A section-style line for a selector: ``▍ Options`` with the keys hint pushed right."""
-        head = f"{INDENT}{self.accent(self.glyphs.bar)} {self.bold(text)}"
-        return f"{head}{f'  {self.dim(hint)}' if hint else ''}"
 
     def field(self, label: str, value: str, note: str = "", *, stream=None) -> None:
         """``Label    value`` with the label column aligned across every field."""
@@ -406,10 +398,6 @@ class Console:
             left = clip_visible(left, max(0, room))
         gap = inner - visible_len(left) - visible_len(right)
         return f"{left}{' ' * max(1, gap)}{right}"
-
-    def box_row_split(self, left: str, right: str, *, width: int | None = None) -> str:
-        """``left`` flush with the inner edge, ``right`` pushed to the far side."""
-        return self.box_row(self.split_content(left, right, width=width), width=width)
 
     def box_bottom(self, *, width: int | None = None) -> str:
         g = self.glyphs

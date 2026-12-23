@@ -119,8 +119,8 @@ def to_local_instant(date_text: object, time_text: object) -> str:
 def display_local(text: object) -> str:
     """A timestamp rendered in the machine's own zone, ``MM/DD/YYYY HH:MM``.
 
-    Accepts a stored UTC instant *and* the naive local time ``schtasks`` reports, so both
-    backends can share one formatter without shifting a local value by the offset twice.
+    Accepts a stored UTC instant and a naive local timestamp, so both are shown correctly
+    without shifting a local value by the offset twice.
     """
     value = str(text or "").strip()
     if not value:
@@ -132,8 +132,7 @@ def display_local(text: object) -> str:
         moment = dt.datetime.fromisoformat(value)
     except ValueError:
         return value
-    # systemd reports ``+00:00`` offsets; schtasks reports naive local time. Convert only the
-    # aware value, or a local timestamp would be shifted by the offset a second time.
+    # Stored UTC timestamps carry an offset; a naive local timestamp must not be shifted again.
     if moment.tzinfo is not None:
         moment = moment.astimezone()
     return moment.strftime("%m/%d/%Y %H:%M")

@@ -258,40 +258,29 @@ def test_exit_code_is_none_before_the_service_has_ever_run(raw):
 # --- backend selection ------------------------------------------------------
 
 def test_backend_is_systemd_on_linux_with_systemctl(monkeypatch):
-    monkeypatch.setattr(scheduler.os, "name", "posix")
     monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: True)
 
     assert scheduler.backend() == "systemd"
 
 
-def test_backend_is_windows_on_windows(monkeypatch):
-    monkeypatch.setattr(scheduler.os, "name", "nt")
-
-    assert scheduler.backend() == "windows"
-
-
-def test_backend_is_unsupported_without_any_scheduler(monkeypatch):
-    monkeypatch.setattr(scheduler.os, "name", "posix")
+def test_backend_is_unsupported_without_systemd(monkeypatch):
     monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: False)
 
     assert scheduler.backend() == "unsupported"
 
 
-def test_install_delegates_to_systemd_on_linux(monkeypatch):
-    monkeypatch.setattr(scheduler.os, "name", "posix")
+def test_install_delegates_to_systemd(monkeypatch):
     monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: True)
-    monkeypatch.setattr(scheduler, "_remember_interval", lambda _m: None)
     called = []
     monkeypatch.setattr(scheduler.systemd_timer, "install",
                         lambda root: called.append(root))
 
-    scheduler.install(15)
+    scheduler.install()
 
     assert called == [scheduler.ROOT]
 
 
-def test_remove_delegates_to_systemd_on_linux(monkeypatch):
-    monkeypatch.setattr(scheduler.os, "name", "posix")
+def test_remove_delegates_to_systemd(monkeypatch):
     monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: True)
     called = []
     monkeypatch.setattr(scheduler.systemd_timer, "remove", lambda: called.append(True))
@@ -302,7 +291,6 @@ def test_remove_delegates_to_systemd_on_linux(monkeypatch):
 
 
 def test_health_on_a_linux_host_never_mentions_windows(monkeypatch):
-    monkeypatch.setattr(scheduler.os, "name", "posix")
     monkeypatch.setattr(scheduler.systemd_timer, "available", lambda: True)
 
     _level, message = scheduler.worker_health(None)

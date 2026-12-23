@@ -393,16 +393,6 @@ def test_assign_date_schedules_a_future_job(fake, tmp_path):
     assert (row["trunk_id"], row["deck_id"]) == (10, 199)
 
 
-def test_run_scheduled_assigns_due_jobs(fake):
-    assignments.schedule(deck_id=199, deck_name="D", trunk_id=10,
-                         trunk_name="BTCL TNT TRUNK", run_at=assignments.now_utc())
-
-    code = run(["--run-scheduled"])
-
-    assert code == 0
-    assert fake.assigned == [(10, 199)]
-
-
 def test_list_assignments_prints_the_queue(fake, capsys):
     assignments.schedule(deck_id=199, deck_name="BTCL TNT 12/01/2026", trunk_id=10,
                          trunk_name="BTCL TNT TRUNK", run_at="2026-12-01T00:00:00Z")
@@ -615,10 +605,10 @@ def test_menu_exit_returns_zero():
 
 def test_menu_installs_the_worker(monkeypatch):
     called = []
-    monkeypatch.setattr(dumm_e.scheduler, "install", lambda minutes: called.append(minutes))
+    monkeypatch.setattr(dumm_e.scheduler, "install", lambda: called.append(True))
 
     assert dumm_e._menu(MenuAsk(["Worker Settings", "Install Worker", "Quit"])) == 0
-    assert called and called[0] == dumm_e.scheduler.configured_interval()
+    assert called == [True]
 
 
 def test_menu_removes_the_worker(monkeypatch):
@@ -627,22 +617,6 @@ def test_menu_removes_the_worker(monkeypatch):
 
     assert dumm_e._menu(MenuAsk(["Worker Settings", "Remove Worker", "Quit"], reply="y")) == 0
     assert called == [True]
-
-
-def test_menu_sets_the_worker_interval(monkeypatch):
-    """Picking a slot saves it, and reinstalls when a worker is already present."""
-    saved, reinstalled = [], []
-    monkeypatch.setattr(dumm_e.scheduler, "save_interval", lambda m: saved.append(m))
-    monkeypatch.setattr(dumm_e.scheduler, "installed", lambda: True)
-    monkeypatch.setattr(dumm_e.scheduler, "install", lambda minutes: reinstalled.append(minutes))
-
-    labels = [dumm_e.worker_schedule.menu_label(m) for m in dumm_e.config.WORKER_INTERVAL_SLOTS]
-    target = labels[dumm_e.config.WORKER_INTERVAL_SLOTS.index(15)]
-    menu = MenuAsk(["Worker Settings", "Set Run Interval", target, "Quit"])
-
-    assert dumm_e._menu(menu) == 0
-    assert saved == [15]
-    assert reinstalled == [15]
 
 
 def test_menu_tests_the_worker(monkeypatch):
@@ -656,7 +630,7 @@ def test_menu_tests_the_worker(monkeypatch):
 def test_worker_submenu_back_returns_to_the_panel(monkeypatch):
     """Back must not exit the CLI - it drops one level."""
     called = []
-    monkeypatch.setattr(dumm_e.scheduler, "install", lambda minutes: called.append(True))
+    monkeypatch.setattr(dumm_e.scheduler, "install", lambda: called.append(True))
 
     assert dumm_e._menu(MenuAsk(["Worker Settings", "Back", "Quit"])) == 0
     assert called == []
@@ -982,10 +956,10 @@ def test_credentials_are_not_written_by_the_app(tmp_path):
 
 def test_install_scheduler_flag(monkeypatch):
     called = []
-    monkeypatch.setattr(dumm_e.scheduler, "install", lambda minutes: called.append(minutes))
+    monkeypatch.setattr(dumm_e.scheduler, "install", lambda: called.append(True))
 
     assert dumm_e.main(["--install-scheduler"]) == 0
-    assert called and called[0] == dumm_e.scheduler.configured_interval()
+    assert called == [True]
 
 
 def test_remove_scheduler_flag(monkeypatch):
@@ -1181,16 +1155,12 @@ def test_status_panel_says_when_no_trunk_was_ever_chosen(capsys):
 
 # --- cross-platform worker ------------------------------------------------
 
-def test_status_panel_reports_a_linux_worker_without_mentioning_windows(capsys, monkeypatch):
+def test_status_panel_reports_a_linux_worker_without_mentioning_windows(capsys):
     """On a server the panel must describe systemd, not Task Scheduler."""
-    monkeypatch.setattr(dumm_e.scheduler.os, "name", "posix")
-    monkeypatch.setattr(dumm_e.scheduler.systemd_timer, "available", lambda: True)
-    monkeypatch.setattr(dumm_e.scheduler, "task_status", lambda: None)
-
     _level, message = dumm_e.scheduler.worker_health(None)
 
     assert "Windows" not in message
-    assert "cron" in message or "scheduler" in message
+    assert "systemd" in message
 
 
 def test_open_folder_prints_the_path_when_there_is_no_file_manager(monkeypatch, capsys):
@@ -1337,11 +1307,9 @@ def test_a_done_job_that_was_already_rolled_back_offers_nothing():
 # --- the setup gate is narrowly scoped ------------------------------------
 
 @pytest.mark.parametrize("argv", [
-    ["--run-scheduled"],
     ["--list-assignments"],
     ["--test-worker"],
     ["--status"],
-    ["--tray"],
     ["--install-scheduler"],
     ["--remove-scheduler"],
     ["--cancel-assignment", "3"],
@@ -1433,20 +1401,20 @@ def test_version_is_one_plain_line_with_no_banner(capsys):
     assert dumm_e.console.glyphs.tl not in out
 
 
-def test_status_prints_health_and_next_run(monkeypatch, capsys):
+def test_status_prints_health_and_last_start(monkeypatch, capsys):
     monkeypatch.setattr(dumm_e.scheduler, "task_status", lambda: {
         "installed": True, "enabled": True, "last_run": "2026-12-08T20:00:00",
-        "last_result": 0, "next_run": "2026-12-08T23:00:00",
-        "interactive_only": False, "interval_minutes": 60,
+        "last_result": 267009, "next_run": None,
+        "interactive_only": False, "interval_minutes": None,
     })
-    monkeypatch.setattr(dumm_e.scheduler, "worker_health", lambda _status: ("ok", "ran 1h ago"))
+    monkeypatch.setattr(dumm_e.scheduler, "worker_health", lambda _status: ("ok", "still running"))
 
     assert dumm_e.main(["--status"]) == 0
 
     out = capsys.readouterr().out
     assert "Worker:" in out
-    assert "Next run:" in out
-    assert "Interval:" in out
+    assert "Portal API:" in out
+    assert "Session:" not in out
 
 
 def test_status_check_failure_is_reported(monkeypatch, capsys):
@@ -1469,21 +1437,20 @@ def test_status_returns_nonzero_when_the_worker_is_unhealthy(monkeypatch, capsys
 def test_status_json_is_one_machine_readable_object(monkeypatch, capsys):
     monkeypatch.setattr(dumm_e.scheduler, "task_status", lambda: {
         "installed": True, "enabled": True, "last_run": "2026-12-08T20:00:00",
-        "last_result": 0, "next_run": "2026-12-08T23:00:00",
-        "interactive_only": False, "interval_minutes": 60,
+        "last_result": 267009, "next_run": None,
+        "interactive_only": False, "interval_minutes": None,
     })
-    monkeypatch.setattr(dumm_e.scheduler, "worker_health", lambda _status: ("ok", "ran 1h ago"))
+    monkeypatch.setattr(dumm_e.scheduler, "worker_health", lambda _status: ("ok", "still running"))
 
     assert dumm_e.main(["--status", "--json"]) == 0
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["level"] == "ok"
-    assert payload["message"] == "ran 1h ago"
+    assert payload["message"] == "still running"
     assert payload["installed"] is True and payload["enabled"] is True
-    assert payload["next_run"] == "2026-12-08T23:00:00"
-    assert payload["interval_minutes"] == 60
-    assert "next_run_local" in payload and "interval_label" in payload
-    assert isinstance(payload["session_active"], bool)
+    assert payload["last_result"] == 267009
+    assert "session_active" not in payload
+    assert "next_run" not in payload
 
 
 def test_status_json_is_still_json_when_unhealthy(monkeypatch, capsys):
@@ -1521,129 +1488,6 @@ def test_version_works_without_credentials(monkeypatch, capsys):
 
 def test_version_is_not_treated_as_a_conversion_run():
     assert dumm_e._is_interactive_conversion(dumm_e._parse_args(["--version"])) is False
-
-
-# --- the headless worker logs one timestamped line -------------------------
-#
-# `logs/scheduler.log` is read hours later to answer "when did this run, and did it work". A
-# repeating box banner cannot answer either question.
-
-def _worker_lines(captured):
-    return [line for line in captured.splitlines() if line.strip()]
-
-
-def test_the_worker_skips_without_an_active_tui_or_tray(monkeypatch, capsys):
-    monkeypatch.setattr("session_lock.required", lambda: True)
-    monkeypatch.setattr("session_lock.is_held", lambda _path: False)
-    monkeypatch.setattr(dumm_e, "Portal",
-                        lambda: (_ for _ in ()).throw(AssertionError("no portal")))
-
-    code = dumm_e.main(["--run-scheduled"])
-
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "skipped" in out
-    assert "no active TUI/tray" in out
-
-
-def test_the_worker_runs_headless_without_a_tui_or_tray(monkeypatch, capsys):
-    """A Linux VPS has no tray to hold the lock; the gate must not skip every run."""
-    monkeypatch.setattr("session_lock.required", lambda: False)
-    monkeypatch.setattr("session_lock.is_held", lambda _path: False)
-    monkeypatch.setattr(dumm_e, "Portal", lambda: _NoJobsPortal())
-    monkeypatch.setattr(dumm_e, "run_due", lambda _portal: [])
-
-    code = dumm_e.main(["--run-scheduled"])
-
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "nothing due" in out
-    assert "skipped" not in out
-
-
-def test_the_worker_run_is_one_timestamped_line(monkeypatch, capsys):
-    monkeypatch.setattr(dumm_e, "Portal", lambda: _NoJobsPortal())
-    monkeypatch.setattr(dumm_e, "run_due", lambda _portal: [])
-
-    code = dumm_e.main(["--run-scheduled"])
-
-    out = capsys.readouterr().out
-    lines = _worker_lines(out)
-    assert code == 0
-    assert len(lines) == 1
-    assert "nothing due" in lines[0]
-    # 2026-12-09 03:00:01 : a date, so a stale log is obvious at a glance.
-    assert lines[0][:4].isdigit() and lines[0][4] == "-"
-    assert lines[0].count(":") >= 2
-
-
-def test_the_worker_does_not_print_a_banner(monkeypatch, capsys):
-    """A box that repeats identically on every run carries no information."""
-    monkeypatch.setattr(dumm_e, "Portal", lambda: _NoJobsPortal())
-    monkeypatch.setattr(dumm_e, "run_due", lambda _portal: [])
-
-    dumm_e.main(["--run-scheduled"])
-
-    out = capsys.readouterr().out
-    assert dumm_e.console.glyphs.tl not in out
-    assert "Dumm-E CLI" not in out
-
-
-def test_the_worker_logs_a_login_failure_on_one_line(monkeypatch, capsys):
-    import config as cfg
-
-    monkeypatch.setattr(cfg, "USERNAME", "")
-    monkeypatch.setattr(cfg, "PASSWORD", "")
-
-    code = dumm_e.main(["--run-scheduled"])
-
-    out = capsys.readouterr().out
-    assert code == 1
-    assert "failed" in out
-    assert "PORTAL_USERNAME" in out
-    assert len(_worker_lines(out)) == 1
-
-
-def test_the_worker_logs_what_it_assigned(monkeypatch, capsys):
-    monkeypatch.setattr(dumm_e, "Portal", lambda: _NoJobsPortal())
-    monkeypatch.setattr(dumm_e, "run_due", lambda _portal: [
-        {"status": assignments.DONE, "deck_id": 7, "trunk_name": "T"},
-    ])
-
-    code = dumm_e.main(["--run-scheduled"])
-
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "1 assigned" in out
-
-
-def test_the_worker_logs_a_failing_job_with_its_reason(monkeypatch, capsys):
-    monkeypatch.setattr(dumm_e, "Portal", lambda: _NoJobsPortal())
-    monkeypatch.setattr(dumm_e, "run_due", lambda _portal: [
-        {"status": assignments.FAILED, "deck_id": 7, "trunk_name": "T",
-         "error": "trunk 87 is gone"},
-    ])
-
-    code = dumm_e.main(["--run-scheduled"])
-
-    out = capsys.readouterr().out
-    assert code == 1
-    assert "1 failed" in out
-    assert "trunk 87 is gone" in out
-
-
-def test_a_retrying_job_is_reported_as_will_retry(monkeypatch, capsys):
-    monkeypatch.setattr(dumm_e, "Portal", lambda: _NoJobsPortal())
-    monkeypatch.setattr(dumm_e, "run_due", lambda _portal: [
-        {"status": assignments.FAILED, "deck_id": 7, "trunk_name": "T",
-         "error": "timeout", "will_retry": True},
-    ])
-
-    code = dumm_e.main(["--run-scheduled"])
-
-    out = capsys.readouterr().out
-    assert "1 to retry" in out
-    assert code == 0          # a retry is not a terminal failure
 
 
 class _NoJobsPortal:

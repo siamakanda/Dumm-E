@@ -143,7 +143,7 @@ def _status_from_service(service: dict[str, str], *, installed: bool,
     active_state = service.get("ActiveState", "")
     sub_state = service.get("SubState", "")
     if active_state == "active" and sub_state == "running":
-        # Same sentinel worker_health uses for "still running" on Windows Task Scheduler.
+        # Same sentinel worker_health uses for "service active and running".
         last_result = 267009
     elif active_state == "failed":
         last_result = _exit_code(service.get("ExecMainStatus")) or 1

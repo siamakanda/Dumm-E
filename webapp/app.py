@@ -17,6 +17,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.routing import Match
 from starlette.responses import RedirectResponse
 
 import config
@@ -28,33 +29,57 @@ from webapp.routes import audit as audit_routes
 from webapp.routes import auth as auth_routes
 from webapp.routes import jobs as jobs_routes
 from webapp.routes import learning as learning_routes
+from webapp.routes import notifications as notification_routes
 from webapp.routes import queue as queue_routes
 from webapp.routes import schedule as schedule_routes
-from webapp.routes import system as system_routes
+from webapp.routes import settings as settings_routes
 from webapp.routes import trunks as trunks_routes
 from webapp.routes import upload as upload_routes
+from webapp.routes import users as user_routes
 
 BASE_DIR = Path(__file__).resolve().parent
-PUBLIC_PATHS = {"/login", "/healthz"}
+PUBLIC_PATHS = {"/login", "/healthz", "/health"}
 SESSION_MAX_AGE = 12 * 3600
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
     """Every route except the public allowlist requires a signed-in session."""
 
+    @staticmethod
+    def _route_exists(request: Request) -> bool:
+        for route in request.app.routes:
+            try:
+                match, _child = route.matches(request.scope)
+            except Exception:  # noqa: BLE001 - an odd mount must not break auth
+                continue
+            if match in (Match.FULL, Match.PARTIAL):
+                return True
+        return False
+
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
         if path in PUBLIC_PATHS or path.startswith("/static/"):
             return await call_next(request)
         if not request.session.get("user"):
+            if not self._route_exists(request):
+                return JSONResponse({"detail": "Not Found"}, status_code=404)
             if request.headers.get("HX-Request") == "true":
                 return JSONResponse({"detail": "authentication required"}, status_code=401)
             return RedirectResponse("/login", status_code=303)
-        if str(request.session.get("pw_epoch") or "") != security.password_epoch():
+        user = security.verify_user_session(
+            request.session.get("user_id"), request.session.get("user_epoch"))
+        if user is None:
             request.session.clear()
             if request.headers.get("HX-Request") == "true":
                 return JSONResponse({"detail": "authentication required"}, status_code=401)
             return RedirectResponse("/login", status_code=303)
+        request.session["user"] = user["username"]
+        request.session["role"] = user["role"]
+        request.session["display_name"] = user["display_name"]
+        if (user["role"] not in security.WRITE_ROLES
+                and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
+                and path not in ("/logout", "/settings/account", "/system/password")):
+            return JSONResponse({"detail": "Read-only viewer account"}, status_code=403)
         return await call_next(request)
 
 
@@ -229,7 +254,9 @@ def create_app() -> FastAPI:
     app.state.templates = templates
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
     app.include_router(auth_routes.router)
-    app.include_router(system_routes.router)
+    app.include_router(settings_routes.router)
+    app.include_router(user_routes.router)
+    app.include_router(notification_routes.router)
     app.include_router(queue_routes.router)
     app.include_router(schedule_routes.router)
     app.include_router(upload_routes.router)

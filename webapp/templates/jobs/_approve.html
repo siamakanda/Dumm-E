@@ -61,7 +61,12 @@
                {% if review_activation not in ('later', 'immediate') %}checked{% endif %}>
         <span><strong>Schedule activation</strong><small>Publish the deck, then activate at the time below (UTC).</small></span>
       </label>
-      <div class="schedule-input-row schedule-input-row-inline">
+      <div class="schedule-input-row schedule-input-row-inline" id="approve-schedule-inputs"
+           data-quiet-request="true"
+           hx-get="/jobs/{{ job.id }}/partial/schedule-echo"
+           hx-trigger="change, keyup changed delay:400ms"
+           hx-target="#approve-schedule-echo"
+           hx-include="#approve_activate_date, #approve_activate_time">
         <div class="field-group">
           <label for="approve_activate_date">Date (UTC)</label>
           <input id="approve_activate_date" name="activate_date" value="{{ review_activate_date }}" placeholder="YYYY-MM-DD">
@@ -71,6 +76,7 @@
           <input id="approve_activate_time" name="activate_time" value="{{ review_activate_time }}" placeholder="HH:MM">
         </div>
       </div>
+      <div id="approve-schedule-echo" class="schedule-echo" aria-live="polite">{{ review_schedule_echo }}</div>
       {% if pending_for_trunk %}
         <label class="check">
           <input type="checkbox" name="replace_existing" value="1" {% if review_replace %}checked{% endif %}>

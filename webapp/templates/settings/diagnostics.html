@@ -1,0 +1,241 @@
+{% extends "settings/base.html" %}
+{% block page_title %}Diagnostics{% endblock %}
+{% block page_subtitle %}Worker, host and recent event details.{% endblock %}
+{% block breadcrumb_current %} <span class="crumb-sep" aria-hidden="true">›</span> <span>Diagnostics</span>{% endblock %}
+{% block settings_content %}
+<section class="card settings-card system-diagnostics-card" id="system-diagnostics">
+  <details class="advanced-panel">
+    <summary>
+      <span>
+        <strong>System &amp; Diagnostics</strong>
+      </span>
+      <span class="advanced-chevron" aria-hidden="true">⌄</span>
+    </summary>
+    <div class="diagnostic-grid">
+      <div class="diagnostic-tile">
+        <span class="diagnostic-label">Worker heartbeat</span>
+        <strong class="{{ 'diagnostic-ok' if worker.level == 'ok' else 'diagnostic-warn' }}">{{ worker.label }}</strong>
+        <span class="muted">{{ worker.last_seen or "Not seen yet" }}</span>
+        {% if worker.level == 'fail' %}
+          <span role="alert" class="error">Approvals and activations will not run until the worker is back.</span>
+        {% endif %}
+      </div>
+      <div class="diagnostic-tile">
+        <span class="diagnostic-label">Recent worker activity</span>
+        <strong>
+          {% if recent_events %}
+            {{ recent_events[0].event }}
+          {% else %}
+            No recent activity
+          {% endif %}
+        </strong>
+        <span class="muted">{% if recent_events %}Updated {{ recent_events[0].ts | short_datetime }}{% else %}Waiting for worker events{% endif %}</span>
+      </div>
+      <div class="diagnostic-tile">
+        <span class="diagnostic-label">Backup status</span>
+        <strong>{{ backup_summary.label }}</strong>
+        <span class="muted">{% if backup_summary.when %}{{ backup_summary.when }}{% else %}Run --backup-db to create one{% endif %}</span>
+      </div>
+      <div class="diagnostic-tile">
+        <span class="diagnostic-label">Notifications</span>
+        <strong>{{ notifications.channel if notifications.enabled else "Disabled" }}</strong>
+        <span class="muted">{{ notifications.pending }} pending &middot; {{ notifications.failed }} failed{% if notifications.sent %} &middot; {{ notifications.sent }} sent{% endif %}</span>
+        {% if notifications.last_error %}<span class="muted error">Last error: {{ notifications.last_error }}</span>{% endif %}
+      </div>
+    </div>
+  </details>
+
+  <details class="advanced-panel">
+    <summary>Advanced diagnostics</summary>
+    <section class="inner-panel">
+      <h2>Host health</h2>
+      <div class="system-health-grid system-health-advanced">
+    {% set cpu_pct = info.get("cpu_load_pct") %}
+    {% set cpu_count = info.get("cpu_count", 1) or 1 %}
+    <div class="health-tile">
+      <span class="diagnostic-label">CPU load</span>
+      {% if cpu_pct is not none %}
+        <strong>{{ "%.0f" | format(cpu_pct) }}% of {{ cpu_count }} core{{ "" if cpu_count == 1 else "s" }}</strong>
+        <progress value="{{ cpu_pct }}" max="100" aria-label="CPU load"></progress>
+        <span class="muted">Load {{ "%.2f" | format(info.get("load_1") or 0) }} / {{ "%.2f" | format(info.get("load_5") or 0) }} / {{ "%.2f" | format(info.get("load_15") or 0) }} (1 / 5 / 15 min)</span>
+      {% else %}
+        <strong>Unavailable</strong>
+        <span class="muted">{{ cpu_count }} core{{ "" if cpu_count == 1 else "s" }} &middot; load average is not exposed on this host</span>
+      {% endif %}
+    </div>
+    <div class="health-tile">
+      <span class="diagnostic-label">Host</span>
+      <strong>{{ info.get("hostname", "Unknown") }}</strong>
+      <span class="muted">{{ info.get("platform_label", "") }}{% if info.get("architecture") %} &middot; {{ info.get("architecture") }}{% endif %}</span>
+      <span class="muted">Uptime {{ info.get("uptime_label") or "unavailable" }} &middot; Python {{ info.get("python_version", "—") }}</span>
+    </div>
+      </div>
+    </section>
+
+    <section class="inner-panel">
+      <h2>Worker</h2>
+      <p><span class="pill {{ worker.level }}" role="status">{{ worker.label }}</span></p>
+      <p class="muted">{{ worker.message }}</p>
+      {% if worker.level == 'fail' %}
+        <p role="alert" class="error">
+          Approvals and activations will not run until the worker is back.
+        </p>
+      {% endif %}
+    </section>
+
+    <section class="inner-panel">
+      <h2>Runtime</h2>
+      <dl class="facts">
+        <dt>Version</dt>
+        <dd>{{ info.version }}</dd>
+        <dt>Database</dt>
+        <dd class="mono">{{ info.db_path }} ({{ info.db_bytes }} bytes)</dd>
+        <dt>Disk free</dt>
+        <dd>{{ info.disk_free_bytes }} bytes ({{ info.disk_free_pct }}%)</dd>
+        <dt>Commands</dt>
+        <dd>{{ info.pending_commands }} pending, {{ info.running_commands }} running</dd>
+      </dl>
+      <p>
+        <a href="/audit">Audit</a> &middot;
+        <a href="/audit?view=admin">Admin audit</a> &middot;
+        <a href="/audit?view=security">Security events</a>
+      </p>
+    </section>
+
+    {% if recent_events %}
+    <section class="inner-panel">
+      <h2>Recent worker events</h2>
+      <div class="table-wrap">
+        <table class="data">
+          <caption>Latest 20 structured log records (newest first)</caption>
+          <thead>
+            <tr>
+              <th scope="col">Time (UTC)</th>
+              <th scope="col">Level</th>
+              <th scope="col">Event</th>
+              <th scope="col">Job</th>
+              <th scope="col">Detail</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for e in recent_events %}
+              <tr>
+                <td>{{ e.ts | utc }}</td>
+                <td><span class="badge severity-{{ 'error' if e.level == 'error' else 'warn' }}">{{ e.level }}</span></td>
+                <td>{{ e.event }}</td>
+                <td class="mono">{% if e.job_id is defined and e.job_id is not none %}<a href="/jobs/{{ e.job_id }}">#{{ e.job_id }}</a>{% else %}—{% endif %}</td>
+                <td class="mono">{{ e.message or e.error or e.status or "—" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
+
+    {% if recent_commands %}
+    <section class="inner-panel">
+      <h2>Recent commands</h2>
+      <div class="table-wrap">
+        <table class="data">
+          <caption>Latest 20 worker commands</caption>
+          <thead>
+            <tr>
+              <th scope="col">ID</th>
+              <th scope="col">Kind</th>
+              <th scope="col">Job</th>
+              <th scope="col">Status</th>
+              <th scope="col">Requested (UTC)</th>
+              <th scope="col">Finished (UTC)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for c in recent_commands %}
+              <tr>
+                <td class="mono">{{ c.id }}</td>
+                <td>{{ c.kind }}</td>
+                <td class="mono">{{ c.job_id if c.job_id is not none else "—" }}</td>
+                <td>{{ c.status }}</td>
+                <td>{{ c.requested_at | utc }}</td>
+                <td>{{ c.finished_at | utc }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
+
+    {% if recent_security %}
+    <section class="inner-panel">
+      <h2>Recent security events</h2>
+      <p><a href="/audit?view=security">Open security audit</a></p>
+      <div class="table-wrap">
+        <table class="data">
+          <caption>Latest 20 web/security log records (newest first)</caption>
+          <thead>
+            <tr>
+              <th scope="col">Time (UTC)</th>
+              <th scope="col">Level</th>
+              <th scope="col">Event</th>
+              <th scope="col">Actor</th>
+              <th scope="col">IP</th>
+              <th scope="col">Path</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for e in recent_security %}
+              <tr>
+                <td>{{ e.ts | utc }}</td>
+                <td><span class="badge severity-{{ 'error' if e.level == 'error' else 'warn' }}">{{ e.level }}</span></td>
+                <td>{{ e.event }}</td>
+                <td>{{ e.actor or "—" }}</td>
+                <td class="mono">{{ e.ip or "—" }}</td>
+                <td class="mono">{{ e.path or "—" }}</td>
+                <td class="mono">{{ e.status or "—" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
+
+    {% if timing_summary %}
+    <section class="inner-panel">
+      <h2>Timing summary</h2>
+      <div class="table-wrap">
+        <table class="data">
+          <caption>Recent timing telemetry, highest total time first</caption>
+          <thead>
+            <tr>
+              <th scope="col">Scope</th>
+              <th scope="col">Operation</th>
+              <th scope="col">Count</th>
+              <th scope="col">Avg ms</th>
+              <th scope="col">P95 ms</th>
+              <th scope="col">Max ms</th>
+              <th scope="col">Total ms</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for t in timing_summary %}
+              <tr>
+                <td>{{ t.scope }}</td>
+                <td class="mono">{{ t.name }}</td>
+                <td>{{ t.count }}</td>
+                <td>{{ t.avg_ms }}</td>
+                <td>{{ t.p95_ms }}</td>
+                <td>{{ t.max_ms }}</td>
+                <td>{{ t.total_ms }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
+  </details>
+</section>
+{% endblock %}

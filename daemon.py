@@ -26,6 +26,7 @@ import job_runner
 import jobs
 import notify
 import portal_health
+import retention
 import timing
 import uploads
 import worker
@@ -291,9 +292,15 @@ def cleanup_stale_worker_state(now: str | None = None) -> dict:
         reclaimed = commands.reclaim_stale(stamp, stale_after_minutes=0, conn=conn)
     finally:
         conn.close()
+    try:
+        pending_cleaned = uploads.cleanup_pending_uploads()
+    except Exception:  # noqa: BLE001 - staging cleanup must never block startup
+        pending_cleaned = 0
     worker_log.emit("worker_started", cleared_progress=cleared,
-                    reclaimed_commands=reclaimed)
-    return {"cleared_progress": cleared, "reclaimed_commands": reclaimed}
+                    reclaimed_commands=reclaimed,
+                    pending_uploads_cleaned=pending_cleaned)
+    return {"cleared_progress": cleared, "reclaimed_commands": reclaimed,
+            "pending_uploads_cleaned": pending_cleaned}
 
 
 def tick(portal_factory=Portal, now: str | None = None, diff_manager=None,
@@ -304,6 +311,18 @@ def tick(portal_factory=Portal, now: str | None = None, diff_manager=None,
 
     report: dict = {"heartbeat": stamp, "assignments": [], "commands": [], "jobs": [],
                     "diffs": [], "publishes": []}
+    try:
+        # Once a task is finished its large per-prefix diff rows are no longer needed for a
+        # decision; keep the summary and age the detail out. An empty pass is one cheap query.
+        jobs.prune_expired_diff_details(now=stamp)
+    except Exception:  # noqa: BLE001 - retention must never stop the worker tick
+        pass
+    try:
+        # Finished tasks keep archived files only for a short review window; the task row,
+        # summary and audit history stay. Shared files and non-terminal tasks are never touched.
+        retention.cleanup_terminal_files(dry_run=False)
+    except Exception:  # noqa: BLE001 - retention must never stop the worker tick
+        pass
     if diff_manager is not None:
         report["diffs"].extend(diff_manager.drain())
     if conversion_manager is not None:

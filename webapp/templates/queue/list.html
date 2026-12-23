@@ -79,6 +79,10 @@
             {% endfor %}
           </select>
         </label>
+        <label class="check filter-archived">
+          <input type="checkbox" name="archived" value="1" {% if include_archived %}checked{% endif %}>
+          Include archived
+        </label>
       </div>
     </details>
     <button type="submit" class="sr-only">Apply filters</button>

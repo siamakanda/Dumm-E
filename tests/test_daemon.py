@@ -226,7 +226,8 @@ def test_conversion_dispatcher_runs_in_background_and_reports_progress(tmp_path)
         progress = None
         while time.time() < deadline:
             progress = jobs.get_job_progress(job_id)
-            if progress and progress["state"] == "running":
+            if (progress and progress["state"] == "running"
+                    and progress["stage"] == "converting"):
                 break
             time.sleep(0.02)
         assert progress["state"] == "running"
@@ -402,7 +403,8 @@ def test_cleanup_stale_worker_state_clears_progress_and_reclaims_commands():
 
     result = daemon.cleanup_stale_worker_state(now="2026-12-15T10:00:05Z")
 
-    assert result == {"cleared_progress": 3, "reclaimed_commands": 1}
+    assert result == {"cleared_progress": 3, "reclaimed_commands": 1,
+                      "pending_uploads_cleaned": 0}
     assert jobs.get_job_progress(queued) is None
     assert jobs.get_job_progress(running) is None
     assert jobs.get_diff_progress(running) is None

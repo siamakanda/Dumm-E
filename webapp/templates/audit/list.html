@@ -1,8 +1,9 @@
-{% extends "base.html" %}
+{% extends "settings/base.html" %}
 {% from "_macros.html" import pager %}
-{% block title %}Audit &mdash; Dumm-E{% endblock %}
-{% block content %}
-<h1>Audit</h1>
+{% block page_title %}Audit{% endblock %}
+{% block page_subtitle %}Job events, administrative changes and dashboard security events.{% endblock %}
+{% block breadcrumb_current %}<span class="crumb-sep" aria-hidden="true">›</span> <span>Audit</span>{% endblock %}
+{% block settings_content %}
 
 <nav class="tabs" aria-label="Audit views">
   <a href="/audit" {% if view == 'jobs' %}aria-current="page"{% endif %}>Job events</a>

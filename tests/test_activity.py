@@ -110,7 +110,7 @@ def test_activity_partial_requires_auth_and_renders_polling_fragment(app):
 
 def test_pages_include_loading_bar_and_job_progress(client):
     _login(client)
-    system = client.get("/system").text
+    system = client.get("/settings").text
     assert 'id="top-progress"' in system and 'id="global-status"' in system
     assert 'id="worker-activity"' in system
     assert 'hx-trigger="every 5s [canPoll()]"' in system

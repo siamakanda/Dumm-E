@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -17,6 +18,36 @@ import db
 DECK_EXTENSIONS = (".csv", ".xlsx")
 ALLOWED_EXTENSIONS = (*DECK_EXTENSIONS, ".zip")
 CHUNK = 1024 * 1024
+PENDING_DIR_NAME = "upload_pending"
+PENDING_MAX_AGE_SECONDS = 3600
+
+
+def pending_root() -> Path:
+    """Staging root for uploads awaiting duplicate confirmation (beside the archive)."""
+    return Path(config.ARCHIVE_DIR).resolve().parent / PENDING_DIR_NAME
+
+
+def cleanup_pending_uploads(*, root: str | Path | None = None,
+                            max_age_seconds: int = PENDING_MAX_AGE_SECONDS,
+                            now_ts: float | None = None) -> int:
+    """Remove abandoned duplicate-confirmation staging folders older than the cutoff."""
+    base = Path(root) if root is not None else pending_root()
+    if not base.is_dir():
+        return 0
+    cutoff = (now_ts if now_ts is not None else time.time()) - max(60, int(max_age_seconds))
+    removed = 0
+    try:
+        entries = list(base.iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        try:
+            if entry.is_dir() and entry.stat().st_mtime < cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def _usable_zip_member(name: str) -> bool:

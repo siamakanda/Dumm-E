@@ -51,8 +51,8 @@ def _login(client, password: str = CURRENT_PASSWORD) -> None:
 
 def _change(client, *, current: str = CURRENT_PASSWORD, new: str = NEW_PASSWORD,
             confirm: str | None = None, headers: dict | None = None):
-    page = client.get("/system")
-    return client.post("/system/password", data={
+    page = client.get("/settings/account")
+    return client.post("/settings/account", data={
         "csrf_token": _token(page.text), "current_password": current,
         "new_password": new, "confirm_password": new if confirm is None else confirm,
     }, headers=headers or {})
@@ -63,15 +63,15 @@ def _web_raw() -> str:
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
-def test_settings_page_shows_password_change_card(client):
+def test_account_page_shows_password_change_card(client):
     _login(client)
 
-    page = client.get("/system")
+    page = client.get("/settings/account")
 
     assert page.status_code == 200
     html = page.text
     assert "Dashboard password" in html
-    assert 'action="/system/password"' in html
+    assert 'action="/settings/account"' in html
     for field in ("current_password", "new_password", "confirm_password"):
         assert f'name="{field}"' in html
     assert "At least 12 characters" in html
@@ -86,8 +86,8 @@ def test_change_password_updates_login_and_leaves_env_untouched(client):
     response = _change(client)
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/system?notice=password_changed"
-    notice = client.get("/system?notice=password_changed")
+    assert response.headers["location"] == "/settings/account?notice=password_changed"
+    notice = client.get("/settings/account?notice=password_changed")
     assert notice.status_code == 200
     assert "Dashboard password updated" in notice.text
 
@@ -151,13 +151,13 @@ def test_new_password_validation_errors_leave_password_unchanged(client, new, co
 
 
 def test_password_change_requires_auth_and_csrf(client):
-    unauth = client.post("/system/password", data={
+    unauth = client.post("/settings/account", data={
         "current_password": CURRENT_PASSWORD, "new_password": NEW_PASSWORD,
         "confirm_password": NEW_PASSWORD})
     assert unauth.status_code in (302, 303)
 
     _login(client)
-    missing_csrf = client.post("/system/password", data={
+    missing_csrf = client.post("/settings/account", data={
         "current_password": CURRENT_PASSWORD, "new_password": NEW_PASSWORD,
         "confirm_password": NEW_PASSWORD})
     assert missing_csrf.status_code == 403
@@ -206,17 +206,17 @@ def test_changing_password_signs_out_other_sessions(app):
     second = TestClient(app, follow_redirects=False)
     _login(first)
     _login(second)
-    assert second.get("/system").status_code == 200
+    assert second.get("/settings").status_code == 200
 
     response = _change(first)
     assert response.status_code == 303
-    assert first.get("/system").status_code == 200
+    assert first.get("/settings").status_code == 200
 
-    stale = second.get("/system")
+    stale = second.get("/settings")
     assert stale.status_code == 303
     assert stale.headers["location"] == "/login"
-    htmx = second.get("/system", headers={"HX-Request": "true"})
+    htmx = second.get("/settings", headers={"HX-Request": "true"})
     assert htmx.status_code == 401
 
     _login(second, NEW_PASSWORD)
-    assert second.get("/system").status_code == 200
+    assert second.get("/settings").status_code == 200

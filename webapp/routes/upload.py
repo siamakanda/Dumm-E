@@ -30,7 +30,7 @@ _PENDING_MANIFEST = "manifest.json"
 
 def _pending_root() -> Path:
     """Staging for uploads waiting on duplicate confirmation (beside the archive)."""
-    return Path(config.ARCHIVE_DIR).resolve().parent / "upload_pending"
+    return uploads.pending_root()
 
 
 def _cleanup_pending(root: Path, *, current: str | None = None) -> None:

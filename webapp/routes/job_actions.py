@@ -503,7 +503,7 @@ def job_reject(request: Request, job_id: int,
     finally:
         conn.close()
     notify.send("job_rejected", f"Job #{job_id} was rejected: {text}",
-                job_id=job_id, details={"reason": text})
+                job_id=job_id, details={"reason": text}, deliver_now=False)
     return _job_redirect(job_id, notice="rejected")
 
 
@@ -776,3 +776,46 @@ def job_retry(request: Request, job_id: int) -> RedirectResponse:
         conn.close()
     return _job_redirect(job_id, suffix="/understood", notice="retry_queued")
 
+@router.post("/jobs/{job_id}/archive", dependencies=[Depends(csrf_protect)])
+def job_archive(request: Request, job_id: int) -> RedirectResponse:
+    """Hide a completed/rolled-back dashboard task without touching the switch deck."""
+    user = request.session.get("user") or "operator"
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if job["status"] not in ("active", "rolled_back"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"job is {job['status']} and cannot be archived")
+        if job.get("archived_at"):
+            return _job_redirect(job_id, notice="task_archived")
+        stamp = db.now_utc()
+        jobs.update_job_fields(job_id, conn=conn, archived_at=stamp)
+        jobs.log_event(job_id, "archived", actor=user,
+                       details={"status": job["status"]},
+                       from_status=job["status"], to_status=job["status"], conn=conn)
+        admin_audit.emit("task_archived", actor=user, target_type="job",
+                         target_id=job_id, job_id=job_id, status=job["status"])
+    finally:
+        conn.close()
+    return _job_redirect(job_id, notice="task_archived")
+
+
+@router.post("/jobs/{job_id}/unarchive", dependencies=[Depends(csrf_protect)])
+def job_unarchive(request: Request, job_id: int) -> RedirectResponse:
+    """Return an archived task to the default dashboard list."""
+    user = request.session.get("user") or "operator"
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        if not job.get("archived_at"):
+            return _job_redirect(job_id, notice="task_unarchived")
+        jobs.update_job_fields(job_id, conn=conn, archived_at=None)
+        jobs.log_event(job_id, "unarchived", actor=user,
+                       details={"status": job["status"]},
+                       from_status=job["status"], to_status=job["status"], conn=conn)
+        admin_audit.emit("task_unarchived", actor=user, target_type="job",
+                         target_id=job_id, job_id=job_id, status=job["status"])
+    finally:
+        conn.close()
+    return _job_redirect(job_id, notice="task_unarchived")

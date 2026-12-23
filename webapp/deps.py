@@ -56,6 +56,13 @@ def render(request: Request, name: str, context: dict | None = None,
         "request": request,
         "user": session.get("user"),
         "csrf_token": session.get("csrf_token", ""),
+        "current_user": {
+            "id": session.get("user_id"),
+            "username": session.get("user"),
+            "display_name": session.get("display_name") or session.get("user"),
+            "role": session.get("role") or "operator",
+        },
+        "is_admin": session.get("role") == "admin",
     }
     if ctx["user"]:
         try:

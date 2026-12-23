@@ -68,8 +68,14 @@
         {% endfor %}
       </dl>
     {% endif %}
-    <p><a href="/jobs/{{ job.id }}/diff.csv">Download full diff (CSV)</a></p>
   </section>
+    {% if detail_pruned_at %}
+      <div role="status" class="notice">
+        Detailed per-prefix diff rows aged out on {{ detail_pruned_at | utc }}.
+        The summary above and the task audit trail are retained.
+      </div>
+    {% else %}
+    <p><a href="/jobs/{{ job.id }}/diff.csv">Download full diff (CSV)</a></p>
 
   <section class="card">
     <h2>Diff rows</h2>
@@ -130,5 +136,6 @@
       {% if next_href %}<a href="{{ next_href }}">Next</a>{% endif %}
     </nav>
   </section>
+    {% endif %}
 {% endif %}
 {% endblock %}

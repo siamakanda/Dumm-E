@@ -158,6 +158,7 @@ def test_reject_route_notifies(client, monkeypatch):
     assert response.status_code == 303
     assert calls[-1][0] == "job_rejected"
     assert calls[-1][2]["job_id"] == job_id
+    assert calls[-1][2]["deliver_now"] is False
     assert "bad rates" in calls[-1][1]
 
 
@@ -167,7 +168,7 @@ def test_system_page_shows_timing_summary(client, monkeypatch):
     timing.record("operation", 12.5, scope="job")
     _login(client)
 
-    html = client.get("/system").text
+    html = client.get("/settings/diagnostics").text
 
     assert "Timing summary" in html
     assert "operation" in html
@@ -179,7 +180,7 @@ def test_system_page_shows_recent_structured_worker_events(client):
     worker_log.emit("tick_failed", level="error", error="boom")
     _login(client)
 
-    page = client.get("/system")
+    page = client.get("/settings/diagnostics")
 
     assert page.status_code == 200
     html = page.text
@@ -194,10 +195,10 @@ def test_skip_link_nav_state_color_scheme_and_responsive_css(client):
     assert 'id="main-content"' in login_page
     _login(client)
 
-    system_html = client.get("/system").text
+    system_html = client.get("/settings").text
     assert 'class="skip-link" href="#main-content"' in system_html
     assert 'meta name="color-scheme" content="light dark"' in system_html
-    assert 'href="/system" aria-current="page"' in system_html
+    assert 'href="/settings" aria-current="page"' in system_html
 
     dashboard_html = client.get("/dashboard").text
     assert 'href="/dashboard" aria-current="page"' in dashboard_html
@@ -227,7 +228,7 @@ def test_system_page_puts_timing_summary_last(client, monkeypatch):
     worker_log.emit("job_processed", job_id=42, status="ready_for_review")
     _login(client)
 
-    html = client.get("/system").text
+    html = client.get("/settings/diagnostics").text
 
     assert html.index("<h2>Worker</h2>") < html.index("<h2>Runtime</h2>")
     assert html.index("<h2>Recent worker events</h2>") < html.index(
@@ -248,22 +249,26 @@ def test_system_page_has_no_inline_script_or_style(client):
     worker_log.emit("job_processed", job_id=1, status="needs_input")
     _login(client)
 
-    html = client.get("/system").text
+    html = client.get("/settings/diagnostics").text
 
     assert not re.search(r"<script(?![^>]*\bsrc=)", html)
     assert not re.search(r"\sstyle=", html)
 
 
-def test_settings_page_shows_portal_mappings_and_diagnostics(client):
+def test_settings_pages_show_portal_mappings_and_diagnostics(client):
     _seed()
     _login(client)
 
-    html = client.get("/system").text
+    overview = client.get("/settings").text
+    diagnostics = client.get("/settings/diagnostics").text
+    learning = client.get("/learning").text
 
-    assert "<h1>Settings</h1>" in html
-    assert "Portal &amp; Trunks" in html
-    assert "Remembered Mappings" in html
-    assert "System &amp; Diagnostics" in html
-    assert "Advanced diagnostics" in html
-    assert 'action="/trunks/sync"' in html
-    assert 'href="/learning"' in html
+    assert "<h1>Settings</h1>" in overview
+    assert "Portal &amp; Trunks" in overview
+    assert "System Health" in overview
+    assert "Portal API health" in overview
+    assert 'action="/trunks/sync"' in overview
+    assert 'href="/trunks"' in overview
+    assert "Remembered Mappings" not in overview
+    assert "System &amp; Diagnostics" in diagnostics
+    assert "Remembered Mappings" in learning

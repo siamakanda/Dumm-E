@@ -588,3 +588,19 @@ def test_email_channel_sends_deck_activated_notification(monkeypatch):
     assert "Activated at:" in body and "23 Dec 2026 · 00:00 UTC" in body
     assert "Reload pushed:" in body and "Yes" in body
     assert "ordered" not in body
+
+
+def test_deliver_now_false_queues_without_smtp(monkeypatch):
+    _email_config(monkeypatch)
+    FakeSMTP = _fake_smtp()
+    monkeypatch.setattr(notify.smtplib, "SMTP", FakeSMTP)
+
+    queued = notify.send("test_email", "queued only", deliver_now=False)
+    assert queued["queued"] is True and queued["pending"] is True
+    assert FakeSMTP.instances == []
+    assert notify.queue_summary()["pending"] == 1
+
+    delivered = notify.deliver_pending()
+    assert delivered and delivered[0]["sent"] is True
+    assert len(FakeSMTP.instances) == 1
+    assert "queued only" in FakeSMTP.instances[0].message.get_content()

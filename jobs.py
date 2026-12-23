@@ -5,12 +5,14 @@ change appends a ``job_events`` row so the audit trail is never an afterthought.
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
+import config
 import db
 
 STATUSES = (
@@ -132,12 +134,14 @@ def list_jobs(*, status: str | None = None,
         return [dict(row) for row in rows]
 
 
-def status_counts(*, conn: sqlite3.Connection | None = None) -> dict[str, int]:
+def status_counts(*, conn: sqlite3.Connection | None = None,
+                  include_archived: bool = False) -> dict[str, int]:
     """Return a mapping of every known status to its job count (zero-filled)."""
     counts = {status: 0 for status in STATUSES}
     with _conn(conn) as active:
+        where = "" if include_archived else " WHERE archived_at IS NULL"
         rows = active.execute(
-            "SELECT status, COUNT(*) AS n FROM jobs GROUP BY status").fetchall()
+            "SELECT status, COUNT(*) AS n FROM jobs" + where + " GROUP BY status").fetchall()
     for row in rows:
         status = row["status"]
         if status in counts:
@@ -210,8 +214,9 @@ def delete_job_rows(job_id: int, *,
         active.execute("DELETE FROM job_files WHERE job_id=?", (job_id,))
         active.execute("DELETE FROM job_events WHERE job_id=?", (job_id,))
         active.execute("UPDATE commands SET job_id=NULL WHERE job_id=?", (job_id,))
-        active.execute("DELETE FROM settings WHERE key IN (?, ?)",
-                       (f"job_progress:{job_id}", f"diff_progress:{job_id}"))
+        active.execute("DELETE FROM settings WHERE key IN (?, ?, ?)",
+                       (f"job_progress:{job_id}", f"diff_progress:{job_id}",
+                        f"{_DIFF_DETAIL_PRUNED_PREFIX}{job_id}"))
         active.execute("DELETE FROM jobs WHERE id=?", (job_id,))
         return files
 
@@ -258,7 +263,7 @@ _MUTABLE_FIELDS = {
     "previous_deck_id", "converted_row_count", "approved_by", "approved_at",
     "ai_used", "failure_reason", "failure_stage", "column_map_json", "transforms_json",
     "processed_inputs_hash", "merge_files", "activate_now", "planned_run_at",
-    "activation_mode", "activation_replace",
+    "activation_mode", "activation_replace", "archived_at",
 }
 
 
@@ -382,6 +387,8 @@ def save_diff(job_id: int, summary: dict, rows: list[dict], *,
     with _conn(conn) as active, active:
         active.execute("DELETE FROM job_diff_rows WHERE job_id=?", (job_id,))
         active.execute("DELETE FROM job_diff_summary WHERE job_id=?", (job_id,))
+        active.execute("DELETE FROM settings WHERE key=?",
+                       (f"{_DIFF_DETAIL_PRUNED_PREFIX}{int(job_id)}",))
         active.executemany(
             "INSERT INTO job_diff_rows (job_id, prefix, change, old_inter, new_inter,"
             " old_intra, new_intra, old_indet, new_indet, pct_inter)"
@@ -405,10 +412,59 @@ def clear_diff(job_id: int, *, conn: sqlite3.Connection | None = None) -> None:
     with _conn(conn) as active, active:
         active.execute("DELETE FROM job_diff_rows WHERE job_id=?", (job_id,))
         active.execute("DELETE FROM job_diff_summary WHERE job_id=?", (job_id,))
-        active.execute("DELETE FROM settings WHERE key=?", (f"diff_progress:{job_id}",))
+        active.execute("DELETE FROM settings WHERE key IN (?, ?)",
+                       (f"diff_progress:{int(job_id)}",
+                        f"{_DIFF_DETAIL_PRUNED_PREFIX}{int(job_id)}"))
 
 
 _DIFF_PROGRESS_PREFIX = "diff_progress:"
+_DIFF_DETAIL_PRUNED_PREFIX = "diff_detail_pruned:"
+_TERMINAL_DIFF_STATUSES = ("active", "rolled_back")
+
+
+def get_diff_detail_pruned(job_id: int, *,
+                           conn: sqlite3.Connection | None = None) -> str | None:
+    """When a terminal job's per-prefix diff rows were aged out, or ``None``."""
+    with _conn(conn) as active:
+        row = active.execute(
+            "SELECT value FROM settings WHERE key=?",
+            (f"{_DIFF_DETAIL_PRUNED_PREFIX}{int(job_id)}",)).fetchone()
+    return str(row[0]) if row and row[0] else None
+
+
+def prune_expired_diff_details(*, days: int | None = None, now: str | None = None,
+                               conn: sqlite3.Connection | None = None) -> dict:
+    """Drop aged per-prefix diff rows for finished tasks, keeping every summary.
+
+    Only ``active`` and ``rolled_back`` jobs are eligible: a failed task can be retried and a
+    task still awaiting review needs its rows. The summary and a timestamp stay behind so the
+    Diff tab can explain that detail aged out instead of looking as if the diff was never run.
+    """
+    days = int(config.DIFF_DETAIL_RETENTION_DAYS if days is None else days)
+    stamp = now or db.now_utc()
+    cutoff = (dt.datetime.strptime(stamp, config.UTC_FORMAT).replace(tzinfo=dt.timezone.utc)
+              - dt.timedelta(days=max(0, days))).strftime(config.UTC_FORMAT)
+    placeholders = ",".join("?" * len(_TERMINAL_DIFF_STATUSES))
+    pruned_jobs: list[int] = []
+    pruned_rows = 0
+    with _conn(conn) as active, active:
+        rows = active.execute(
+            f"SELECT j.id FROM jobs j WHERE j.status IN ({placeholders})"
+            " AND j.updated_at <= ?"
+            " AND EXISTS (SELECT 1 FROM job_diff_rows d WHERE d.job_id = j.id)"
+            " ORDER BY j.id", [*_TERMINAL_DIFF_STATUSES, cutoff]).fetchall()
+        for row in rows:
+            job_id = int(row["id"])
+            removed = active.execute(
+                "DELETE FROM job_diff_rows WHERE job_id=?", (job_id,)).rowcount
+            active.execute(
+                "INSERT INTO settings(key, value) VALUES(?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (f"{_DIFF_DETAIL_PRUNED_PREFIX}{job_id}", stamp))
+            pruned_jobs.append(job_id)
+            pruned_rows += max(0, int(removed))
+    return {"jobs": len(pruned_jobs), "rows": pruned_rows, "job_ids": pruned_jobs,
+            "cutoff": cutoff}
 
 
 def set_diff_progress(job_id: int, state: str, *, rows: int | None = None,
@@ -599,7 +655,7 @@ QUEUE_SORTS = ("newest", "oldest", "attention")
 
 
 def queue_jobs(*, statuses=None, trunk_id=None, q=None, page: int = 1,
-               page_size: int = 100, sort: str = "newest",
+               page_size: int = 100, sort: str = "newest", include_archived: bool = False,
                conn: sqlite3.Connection | None = None) -> tuple[list[dict], int]:
     """Filtered, sortable, paginated queue rows; returns ``(rows, total)``."""
     statuses = [s for s in (statuses or []) if s in STATUSES]
@@ -608,6 +664,8 @@ def queue_jobs(*, statuses=None, trunk_id=None, q=None, page: int = 1,
     page_size = min(500, max(1, int(page_size or 100)))
     clauses: list[str] = []
     params: list = []
+    if not include_archived:
+        clauses.append("j.archived_at IS NULL")
     if statuses:
         clauses.append("j.status IN (" + ",".join("?" * len(statuses)) + ")")
         params.extend(statuses)
