@@ -187,24 +187,28 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
     selected = next((f for f in converted if str(f["id"]) == file_param), None)
     if selected is None and converted:
         selected = converted[0]
+    page_size = preview.parse_page_size(request.query_params.get("page_size"))
     page_raw = request.query_params.get("page", "1")
     page = int(page_raw) if page_raw.isdigit() and int(page_raw) > 0 else 1
     row_raw = request.query_params.get("row", "")
-    if row_raw.isdigit() and "page" not in request.query_params:
-        page = int(row_raw) // preview.DEFAULT_PAGE_SIZE + 1
+    target_row = int(row_raw) if row_raw.isdigit() else None
+    if target_row is not None and "page" not in request.query_params:
+        page = target_row // page_size + 1
     preview_data = None
     if selected and Path(selected["path"]).is_file():
         hint = job.get("converted_row_count") if len(converted) == 1 else None
         preview_data = preview.read_page(selected["path"], page=page,
-                                         page_size=preview.DEFAULT_PAGE_SIZE,
+                                         page_size=page_size,
                                          total_hint=hint)
         if preview_data["pages"] and page > preview_data["pages"]:
             preview_data = preview.read_page(selected["path"],
                                              page=preview_data["pages"],
-                                             page_size=preview.DEFAULT_PAGE_SIZE,
+                                             page_size=page_size,
                                              total_hint=hint)
     context.update({
         "converted": converted, "selected": selected, "preview": preview_data,
+        "page_size_options": preview.PAGE_SIZE_OPTIONS,
+        "target_row": target_row,
         "file_names": {f["id"]: (f["original_name"] or Path(f["path"]).name)
                        for f in files},
     })

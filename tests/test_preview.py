@@ -15,6 +15,19 @@ def _write(path, header, rows):
     return path
 
 
+def test_default_and_parsed_page_sizes_are_bounded():
+    assert preview.DEFAULT_PAGE_SIZE == 30
+    assert preview.MAX_PAGE_SIZE == 100
+    assert preview.PAGE_SIZE_OPTIONS == (30, 50, 100)
+    assert preview.parse_page_size(None) == 30
+    assert preview.parse_page_size("abc") == 30
+    assert preview.parse_page_size("0") == 30
+    assert preview.parse_page_size("30") == 30
+    assert preview.parse_page_size("31") == 50
+    assert preview.parse_page_size("75") == 100
+    assert preview.parse_page_size("500") == 100
+
+
 def test_read_page_slices_rows_and_reports_paging(tmp_path):
     rows = [(f"120{i:04d}", "0.001", "0.001") for i in range(250)]
     path = _write(tmp_path / "deck.csv", ("prefix", "inter_rate", "intra_rate"), rows)
@@ -28,6 +41,18 @@ def test_read_page_slices_rows_and_reports_paging(tmp_path):
     assert first["rows"][0][0] == "1200000"
     assert third["start"] == 200 and len(third["rows"]) == 50
     assert third["rows"][0][0] == "1200200"
+
+
+def test_default_page_has_30_rows(tmp_path):
+    path = _write(tmp_path / "thirty.csv", ("prefix",),
+                  [(f"120{i:04d}",) for i in range(45)])
+
+    first = preview.read_page(path)
+    second = preview.read_page(path, page=2)
+
+    assert first["page_size"] == 30 and len(first["rows"]) == 30
+    assert first["pages"] == 2 and first["total"] == 45
+    assert len(second["rows"]) == 15 and second["start"] == 30
 
 
 def test_header_only_file_has_no_rows(tmp_path):

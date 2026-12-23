@@ -5,8 +5,23 @@ import csv
 import math
 from pathlib import Path
 
-DEFAULT_PAGE_SIZE = 100
-MAX_PAGE_SIZE = 500
+PAGE_SIZE_OPTIONS = (30, 50, 100)
+DEFAULT_PAGE_SIZE = 30
+MAX_PAGE_SIZE = 100
+
+
+def parse_page_size(value) -> int:
+    """Normalize a requested rows-per-page value to 30/50/100 (default 30)."""
+    try:
+        size = int(str(value or "").strip())
+    except (TypeError, ValueError):
+        return DEFAULT_PAGE_SIZE
+    if size <= 0:
+        return DEFAULT_PAGE_SIZE
+    for option in PAGE_SIZE_OPTIONS:
+        if size <= option:
+            return option
+    return MAX_PAGE_SIZE
 
 
 def read_page(path, *, page: int = 1, page_size: int = DEFAULT_PAGE_SIZE,

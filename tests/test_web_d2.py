@@ -534,8 +534,10 @@ def test_preview_shows_summary_findings_and_rows(client, tmp_path):
     assert "Conversion preview" in page.text
     assert "duplicate_prefix" in page.text
     assert "rows 0, 1" in page.text
-    assert "show rows" in page.text
+    assert "Show rows" in page.text
     assert f"/jobs/{job_id}/preview?file_id=" in page.text and "row=0" in page.text
+    assert "Rows per page" in page.text and "30 rows" in page.text
+    assert "Showing rows 1&ndash;" in page.text
     assert "1201200" in page.text
     assert "0.001" in page.text
 
@@ -549,7 +551,7 @@ def test_preview_preserves_decimal_text(client, tmp_path):
     assert "0.0070" in page.text
 
 
-def test_preview_paginates(client, tmp_path):
+def test_preview_paginates_30_by_default(client, tmp_path):
     lines = ["Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date"]
     for i in range(150):
         lines.append(f"1{2000 + i:06d},0.001,0.001,12,6,2027-01-01")
@@ -559,10 +561,52 @@ def test_preview_paginates(client, tmp_path):
     first = client.get(f"/jobs/{job_id}/preview")
     second = client.get(f"/jobs/{job_id}/preview?page=2")
 
-    assert "Page 1 of 2" in first.text
-    assert "1002000" in first.text and "1002100" not in first.text
-    assert "Page 2 of 2" in second.text
-    assert "1002100" in second.text
+    assert "Page 1 of 5" in first.text
+    assert "Showing rows 1&ndash;30 of 150" in first.text
+    assert "1002000" in first.text and "1002030" not in first.text
+    assert "Page 2 of 5" in second.text
+    assert "Showing rows 31&ndash;60 of 150" in second.text
+    assert "1002030" in second.text
+    assert "page_size=30" in first.text
+    assert '<option value="30" selected' in first.text
+
+
+def test_preview_page_size_selector_caps_at_100(client, tmp_path):
+    lines = ["Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date"]
+    for i in range(150):
+        lines.append(f"1{2000 + i:06d},0.001,0.001,12,6,2027-01-01")
+    job_id = _make_job(tmp_path, "\n".join(lines) + "\n", "many.csv")
+    _login(client)
+
+    fifty = client.get(f"/jobs/{job_id}/preview?page_size=50")
+    hundred = client.get(f"/jobs/{job_id}/preview?page_size=100")
+    capped = client.get(f"/jobs/{job_id}/preview?page_size=500")
+    invalid = client.get(f"/jobs/{job_id}/preview?page_size=abc")
+
+    assert "Page 1 of 3" in fifty.text
+    assert "Showing rows 1&ndash;50 of 150" in fifty.text
+    assert "page_size=50" in fifty.text
+    assert "Page 1 of 2" in hundred.text
+    assert "Showing rows 1&ndash;100 of 150" in hundred.text
+    assert "1002099" in hundred.text and "1002100" not in hundred.text
+    assert "Showing rows 1&ndash;100 of 150" in capped.text
+    assert "Page 1 of 5" in invalid.text
+    assert "Showing rows 1&ndash;30 of 150" in invalid.text
+
+
+def test_preview_row_jump_opens_page_and_highlights_row(client, tmp_path):
+    lines = ["Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date"]
+    for i in range(150):
+        lines.append(f"1{2000 + i:06d},0.001,0.001,12,6,2027-01-01")
+    job_id = _make_job(tmp_path, "\n".join(lines) + "\n", "many.csv")
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/preview?row=35")
+
+    assert page.status_code == 200
+    assert "Page 2 of 5" in page.text
+    assert 'id="preview-row-35" class="preview-target-row"' in page.text
+    assert "1002035" in page.text
 
 
 def test_preview_file_selector_for_multiple_converted_files(client, tmp_path):
