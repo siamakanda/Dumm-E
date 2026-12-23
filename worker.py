@@ -8,6 +8,7 @@ from typing import Any
 
 import assignments
 import config
+import db
 import deck_ownership
 import jobs
 import notify
@@ -366,6 +367,7 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
                               will_retry=False)
             else:
                 _advance_job(job, _UNSET)
+                _notify_activated(job, previous=previous, already_assigned=True, now=now)
                 _clear_health_paths(now, [
                     ("GET", f"carrier-trunks/{job['trunk_id']}"),
                     ("GET", f"rate-decks/{job['deck_id']}"),
@@ -403,6 +405,7 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
                               will_retry=False)
             else:
                 _advance_job(job, previous)
+                _notify_activated(job, previous=previous, response=response, now=now)
                 _clear_health_paths(now, [
                     ("PATCH", f"carrier-trunks/{job['trunk_id']}"),
                     ("GET", f"carrier-trunks/{job['trunk_id']}"),
@@ -433,6 +436,42 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
             _fail_linked_job(job, error_text, now=now)
     _audit(job, result)
     return result
+
+
+def _notify_activated(job: dict, *, previous, response: dict | None = None,
+                      already_assigned: bool = False,
+                      now: str | None = None) -> None:
+    """Send the deck-activated notification (email when NOTIFY_CHANNEL=email)."""
+    deck_id = job.get("deck_id")
+    deck_name = job.get("deck_name") or f"Deck #{deck_id}"
+    trunk_id = job.get("trunk_id")
+    trunk_name = job.get("trunk_name") or f"trunk #{trunk_id}"
+    previous_id = previous if isinstance(previous, int) else None
+    previous_text = f"deck #{previous_id}" if previous_id is not None else "no previous deck"
+    dashboard_job_id = job.get("job_id")
+    suffix = " (it was already assigned)" if already_assigned else ""
+    message = (
+        f"Rate deck '{deck_name}' (#{deck_id}) is now active on '{trunk_name}' "
+        f"(previously {previous_text}){suffix}.")
+    details = {
+        "assignment_id": job.get("id"),
+        "deck_id": deck_id,
+        "deck_name": deck_name,
+        "trunk_id": trunk_id,
+        "trunk_name": trunk_name,
+        "previous_deck_id": previous_id,
+        "dashboard_job_id": int(dashboard_job_id) if dashboard_job_id is not None else None,
+        "already_assigned": bool(already_assigned),
+        "reload_pushed": (response or {}).get("reload_pushed"),
+        "activated_at": now or db.now_utc(),
+    }
+    try:
+        notify.send(
+            "deck_activated", message, level="info",
+            job_id=int(dashboard_job_id) if dashboard_job_id is not None else None,
+            details=details)
+    except Exception as exc:  # noqa: BLE001 - notification must never undo an activation
+        console.warn(f"could not send the deck-activated notification: {exc}")
 
 
 def _fail_linked_job(job: dict, error: str, *, now: str | None = None) -> None:

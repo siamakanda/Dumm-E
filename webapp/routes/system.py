@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import threading
+import time
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 import admin_audit
@@ -22,9 +24,20 @@ from webapp.deps import csrf_protect, render
 
 router = APIRouter()
 
-_PASSWORD_NOTICES = {
+_SYSTEM_NOTICES = {
     "password_changed": "Dashboard password updated. Use the new password the next time you sign in.",
+    "email_imported": "Recipients imported from .env and are now managed here.",
+    "email_recipient_added": "Email recipient added.",
+    "email_recipient_updated": "Email recipient updated.",
+    "email_recipient_enabled": "Email recipient enabled.",
+    "email_recipient_disabled": "Email recipient disabled.",
+    "email_recipient_deleted": "Email recipient removed.",
+    "email_options_saved": "Sender and subject options saved.",
+    "email_test_sent": "Test email accepted for delivery to the active recipients.",
 }
+_EMAIL_TEST_COOLDOWN_SECONDS = 2.0
+_EMAIL_TEST_LOCK = threading.Lock()
+_EMAIL_TEST_LAST: dict[str, float] = {}
 
 
 @router.get("/healthz")
@@ -70,7 +83,7 @@ def _backup_summary() -> dict:
 @router.get("/system", response_class=HTMLResponse)
 def system_page(request: Request) -> HTMLResponse:
     context = _system_context()
-    notice = _PASSWORD_NOTICES.get(str(request.query_params.get("notice") or ""))
+    notice = _SYSTEM_NOTICES.get(str(request.query_params.get("notice") or ""))
     if notice:
         context["notice"] = notice
     return render(request, "system.html", context)
@@ -117,6 +130,11 @@ def _system_context() -> dict:
         "backup_summary": _backup_summary(),
         "notifications": notify.queue_summary(),
         "password_errors": [],
+        "email_settings": notify.email_settings_summary(),
+        "email_errors": [],
+        "email_values": {"email": "", "name": ""},
+        "email_edit_id": None,
+        "email_edit_values": {"email": "", "name": ""},
     }
 
 
@@ -170,3 +188,168 @@ async def change_password(request: Request, current_password: str = Form(""),
     admin_audit.emit("dashboard_password_changed", actor=actor,
                      target_type="settings", target_id="dashboard_password")
     return RedirectResponse("/system?notice=password_changed", status_code=303)
+
+
+def _render_system_page(request: Request, *, status_code: int = 200,
+                        email_errors: list[str] | None = None,
+                        email_values: dict | None = None,
+                        email_edit_id: int | None = None,
+                        email_edit_values: dict | None = None) -> HTMLResponse:
+    context = _system_context()
+    if email_errors:
+        context["email_errors"] = list(email_errors)
+    if email_values is not None:
+        context["email_values"] = email_values
+    if email_edit_id is not None:
+        context["email_edit_id"] = int(email_edit_id)
+        context["email_edit_values"] = email_edit_values or {"email": "", "name": ""}
+    return render(request, "system.html", context, status_code=status_code)
+
+
+def _actor(request: Request) -> str:
+    return request.session.get("user") or "operator"
+
+
+@router.post("/system/email/manage", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+def email_manage(request: Request) -> HTMLResponse:
+    actor = _actor(request)
+    try:
+        imported = notify.start_managing_email_recipients()
+    except Exception as exc:  # noqa: BLE001 - show the validation/config error in the card
+        return _render_system_page(request, status_code=400, email_errors=[str(exc)])
+    admin_audit.emit("email_recipients_imported", actor=actor, target_type="settings",
+                     target_id="email_recipients", imported=imported)
+    web_log.emit_request("email_recipients_imported", request, status=303, actor=actor,
+                         imported=imported)
+    return RedirectResponse("/system?notice=email_imported", status_code=303)
+
+
+@router.post("/system/email/recipients", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+def email_recipient_add(request: Request, email: str = Form(""),
+                        name: str = Form("")) -> HTMLResponse:
+    actor = _actor(request)
+    values = {"email": str(email or "").strip(), "name": str(name or "").strip()}
+    try:
+        created = notify.add_email_recipient(values["email"], values["name"])
+    except Exception as exc:  # noqa: BLE001
+        return _render_system_page(request, status_code=400, email_errors=[str(exc)],
+                                   email_values=values)
+    admin_audit.emit("email_recipient_added", actor=actor, target_type="email_recipient",
+                     target_id=created["id"], details={"email": created["email"],
+                                                       "name": created["name"]})
+    web_log.emit_request("email_recipient_added", request, status=303, actor=actor,
+                         recipient_id=created["id"])
+    return RedirectResponse("/system?notice=email_recipient_added", status_code=303)
+
+
+@router.post("/system/email/recipients/{recipient_id}", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+def email_recipient_update(request: Request, recipient_id: int,
+                           email: str = Form(""), name: str = Form("")) -> HTMLResponse:
+    actor = _actor(request)
+    values = {"email": str(email or "").strip(), "name": str(name or "").strip()}
+    try:
+        updated = notify.update_email_recipient(recipient_id, values["email"], values["name"])
+    except LookupError as exc:
+        return _render_system_page(request, status_code=404, email_errors=[str(exc)])
+    except Exception as exc:  # noqa: BLE001
+        return _render_system_page(request, status_code=400, email_errors=[str(exc)],
+                                   email_edit_id=recipient_id, email_edit_values=values)
+    admin_audit.emit("email_recipient_updated", actor=actor, target_type="email_recipient",
+                     target_id=updated["id"], details={"email": updated["email"],
+                                                       "name": updated["name"]})
+    web_log.emit_request("email_recipient_updated", request, status=303, actor=actor,
+                         recipient_id=updated["id"])
+    return RedirectResponse("/system?notice=email_recipient_updated", status_code=303)
+
+
+@router.post("/system/email/recipients/{recipient_id}/toggle",
+             dependencies=[Depends(csrf_protect)])
+def email_recipient_toggle(request: Request, recipient_id: int) -> RedirectResponse:
+    actor = _actor(request)
+    try:
+        updated = notify.toggle_email_recipient(recipient_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    notice = "email_recipient_enabled" if updated["active"] else "email_recipient_disabled"
+    admin_audit.emit("email_recipient_toggled", actor=actor, target_type="email_recipient",
+                     target_id=updated["id"], details={"email": updated["email"],
+                                                       "active": updated["active"]})
+    web_log.emit_request("email_recipient_toggled", request, status=303, actor=actor,
+                         recipient_id=updated["id"], active=updated["active"])
+    return RedirectResponse(f"/system?notice={notice}", status_code=303)
+
+
+@router.post("/system/email/recipients/{recipient_id}/delete",
+             dependencies=[Depends(csrf_protect)])
+def email_recipient_delete(request: Request, recipient_id: int) -> RedirectResponse:
+    actor = _actor(request)
+    try:
+        removed = notify.delete_email_recipient(recipient_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    admin_audit.emit("email_recipient_deleted", actor=actor, target_type="email_recipient",
+                     target_id=removed["id"], details={"email": removed["email"],
+                                                       "name": removed["name"]})
+    web_log.emit_request("email_recipient_deleted", request, status=303, actor=actor,
+                         recipient_id=removed["id"])
+    return RedirectResponse("/system?notice=email_recipient_deleted", status_code=303)
+
+
+@router.post("/system/email/options", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+def email_options_save(request: Request, email_from: str = Form(""),
+                       email_subject_prefix: str = Form("")) -> HTMLResponse:
+    actor = _actor(request)
+    try:
+        saved = notify.save_email_options(email_from=email_from,
+                                          subject_prefix=email_subject_prefix)
+    except Exception as exc:  # noqa: BLE001
+        return _render_system_page(request, status_code=400, email_errors=[str(exc)])
+    admin_audit.emit("email_options_changed", actor=actor, target_type="settings",
+                     target_id="email_options",
+                     details={"email_from": saved["email_from"] or None,
+                              "subject_prefix": saved["subject_prefix"] or None})
+    web_log.emit_request("email_options_changed", request, status=303, actor=actor)
+    return RedirectResponse("/system?notice=email_options_saved", status_code=303)
+
+
+@router.post("/system/email/test", response_class=HTMLResponse,
+             dependencies=[Depends(csrf_protect)])
+def email_test_send(request: Request) -> HTMLResponse:
+    actor = _actor(request)
+    settings = notify.email_settings_summary()
+    if not settings["email_channel"]:
+        return _render_system_page(
+            request, status_code=400,
+            email_errors=["Email channel is not enabled — set NOTIFY_CHANNEL=email in .env."])
+    if not settings["smtp_configured"]:
+        return _render_system_page(
+            request, status_code=400,
+            email_errors=["SMTP is not configured — set NOTIFY_SMTP_HOST in .env."])
+    if not settings["active_count"]:
+        return _render_system_page(
+            request, status_code=400,
+            email_errors=["Add or enable at least one email recipient first."])
+    now = time.monotonic()
+    with _EMAIL_TEST_LOCK:
+        last = _EMAIL_TEST_LAST.get(actor)
+        if last is not None and now - last < _EMAIL_TEST_COOLDOWN_SECONDS:
+            return _render_system_page(
+                request, status_code=429,
+                email_errors=["Wait a moment before sending another test email."])
+        _EMAIL_TEST_LAST[actor] = now
+    result = notify.send(
+        "test_email",
+        "This is a test notification from Dumm-E. Email delivery is working.",
+        level="info",
+        details={"requested_by": actor, "active_recipients": settings["active_count"]})
+    if not (result.get("sent") or result.get("queued")):
+        return _render_system_page(
+            request, status_code=502,
+            email_errors=[f"Test email failed: {result.get('error') or 'unknown error'}"])
+    web_log.emit_request("email_test_sent", request, status=303, actor=actor,
+                         recipients=settings["active_count"])
+    return RedirectResponse("/system?notice=email_test_sent", status_code=303)

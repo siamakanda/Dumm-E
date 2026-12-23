@@ -13,7 +13,7 @@ The portal is live billing infrastructure, so a run stops before writing anythin
 deck fails validation, never creates a second deck with an existing name, and never lets an
 assignment run automatically on upload without an explicit operator decision.
 
-**Last updated:** 2026-12-21 · branch `main` · version `3.14.1` · **1481 tests passing** ·
+**Last updated:** 2026-12-21 · branch `main` · version `3.14.1` · **1493 tests passing** ·
 Linux VPS production target behind nginx/TLS.
 
 This is the single combined project document: it merges the former product spec, operator README,
@@ -640,7 +640,8 @@ administrative audit records (task deletions/discards, learning-profile/alias ch
 downloads `admin-audit.csv`, `/system` shows the latest security events, and both JSONL logs
 rotate to `.1` at their configured max size. JSONL log/audit files are created owner-only
 (`0600`); rotate the systemd-appended `worker.log`/`web.log`/`backup.log` with
-`deploy/logrotate-dumm-e`. Every failure/rollback and portal-health alert can notify one
+`deploy/logrotate-dumm-e`. Every failure/rollback, portal-health alert and successful rate-deck
+activation (`deck_activated`, including the deck, trunk and previous deck) can notify one
 configured channel (`NOTIFY_CHANNEL` = `slack` / `discord` / `webhook` / `telegram` / `email` or
 `none`; see `.env.example`). The email channel uses stdlib SMTP: `NOTIFY_SMTP_HOST`,
 `NOTIFY_SMTP_PORT` (587), `NOTIFY_SMTP_SECURITY` (`starttls` default / `ssl` for 465 / `none`),
@@ -653,7 +654,16 @@ with exponential backoff (`NOTIFY_MAX_ATTEMPTS` 6, `NOTIFY_RETRY_BASE_SECONDS` 6
 through a background worker dispatcher; old sent/failed rows are pruned after
 `NOTIFY_RETENTION_DAYS` (default 30, 0 disables), stored message/detail text is redacted, repeated
 `worker_error` alerts are deduplicated for 15 minutes, and Settings shows pending/sent/failed
-counts plus the last error. A pending assignment
+counts plus the last error. Email recipients and the From/subject-prefix overrides can also be
+managed in **Settings → Email notifications**: until **Start managing recipients** is clicked the
+list comes from `.env NOTIFY_EMAIL_TO`; importing seeds SQLite (`email_recipients`, migration
+`012_email_recipients.sql`) and from then on the database list is authoritative (add, edit,
+enable/disable, delete, up to 50 recipients; an empty active list fails clearly instead of
+silently falling back). A **Send test email** button verifies delivery; blank sender/prefix
+fields fall back to `.env`. Changes apply at delivery time (including queued retries), are
+audited in `admin_audit.jsonl`, and SMTP credentials remain read-only in `.env`. Portal API
+health failures (`portal_api_broken`, `portal_api_urgent`) and recovery
+(`portal_api_recovered`) use the same email recipients through the outbox. A pending assignment
 missed by more than `ASSIGN_MAX_LATENESS_HOURS` (default 24h) is marked failed for review instead
 of firing late.
 Rate-diff reads prefer the switch's async CSV export (`POST rate-decks/{id}/rates/export`, poll
@@ -1058,9 +1068,9 @@ sitting and has its own test file.
 | `learning.py` | Learned mappings (D6): normalized header fingerprint, carrier-scoped `header_profile` (keeps transforms), global `global_column_alias` shared across all trunks/carriers (column names only), global profile reuse across carriers, scoped `trunk_alias` save/find/toggle/list (never global), and "review needed" flags for failed/rolled-back source jobs. |
 | `deck_ownership.py` | Durable SQLite ledger (`owned_decks`) of switch decks created/resumed by Dumm-E, with operations-log fallback and startup backfill; rollback/discard/retention check it before deleting and forget deleted decks. |
 | `self_test.py` | `--self-test`: scratch deck create → upload/verify → activate/read-back → restore previous/read-back → delete, restricted to exactly one `BTCL TNT TRUNK`; cleanup restores the trunk and deletes the deck where safe. |
-| `migrations/001_init.sql` … `011_workflow.sql` | Dashboard store, learning (`002`/`003`), input gate (`004`), merge choice (`005`), global aliases (`006`), immediate activation (`007`), the durable `owned_decks` ledger (`008`), per-endpoint portal API contract health (`009`), the notification delivery outbox (`010`) and approval-time activation plans / failure stages (`011`). |
+| `migrations/001_init.sql` … `012_email_recipients.sql` | Dashboard store, learning (`002`/`003`), input gate (`004`), merge choice (`005`), global aliases (`006`), immediate activation (`007`), the durable `owned_decks` ledger (`008`), per-endpoint portal API contract health (`009`), the notification delivery outbox (`010`), approval-time activation plans / failure stages (`011`) and dashboard-managed email recipients (`012`). |
 | `backup.py` | SQLite online backup (single-file snapshot, integrity+schema validation, rotation), verified restore with pre-restore safety-copy rotation, live writer/web-port guard (`--force` override), and sidecar cleanup. |
-| `notify.py` | Best-effort failure/rollback/portal-health notifications for Slack, Discord, generic webhook, Telegram and SMTP email (`NOTIFY_CHANNEL=email`; STARTTLS/SSL/plain, optional login, multiple recipients), backed by a durable SQLite outbox with exponential-backoff retries, stale-send reclaim, dedupe cooldowns and a background worker dispatcher; secrets are redacted from errors, subjects and bodies. |
+| `notify.py` | Best-effort failure/rollback/portal-health/deck-activated notifications with dashboard-managed email recipients/sender/subject options for Slack, Discord, generic webhook, Telegram and SMTP email (`NOTIFY_CHANNEL=email`; STARTTLS/SSL/plain, optional login, multiple recipients), backed by a durable SQLite outbox with exponential-backoff retries, stale-send reclaim, dedupe cooldowns and a background worker dispatcher; secrets are redacted from errors, subjects and bodies. |
 | `worker_log.py` | Structured JSONL worker event log (`logs/worker.jsonl`) with `job_id`, size-based rotation to `.1`, plus `tail()` used by `/system`. |
 | `web_log.py` | Structured web/security JSONL (`logs/web.jsonl`, rotate to `.1`): request-metadata helpers, secret redaction, bounded traceback formatting, login/CSRF/mutation/error events keyed by `request_id`. |
 | `admin_audit.py` | Append-only admin audit JSONL (`data/admin_audit.jsonl`): task deletions, source-file removal and learning-profile/alias mutations that must survive row deletion. |
@@ -1739,7 +1749,7 @@ headless Linux server, with the same code and the same commands.
 | | |
 |---|---|
 | Application | 16,679 lines across 72 Python files (+ webapp/ templates & static) |
-| Tests | 1481 tests, ~115 s |
+| Tests | 1493 tests, ~115 s |
 | Dependencies | pandas, numpy, openpyxl, requests, python-dotenv (offline except `portal.py`); dashboard: fastapi, uvicorn, jinja2, itsdangerous, python-multipart, vendored HTMX |
 | Storage | SQLite store (`data/dumm_e.db`: assignments + jobs/commands), JSONL audit logs, `state.json` for last choices |
 | Platforms | Linux VPS production target (continuous systemd user service, nginx/TLS, nightly backup timer); Windows Task Scheduler/tray scripts remain for optional local desktop use |
@@ -1982,7 +1992,7 @@ decisions, the owner decisions in §1 and the current implementation win.
   `/audit?view=security` returned 200; HSTS present; backup audit archive created and verified;
   `--self-test` passed on **BTCL TNT TRUNK only** (scratch deck #273 created, previous deck #263
   restored, deck #273 deleted).
-- **Current local state:** version `3.14.1`, branch `main`, **1481 tests passing**, `ruff check .`
+- **Current local state:** version `3.14.1`, branch `main`, **1493 tests passing**, `ruff check .`
   clean. Nothing in the test suite touches the live portal.
 
 ### Known limits and deferred scope
@@ -2059,7 +2069,7 @@ dependency for the UI.
 ### How to verify the current state
 
 ```powershell
-python -m pytest -q                  # 1481 passed
+python -m pytest -q                  # 1493 passed
 python dumm_e.py --version           # Dumm-E CLI 3.14.1
 python dumm_e.py --test-worker       # read-only health probe
 python dumm_e.py --list-assignments  # the queue as it stands
@@ -2086,7 +2096,7 @@ python -m pytest -q
 ruff check .
 ```
 
-The suite currently has **1481 tests** and is fully offline: the portal is mocked in CLI tests,
+The suite currently has **1493 tests** and is fully offline: the portal is mocked in CLI tests,
 `tests/conftest.py` redirects every persistent path to `tmp_path`, and conversion runs on the
 fixtures in `tests/fixtures/`.
 
@@ -2124,7 +2134,8 @@ fixtures in `tests/fixtures/`.
 | `test_web_d4.py` | approve panel/blockers/rules, reject, state guards, CSRF, polling states |
 | `test_schedule_store.py` | job-linked assignments, replacement atomicity, running block, migration |
 | `test_web_d5.py` | schedule panel/echo/validation/replace/cancel, rollback typed confirmation/double-submit, system commands |
-| `test_workflow_revision.py` | auto-start upload once, duplicate-confirm staging token, approval-time schedule choice, publisher auto-schedule/late-time guard, publish retry and activation reschedule, current-step routing, four-step breadcrumb, schedule tabs/prefill |
+| `test_workflow_revision.py` | auto-start upload once, duplicate-confirm staging token, approval-time schedule choice, publisher auto-schedule/late-time guard, publish retry and activation reschedule, current-step routing, four-step breadcrumb, schedule tabs/prefill, activation notification |
+| `test_email_settings.py` | `.env` recipient fallback/import, add/edit/toggle/delete recipients, validation/duplicates/auth/CSRF/audit, delivery-time active-only resolution, sender/subject overrides, test email + cooldown, portal API failure and degraded-threshold emails to active recipients |
 | `test_learning_store.py` | fingerprints, carrier-scoped profiles, alias CHECK/scoping/toggles, review-needed flags |
 | `test_mapping_runner.py` | mapper column_map/transforms, job mapping vs learned profile, disabling restores needs_input |
 | `test_web_d6.py` | mapping tab/preview/validation/remember flow, Learning page/aliases/review flag, Audit filters/pagination |

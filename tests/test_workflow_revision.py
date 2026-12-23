@@ -18,6 +18,8 @@ import directory
 import job_publisher
 import job_runner
 import jobs
+import notify
+import worker
 from webapp import security
 from webapp.app import create_app
 
@@ -318,7 +320,7 @@ def test_permanent_activation_failure_marks_task_failed_and_reschedules(client, 
                                       method="PATCH", path="carrier-trunks/87",
                                       status=404, kind="endpoint_moved")
 
-    results = __import__("worker").run_due(FailingPortal(), now="2026-12-15T10:00:00Z")
+    results = worker.run_due(FailingPortal(), now="2026-12-15T10:00:00Z")
     assert results and results[0]["status"] == assignments.FAILED
     job = jobs.get_job(job_id)
     assert job["status"] == "failed" and job["failure_stage"] == "activation"
@@ -445,3 +447,85 @@ def test_dashboard_labels_and_contextual_actions(client):
     assert "Activates 01 Jun · 12:30 UTC" in html
     assert f'href="/jobs/{scheduled}/schedule"' in html
     assert f'href="/jobs/{uploaded}/schedule"' in html
+
+
+# --- activation notification ------------------------------------------------
+
+def test_successful_activation_notifies_deck_activated(monkeypatch):
+    directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
+    job_id = jobs.create_job(status="scheduled", trunk_id=87)
+    jobs.update_job_fields(job_id, switch_deck_id=412,
+                           requested_deck_name="BTCL TNT 02/02/2027")
+    assignments.schedule(job_id=job_id, deck_id=412, deck_name="BTCL TNT 02/02/2027",
+                         trunk_id=87, trunk_name="BTCL TNT TRUNK",
+                         run_at="2026-12-15T09:00:00Z")
+
+    class SuccessPortal:
+        def __init__(self):
+            self.trunk = {"id": 87, "name": "BTCL TNT TRUNK", "rate_deck_id": 203}
+
+        def get_trunk(self, trunk_id):
+            return dict(self.trunk)
+
+        def get_deck(self, deck_id):
+            return {"id": deck_id, "name": "deck", "rate_count": 2, "enabled": True}
+
+        def assign_rate_deck(self, trunk_id, deck_id):
+            self.trunk["rate_deck_id"] = deck_id
+            return {"id": trunk_id, "rate_deck_id": deck_id, "reload_pushed": True}
+
+    sent = []
+    monkeypatch.setattr(notify, "send",
+                        lambda event, message, **kw: sent.append((event, message, kw)) or {"sent": True})
+    portal = SuccessPortal()
+    results = worker.run_due(portal, now="2026-12-15T10:00:00Z")
+
+    assert results and results[0]["status"] == assignments.DONE
+    assert portal.trunk["rate_deck_id"] == 412
+    assert jobs.get_job(job_id)["status"] == "active"
+    activated = [item for item in sent if item[0] == "deck_activated"]
+    assert len(activated) == 1
+    event, message, kw = activated[0]
+    assert "BTCL TNT 02/02/2027" in message and "#412" in message
+    assert "BTCL TNT TRUNK" in message and "deck #203" in message
+    assert kw["level"] == "info" and kw["job_id"] == job_id
+    details = kw["details"]
+    assert details["deck_id"] == 412 and details["deck_name"] == "BTCL TNT 02/02/2027"
+    assert details["trunk_id"] == 87 and details["trunk_name"] == "BTCL TNT TRUNK"
+    assert details["previous_deck_id"] == 203
+    assert details["assignment_id"] == results[0]["job_id"]
+    assert details["dashboard_job_id"] == job_id
+    assert details["reload_pushed"] is True
+
+
+def test_unlinked_scheduled_activation_also_notifies(monkeypatch):
+    class SuccessPortal:
+        def __init__(self):
+            self.trunk = {"id": 87, "name": "BTCL TNT TRUNK", "rate_deck_id": 203}
+
+        def get_trunk(self, trunk_id):
+            return dict(self.trunk)
+
+        def get_deck(self, deck_id):
+            return {"id": deck_id, "name": "deck", "rate_count": 2, "enabled": True}
+
+        def assign_rate_deck(self, trunk_id, deck_id):
+            self.trunk["rate_deck_id"] = deck_id
+            return {"id": trunk_id, "rate_deck_id": deck_id}
+
+    assignment_id = assignments.schedule(
+        deck_id=777, deck_name="CLI scheduled deck", trunk_id=87,
+        trunk_name="BTCL TNT TRUNK", run_at="2026-12-15T09:00:00Z")
+    sent = []
+    monkeypatch.setattr(notify, "send",
+                        lambda event, message, **kw: sent.append((event, message, kw)) or {"sent": True})
+
+    results = worker.run_due(SuccessPortal(), now="2026-12-15T10:00:00Z")
+
+    assert results and results[0]["status"] == assignments.DONE
+    assert results[0]["job_id"] == assignment_id
+    event, message, kw = [item for item in sent if item[0] == "deck_activated"][0]
+    assert "CLI scheduled deck" in message
+    assert kw["job_id"] is None
+    assert kw["details"]["dashboard_job_id"] is None
+    assert kw["details"]["previous_deck_id"] == 203

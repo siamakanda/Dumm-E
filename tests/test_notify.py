@@ -255,10 +255,10 @@ def test_email_channel_sends_via_starttls_with_multiple_recipients(monkeypatch):
     assert "Job #7 failed" in message["Subject"]
     body = message.get_content()
     assert "Job #7 failed" in body
-    assert "Event: job_failed" in body
-    assert "Level: error" in body
-    assert "Job: #7" in body
-    assert '"reason": "bad upload"' in body
+    assert "event:".lower() in body.lower() and "Job failed" in body
+    assert "Level:" in body and "Error" in body
+    assert "Task:" in body and "#7" in body
+    assert "Details" in body and "Reason:" in body and "bad upload" in body
 
 
 def test_email_channel_supports_ssl_and_skips_optional_login(monkeypatch):
@@ -557,3 +557,34 @@ def test_outbox_rows_redact_secrets_and_old_delivered_rows_are_pruned(monkeypatc
     assert "old_sent" not in events and "old_failed" not in events
     assert "fresh_pending" in events and "job_failed" in events
     assert notify.prune_outbox(days=0, now="2026-12-21T10:00:00Z") == 0
+
+
+def test_email_channel_sends_deck_activated_notification(monkeypatch):
+    _email_config(monkeypatch)
+    FakeSMTP = _fake_smtp()
+    monkeypatch.setattr(notify.smtplib, "SMTP", FakeSMTP)
+
+    result = notify.send(
+        "deck_activated",
+        "Rate deck 'BTCL TNT 02/02/2027' (#412) is now active on 'BTCL TNT TRUNK' "
+        "(previously deck #203).",
+        level="info", job_id=36,
+        details={"deck_id": 412, "deck_name": "BTCL TNT 02/02/2027",
+                 "trunk_id": 87, "trunk_name": "BTCL TNT TRUNK",
+                 "previous_deck_id": 203,
+                 "activated_at": "2026-12-23T00:00:00Z",
+                 "reload_pushed": True})
+
+    assert result["sent"] is True and result["channel"] == "email"
+    message = FakeSMTP.instances[0].message
+    assert message["Subject"].startswith("[Dumm-E] deck activated:")
+    assert "BTCL TNT 02/02/2027" in message["Subject"]
+    body = message.get_content()
+    assert "Event:" in body and "Rate deck activated" in body
+    assert "Level:" in body and "Info" in body
+    assert "BTCL TNT TRUNK" in body
+    assert "Previous deck:" in body and "#203" in body
+    assert "Deck ID:" in body and "#412" in body
+    assert "Activated at:" in body and "23 Dec 2026 · 00:00 UTC" in body
+    assert "Reload pushed:" in body and "Yes" in body
+    assert "ordered" not in body

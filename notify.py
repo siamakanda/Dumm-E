@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import smtplib
+import sqlite3
 import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, getaddresses, parseaddr
@@ -125,9 +127,445 @@ def _email_sender(raw_from, smtp_user: str) -> str:
     return formataddr((name, address)) if name else address
 
 
+_EVENT_LABELS = {
+    "deck_activated": "Rate deck activated",
+    "job_failed": "Job failed",
+    "job_rejected": "Job rejected",
+    "job_needs_input": "Job needs input",
+    "job_activation_blocked": "Activation blocked",
+    "portal_api_broken": "Portal API broken",
+    "portal_api_urgent": "Portal API broken (urgent)",
+    "portal_api_recovered": "Portal API recovered",
+    "assignment_failed": "Assignment failed",
+    "assignment_missed": "Assignment missed",
+    "rollback_failed": "Rollback failed",
+    "backup_failed": "Backup failed",
+    "task_discard_failed": "Task discard failed",
+    "worker_error": "Worker error",
+    "test_email": "Test email",
+}
+_DETAIL_LABELS = {
+    "deck_name": "Deck",
+    "deck_id": "Deck ID",
+    "trunk_name": "Trunk",
+    "trunk_id": "Trunk ID",
+    "previous_deck_id": "Previous deck",
+    "activated_at": "Activated at",
+    "already_assigned": "Already assigned",
+    "reload_pushed": "Reload pushed",
+    "dashboard_job_id": "Task ID",
+    "assignment_id": "Assignment ID",
+    "job_id": "Job ID",
+    "reason": "Reason",
+    "error": "Error",
+    "file": "File",
+    "rows": "Rows",
+    "run_at": "Scheduled time",
+    "planned_run_at": "Planned activation",
+    "previous_error": "Previous error",
+    "lateness_hours": "Hours late",
+}
+_DETAIL_ORDER = (
+    "deck_name", "deck_id", "trunk_name", "trunk_id", "previous_deck_id",
+    "activated_at", "reload_pushed", "already_assigned", "run_at",
+    "planned_run_at", "dashboard_job_id", "assignment_id", "job_id",
+    "reason", "error", "previous_error", "file", "rows", "lateness_hours",
+)
+
+
+def _human_event(event) -> str:
+    raw = str(event or "notification").strip()
+    if raw in _EVENT_LABELS:
+        return _EVENT_LABELS[raw]
+    text = raw.replace("_", " ").replace("-", " ").strip()
+    return text[:1].upper() + text[1:] if text else "Notification"
+
+
+def _human_scalar(value) -> str:
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if value is None or value == "":
+        return "—"
+    return " ".join(str(value).split())
+
+
+def _human_detail_value(key: str, value) -> str:
+    if isinstance(value, str) and key.endswith(("_at", "_run_at")):
+        try:
+            moment = dt.datetime.strptime(value, config.UTC_FORMAT)
+            return moment.strftime("%d %b %Y · %H:%M UTC")
+        except (TypeError, ValueError):
+            pass
+    if key in ("deck_id", "previous_deck_id", "dashboard_job_id", "job_id",
+               "assignment_id") and isinstance(value, int) and not isinstance(value, bool):
+        return f"#{value}"
+    return _human_scalar(value)
+
+
+def _detail_lines(details: dict, *, indent: int = 0) -> list[str]:
+    """Render notification details as aligned, human-readable plain-text lines."""
+    if not isinstance(details, dict):
+        return [f"{'  ' * indent}{_human_scalar(details)}"]
+    keys = [key for key in _DETAIL_ORDER if key in details]
+    keys += [key for key in details if key not in _DETAIL_ORDER]
+    label_width = max((len(_DETAIL_LABELS.get(key, str(key).replace("_", " ").capitalize()))
+                       for key in keys), default=0) + 2
+    lines: list[str] = []
+    pad = "  " * indent
+    for key in keys:
+        value = details[key]
+        label = _DETAIL_LABELS.get(key, str(key).replace("_", " ").capitalize())
+        if isinstance(value, dict):
+            lines.append(f"{pad}{label}:")
+            lines.extend(_detail_lines(value, indent=indent + 1))
+        elif isinstance(value, (list, tuple)):
+            if not value:
+                lines.append(f"{pad}{label}: —")
+            elif all(not isinstance(item, (dict, list, tuple)) for item in value):
+                rendered = ", ".join(_human_detail_value(key, item) for item in value)
+                lines.append(f"{pad}{(label + ':').ljust(label_width)}{rendered}")
+            else:
+                lines.append(f"{pad}{label}:")
+                for item in value:
+                    if isinstance(item, dict):
+                        sub = _detail_lines(item, indent=indent + 1)
+                        if sub:
+                            lines.append(f"{pad}  - {sub[0].strip()}")
+                            lines.extend(f"{pad}    {line.strip()}" for line in sub[1:])
+                    elif isinstance(item, (list, tuple)):
+                        lines.append(f"{pad}  - " + ", ".join(
+                            _human_scalar(part) for part in item))
+                    else:
+                        lines.append(f"{pad}  - {_human_scalar(item)}")
+        else:
+            lines.append(f"{pad}{(label + ':').ljust(label_width)}{_human_detail_value(key, value)}")
+    return lines
+
+
+EMAIL_RECIPIENTS_MANAGED_KEY = "email_recipients_managed"
+EMAIL_FROM_OVERRIDE_KEY = "notify_email_from_override"
+EMAIL_SUBJECT_PREFIX_OVERRIDE_KEY = "notify_email_subject_prefix_override"
+MAX_EMAIL_RECIPIENTS = 50
+_EMAIL_ADDRESS_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
+
+
+def _setting_value(conn, key: str) -> str | None:
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return str(row[0]) if row and row[0] is not None else None
+    except sqlite3.Error:
+        return None
+
+
+def _setting_set(conn, key: str, value: str | None) -> None:
+    if value is None or str(value).strip() == "":
+        conn.execute("DELETE FROM settings WHERE key=?", (key,))
+        return
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES(?, ?)"
+        " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, str(value)))
+
+
+def _open_conn(conn):
+    if conn is not None:
+        return conn, False
+    return db.connect(), True
+
+
+def _close_conn(active, owned: bool) -> None:
+    if owned and active is not None:
+        active.close()
+
+
+def normalize_email_recipient(email, name: str = "") -> tuple[str, str]:
+    """Validate and normalize one recipient; return ``(lowercase email, display name)``."""
+    raw = str(email or "").replace("\r", " ").replace("\n", " ").strip()
+    if not raw:
+        raise ValueError("Email address is required.")
+    if len(raw) > 254:
+        raise ValueError("Email address must be at most 254 characters.")
+    if any(character in raw for character in " \t,;<>"):
+        raise ValueError("Enter a single email address, e.g. ops@example.com.")
+    parsed_name, address = parseaddr(raw)
+    if (parsed_name or address != raw or not _EMAIL_ADDRESS_RE.match(address)):
+        raise ValueError("Enter a valid email address, e.g. ops@example.com.")
+    display = " ".join(str(name or "").replace("\r", " ").replace("\n", " ").split())
+    if len(display) > 100:
+        raise ValueError("Recipient name must be at most 100 characters.")
+    return address.lower(), display
+
+
+def _env_email_records() -> list[dict]:
+    cleaned = str(config.NOTIFY_EMAIL_TO or "").replace("\r", " ").replace(
+        "\n", " ").replace(";", ",")
+    records: list[dict] = []
+    for name, address in getaddresses([cleaned]):
+        if not address:
+            continue
+        records.append({"id": None, "email": address.strip(),
+                        "name": " ".join(name.split()), "active": True})
+    return records
+
+
+def email_recipient_records(*, conn=None) -> dict:
+    """All configured recipients and whether SQLite management is active."""
+    active, owned = _open_conn(conn)
+    try:
+        managed = str(_setting_value(active, EMAIL_RECIPIENTS_MANAGED_KEY) or "").strip().lower() in (
+            "1", "true", "yes", "on")
+        if not managed:
+            return {"managed": False, "recipients": _env_email_records()}
+        rows = active.execute(
+            "SELECT id, email, name, active FROM email_recipients ORDER BY id").fetchall()
+        return {"managed": True, "recipients": [{
+            "id": int(row[0]), "email": str(row[1]),
+            "name": str(row[2] or ""), "active": bool(row[3])} for row in rows]}
+    except sqlite3.Error:
+        return {"managed": False, "recipients": _env_email_records()}
+    finally:
+        _close_conn(active, owned)
+
+
+def _formatted_recipient(record: dict) -> str:
+    email_value = str(record.get("email") or "").strip()
+    name = " ".join(str(record.get("name") or "").replace("\r", " ").replace(
+        "\n", " ").split())
+    return formataddr((name, email_value)) if name else email_value
+
+
+def _delivery_recipients(*, conn=None) -> list[str]:
+    """Resolve active recipients at delivery time; never silently fall back when managed."""
+    data = email_recipient_records(conn=conn)
+    if not data["managed"]:
+        return _email_recipients(config.NOTIFY_EMAIL_TO)
+    active = [item for item in data["recipients"] if item.get("active")]
+    if not active:
+        raise NotificationConfigError("No active email recipients configured")
+    recipients: list[str] = []
+    for item in active:
+        try:
+            normalize_email_recipient(item.get("email"), item.get("name") or "")
+        except ValueError as exc:
+            raise NotificationConfigError(
+                f"Invalid configured email recipient '{item.get('email') or ''}': {exc}") from exc
+        recipients.append(_formatted_recipient(item))
+    return recipients
+
+
+def effective_email_from(*, conn=None) -> str:
+    active, owned = _open_conn(conn)
+    try:
+        override = str(_setting_value(active, EMAIL_FROM_OVERRIDE_KEY) or "").strip()
+        return override or str(config.NOTIFY_EMAIL_FROM or "")
+    finally:
+        _close_conn(active, owned)
+
+
+def effective_email_subject_prefix(*, conn=None) -> str:
+    active, owned = _open_conn(conn)
+    try:
+        override = str(_setting_value(
+            active, EMAIL_SUBJECT_PREFIX_OVERRIDE_KEY) or "").strip()
+        return (override or str(config.NOTIFY_EMAIL_SUBJECT_PREFIX or "").strip()
+                or "[Dumm-E]")
+    finally:
+        _close_conn(active, owned)
+
+
+def start_managing_email_recipients(*, conn=None, now: str | None = None) -> int:
+    """Import .env recipients into SQLite and make the database list authoritative."""
+    active, owned = _open_conn(conn)
+    stamp = now or db.now_utc()
+    try:
+        with active:
+            if str(_setting_value(active, EMAIL_RECIPIENTS_MANAGED_KEY) or "").strip().lower() in (
+                    "1", "true", "yes", "on"):
+                return 0
+            records = _env_email_records()
+            if len(records) > MAX_EMAIL_RECIPIENTS:
+                raise ValueError(
+                    f"NOTIFY_EMAIL_TO has more than {MAX_EMAIL_RECIPIENTS} recipients - "
+                    "import fewer before managing them here.")
+            normalized = []
+            for record in records:
+                try:
+                    email_value, name = normalize_email_recipient(
+                        record.get("email"), record.get("name") or "")
+                except ValueError as exc:
+                    raise ValueError(
+                        f"NOTIFY_EMAIL_TO contains an invalid recipient address: "
+                        f"{record.get('email') or ''} ({exc})") from exc
+                if email_value not in {item[0] for item in normalized}:
+                    normalized.append((email_value, name))
+            inserted = 0
+            for email_value, name in normalized:
+                cur = active.execute(
+                    "INSERT OR IGNORE INTO email_recipients"
+                    " (email, name, active, created_at, updated_at)"
+                    " VALUES (?, ?, 1, ?, ?)", (email_value, name or None, stamp, stamp))
+                inserted += int(cur.rowcount or 0)
+            _setting_set(active, EMAIL_RECIPIENTS_MANAGED_KEY, "1")
+            return inserted
+    finally:
+        _close_conn(active, owned)
+
+
+def add_email_recipient(email, name: str = "", *, conn=None,
+                        now: str | None = None) -> dict:
+    email_value, display = normalize_email_recipient(email, name)
+    active, owned = _open_conn(conn)
+    stamp = now or db.now_utc()
+    try:
+        if str(_setting_value(active, EMAIL_RECIPIENTS_MANAGED_KEY) or "").strip().lower() not in (
+                "1", "true", "yes", "on"):
+            raise ValueError("Start managing recipients before adding new ones.")
+        with active:
+            count = int(active.execute(
+                "SELECT COUNT(*) FROM email_recipients").fetchone()[0] or 0)
+            if count >= MAX_EMAIL_RECIPIENTS:
+                raise ValueError(
+                    f"At most {MAX_EMAIL_RECIPIENTS} email recipients can be configured.")
+            try:
+                cur = active.execute(
+                    "INSERT INTO email_recipients"
+                    " (email, name, active, created_at, updated_at)"
+                    " VALUES (?, ?, 1, ?, ?)", (email_value, display or None, stamp, stamp))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError(
+                    f"Recipient {email_value} is already in the list.") from exc
+            return {"id": int(cur.lastrowid), "email": email_value,
+                    "name": display, "active": True}
+    finally:
+        _close_conn(active, owned)
+
+
+def update_email_recipient(recipient_id: int, email, name: str = "", *,
+                           conn=None, now: str | None = None) -> dict:
+    email_value, display = normalize_email_recipient(email, name)
+    active, owned = _open_conn(conn)
+    stamp = now or db.now_utc()
+    try:
+        with active:
+            row = active.execute(
+                "SELECT id, active, created_at FROM email_recipients WHERE id=?",
+                (int(recipient_id),)).fetchone()
+            if row is None:
+                raise LookupError(f"email recipient {recipient_id} not found")
+            try:
+                active.execute(
+                    "UPDATE email_recipients SET email=?, name=?, updated_at=? WHERE id=?",
+                    (email_value, display or None, stamp, int(recipient_id)))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError(
+                    f"Recipient {email_value} is already in the list.") from exc
+            return {"id": int(row[0]), "email": email_value, "name": display,
+                    "active": bool(row[1])}
+    finally:
+        _close_conn(active, owned)
+
+
+def toggle_email_recipient(recipient_id: int, *, conn=None,
+                           now: str | None = None) -> dict:
+    active, owned = _open_conn(conn)
+    stamp = now or db.now_utc()
+    try:
+        with active:
+            row = active.execute(
+                "SELECT id, email, name, active FROM email_recipients WHERE id=?",
+                (int(recipient_id),)).fetchone()
+            if row is None:
+                raise LookupError(f"email recipient {recipient_id} not found")
+            new_active = 0 if bool(row[3]) else 1
+            active.execute(
+                "UPDATE email_recipients SET active=?, updated_at=? WHERE id=?",
+                (new_active, stamp, int(recipient_id)))
+            return {"id": int(row[0]), "email": str(row[1]), "name": str(row[2] or ""),
+                    "active": bool(new_active)}
+    finally:
+        _close_conn(active, owned)
+
+
+def delete_email_recipient(recipient_id: int, *, conn=None) -> dict:
+    active, owned = _open_conn(conn)
+    try:
+        with active:
+            row = active.execute(
+                "SELECT id, email, name, active FROM email_recipients WHERE id=?",
+                (int(recipient_id),)).fetchone()
+            if row is None:
+                raise LookupError(f"email recipient {recipient_id} not found")
+            active.execute("DELETE FROM email_recipients WHERE id=?", (int(recipient_id),))
+            return {"id": int(row[0]), "email": str(row[1]), "name": str(row[2] or ""),
+                    "active": bool(row[3])}
+    finally:
+        _close_conn(active, owned)
+
+
+def save_email_options(*, email_from: str = "", subject_prefix: str = "",
+                       conn=None) -> dict:
+    from_value = " ".join(str(email_from or "").replace("\r", " ").replace(
+        "\n", " ").split())
+    if from_value:
+        parsed_name, address = parseaddr(from_value)
+        if (not address or not _EMAIL_ADDRESS_RE.match(address)
+                or (parsed_name and "<" not in from_value and ">" not in from_value)):
+            raise ValueError(
+                "From address must be valid, e.g. Dumm-E <alerts@example.com>.")
+    prefix_value = " ".join(str(subject_prefix or "").replace("\r", " ").replace(
+        "\n", " ").split())
+    if len(prefix_value) > 40:
+        raise ValueError("Subject prefix must be at most 40 characters.")
+    active, owned = _open_conn(conn)
+    try:
+        with active:
+            _setting_set(active, EMAIL_FROM_OVERRIDE_KEY, from_value or None)
+            _setting_set(active, EMAIL_SUBJECT_PREFIX_OVERRIDE_KEY, prefix_value or None)
+            return {"email_from": from_value, "subject_prefix": prefix_value}
+    finally:
+        _close_conn(active, owned)
+
+
+def email_settings_summary(*, conn=None) -> dict:
+    active, owned = _open_conn(conn)
+    try:
+        data = email_recipient_records(conn=active)
+        from_override = str(_setting_value(active, EMAIL_FROM_OVERRIDE_KEY) or "").strip()
+        prefix_override = str(_setting_value(
+            active, EMAIL_SUBJECT_PREFIX_OVERRIDE_KEY) or "").strip()
+    finally:
+        _close_conn(active, owned)
+    recipients = data["recipients"]
+    channel = _channel_name()
+    env_from = str(config.NOTIFY_EMAIL_FROM or "")
+    env_prefix = str(config.NOTIFY_EMAIL_SUBJECT_PREFIX or "").strip() or "[Dumm-E]"
+    env_recipients = _env_email_records()
+    return {
+        "channel": channel,
+        "email_channel": channel in ("email", "smtp"),
+        "managed": bool(data["managed"]),
+        "source": "Managed here" if data["managed"] else ".env fallback",
+        "recipients": recipients,
+        "active_count": sum(1 for item in recipients if item.get("active")),
+        "total_count": len(recipients),
+        "env_recipient_count": len(env_recipients),
+        "smtp_configured": bool(str(config.NOTIFY_SMTP_HOST or "").strip()),
+        "smtp_host": str(config.NOTIFY_SMTP_HOST or "").strip(),
+        "smtp_port": int(config.NOTIFY_SMTP_PORT),
+        "smtp_security": str(config.NOTIFY_SMTP_SECURITY or "starttls"),
+        "smtp_user": str(config.NOTIFY_SMTP_USER or "").strip(),
+        "from_override": from_override,
+        "subject_prefix_override": prefix_override,
+        "env_from": env_from,
+        "env_subject_prefix": env_prefix,
+        "effective_from": from_override or env_from or str(config.NOTIFY_SMTP_USER or ""),
+        "effective_subject_prefix": prefix_override or env_prefix,
+    }
+
+
 def _build_email(*, event: str, text: str, level: str, job_id: int | None,
                  details: dict | None, sender: str, recipients: list[str]) -> EmailMessage:
-    prefix = str(config.NOTIFY_EMAIL_SUBJECT_PREFIX or "[Dumm-E]").strip() or "[Dumm-E]"
+    prefix = effective_email_subject_prefix()
     redacted_text = _redact(text)
     summary = " ".join(redacted_text.split())
     if summary.startswith(prefix):
@@ -135,11 +573,17 @@ def _build_email(*, event: str, text: str, level: str, job_id: int | None,
     subject = f"{prefix} {str(event or 'notification').replace('_', ' ')}".strip()
     if summary:
         subject = f"{subject}: {summary[:90]}"
-    lines = [redacted_text, "", f"Event: {event}", f"Level: {level}"]
+    body_message = redacted_text
+    if body_message.startswith(prefix):
+        body_message = body_message[len(prefix):].strip()
+    lines = [body_message, ""]
+    lines.append(f"Event:  {_human_event(event)}")
+    lines.append(f"Level:  {str(level or 'info').strip().capitalize()}")
     if job_id is not None:
-        lines.append(f"Job: #{job_id}")
+        lines.append(f"Task:   #{job_id}")
     if details:
-        lines += ["", "Details:", json.dumps(details, indent=2, sort_keys=True, default=str)]
+        lines += ["", "Details", "-------"]
+        lines.extend(_detail_lines(_redact_value(details)))
     body = _redact("\n".join(lines) + "\n")
     mail = EmailMessage()
     mail["Subject"] = " ".join(subject.split())
@@ -154,13 +598,13 @@ def _send_email(*, event: str, text: str, level: str, job_id: int | None,
     host = str(config.NOTIFY_SMTP_HOST or "").strip()
     if not host:
         raise NotificationConfigError("NOTIFY_SMTP_HOST is not set")
-    recipients = _email_recipients(config.NOTIFY_EMAIL_TO)
+    recipients = _delivery_recipients()
     smtp_user = str(config.NOTIFY_SMTP_USER or "").strip()
     password = str(config.NOTIFY_SMTP_PASSWORD or "")
     if smtp_user and not password:
         raise NotificationConfigError(
             "NOTIFY_SMTP_PASSWORD is required when NOTIFY_SMTP_USER is set")
-    sender = _email_sender(config.NOTIFY_EMAIL_FROM, smtp_user)
+    sender = _email_sender(effective_email_from(), smtp_user)
     mode = str(config.NOTIFY_SMTP_SECURITY or "starttls").strip().lower()
     if mode not in ("starttls", "tls", "ssl", "none", "plain", "insecure"):
         raise NotificationConfigError(f"unknown NOTIFY_SMTP_SECURITY '{mode}'")

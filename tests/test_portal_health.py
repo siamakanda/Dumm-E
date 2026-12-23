@@ -218,7 +218,9 @@ def test_daemon_probe_pauses_work_then_resumes_after_recovery(sent):
     assert resumed["assignments"][0]["status"] == assignments.DONE
     assert healthy.assigned == [(87, 412)]
     assert assignments.list_all(status=assignments.DONE)
-    assert [event for event, _message, _kw in sent][-1] == "portal_api_recovered"
+    events = [event for event, _message, _kw in sent]
+    assert "portal_api_recovered" in events
+    assert events[-1] == "deck_activated"
 
 
 def test_idle_tick_runs_the_canary_on_startup_and_interval(sent):

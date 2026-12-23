@@ -28,13 +28,14 @@ def test_fresh_database_migrates_the_dashboard_tables(tmp_path):
     assert {"settings", "carriers", "trunks", "jobs", "job_files", "job_events",
             "commands", "job_diff_summary", "job_diff_rows",
             "job_validation_findings", "trunk_alias", "header_profile",
-            "global_column_alias", "owned_decks", "portal_health", "notifications"} <= tables
+            "global_column_alias", "owned_decks", "portal_health", "notifications",
+            "email_recipients"} <= tables
     assert {"column_map_json", "transforms_json", "effective_date_source",
             "activate_now", "planned_run_at", "activation_mode", "activation_replace",
             "failure_stage"} <= job_columns
     assert {"reviewed_at", "reviewed_by"} <= profile_columns
     assert {"reviewed_at", "reviewed_by"} <= alias_columns
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
 
 def test_migrations_are_idempotent_on_reconnect(tmp_path):
@@ -48,7 +49,7 @@ def test_migrations_are_idempotent_on_reconnect(tmp_path):
     finally:
         second.close()
 
-    assert versions == 11
+    assert versions == 12
 
 
 def test_pragmas_are_enabled(tmp_path):
@@ -166,7 +167,7 @@ def test_migration_recovers_a_partially_applied_install(tmp_path):
     finally:
         raw.close()
 
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     assert columns.count("column_map_json") == 1
     assert columns.count("activate_now") == 1
     assert "header_profile" in tables and "owned_decks" in tables
@@ -202,7 +203,7 @@ def test_concurrent_migrations_serialize_on_one_database(tmp_path):
         check.close()
 
     assert errors == []
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
 
 def test_statements_handles_multiple_per_line_and_inline_comments():
