@@ -20,8 +20,8 @@ METRIC_COLUMNS = {
 }
 DEFAULT_METRIC = "inter"
 MAX_BUCKETS = 14
-STEP_OPTIONS = ("auto", "0.0001", "0.0002", "0.00025", "0.0005", "0.001",
-                "0.002", "0.0025", "0.005", "0.01", "0.02", "0.05", "0.1")
+STEP_OPTIONS = ("auto", "0.0001", "0.0002", "0.00025", "0.0005", "0.001", "0.0015",
+                "0.002", "0.0025", "0.003", "0.005", "0.01", "0.02", "0.05", "0.1")
 _NICE_MANTISSAS = (Decimal("1"), Decimal("2"), Decimal("2.5"), Decimal("5"))
 _NICE_STEPS = tuple(sorted({
     mantissa * (Decimal(10) ** exponent)
