@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import config
+import deck_ownership
 import jobs
 import rate_graph
 from webapp import security
@@ -149,8 +150,9 @@ def test_graph_tab_renders_bars_summary_and_metric_switch(client, tmp_path):
     assert page.status_code == 200
     html = page.text
     assert 'id="rate-graph"' in html
-    assert "Prefix distribution by rate" in html
-    assert "Rate graph" in html and "Preview" in html
+    assert "Rate Chart — Uploaded Deck #" in html
+    assert "Rate Chart" in html and "Preview" in html
+    assert "Prefix distribution by rate" not in html
     assert ">Full diff<" not in html
     assert "4" in html  # prefixes plotted
     assert "0.0010" in html and "0.0100" in html
@@ -176,7 +178,7 @@ def test_graph_requires_auth_and_is_unavailable_without_converted_file(client):
     _login(client)
     page = client.get(f"/jobs/{job_id}/graph")
     assert page.status_code == 200
-    assert "no converted deck is available yet" in page.text
+    assert "no uploaded deck is available yet" in page.text
 
 
 def _save_comparison_diff(job_id, *, active_deck_id=203):
@@ -284,6 +286,8 @@ def test_graph_compares_uploaded_deck_with_active_deck(client, tmp_path):
     jobs.add_file(job_id, role="converted", path=str(extra), sha256="z" * 64,
                   size_bytes=extra.stat().st_size,
                   original_name="part2.converted.csv")
+    jobs.update_job_fields(job_id, requested_deck_name="BTCL TNT 12/27/2026")
+    deck_ownership.record(203, name="BTCL TNT 12/16/2026", source="test")
     _save_comparison_diff(job_id)
     _login(client)
 
@@ -291,7 +295,9 @@ def test_graph_compares_uploaded_deck_with_active_deck(client, tmp_path):
 
     assert page.status_code == 200
     html = page.text
-    assert "Rate comparison — uploaded deck vs active deck #203" in html
+    assert "Rate Chart — BTCL TNT 12/27/2026 vs BTCL TNT 12/16/2026" in html
+    assert "Rate comparison" not in html
+    assert "uploaded deck vs active deck #203" not in html
     assert 'class="rate-compare-bars"' in html
     assert html.count('class="rate-compare-row"') == 12
     assert html.count('class="rate-compare-progress old"') == 12
@@ -299,23 +305,23 @@ def test_graph_compares_uploaded_deck_with_active_deck(client, tmp_path):
     assert html.count('class="rate-compare-delta up"') == 2
     assert html.count('class="rate-compare-delta down"') == 2
     assert html.count('class="rate-compare-delta zero"') == 8
-    assert "NEW" in html and "OLD" in html and "uploaded deck" in html
-    assert "Active (OLD)" in html and "Uploaded (NEW)" in html
+    assert "Uploaded Deck" in html and "Active Deck" in html
+    assert ">NEW<" not in html and ">OLD<" not in html
     assert "0.0070" in html and "0.0050" in html
-    assert "Difference (NEW &minus; OLD)" in html
-    assert "NEW &minus; OLD" in html
+    assert "Difference (Uploaded &minus; Active)" in html
+    assert "Uploaded &minus; Active" in html
     assert "Both series share one count scale" in html
-    assert 'aria-label="OLD active deck #203: 1 prefixes in 0.0010 – 0.0015' in html
-    assert 'aria-label="NEW uploaded deck: 1 prefixes in 0.0020 – 0.0025' in html
+    assert 'aria-label="Uploaded Deck BTCL TNT 12/27/2026: 1 prefixes in 0.0020 – 0.0025' in html
+    assert 'aria-label="Active Deck BTCL TNT 12/16/2026: 1 prefixes in 0.0010 – 0.0015' in html
     assert "Show as table" in html
     assert 'id="graph-file"' not in html
-    assert "converted deck" not in html.split("Prefix counts per price band", 1)[1][:120]
+    assert "converted deck" not in html.split("Prefix counts by price band", 1)[1][:120]
 
     intra = client.get(f"/jobs/{job_id}/graph?metric=intra")
     assert intra.status_code == 200
     assert "Intra rate" in intra.text
     assert "0.0700" in intra.text and "0.0500" in intra.text
-    assert "Rate comparison" in intra.text
+    assert "Rate Chart" in intra.text and "BTCL TNT 12/16/2026" in intra.text
 
 
 def test_graph_comparison_respects_manual_band_width(client, tmp_path):
@@ -353,7 +359,8 @@ def test_graph_comparison_reports_skipped_invalid_rates(client, tmp_path):
     page = client.get(f"/jobs/{job_id}/graph")
 
     assert page.status_code == 200
-    assert "Invalid or blank rows skipped: NEW 1, OLD 1." in page.text
+    assert "Invalid or blank rows skipped: Uploaded Deck 1, Active Deck 1." in page.text
+    assert "Rate Chart — Uploaded Deck #" in page.text and "vs Active Deck #203" in page.text
     assert re.search(
         r"Prefixes plotted</th>\s*<td>1</td>\s*<td>1</td>", page.text)
     assert page.text.count('class="rate-compare-row"') == 10

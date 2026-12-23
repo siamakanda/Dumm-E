@@ -121,7 +121,7 @@
             {% if summary %}
               <p class="card-sub">
                 {% if summary.active_deck_id is not none %}
-                  Against deck <strong>#{{ summary.active_deck_id }}</strong> currently assigned to <strong>{{ trunk.name if trunk else job.trunk_id }}</strong>
+                  Against <strong>{{ active_deck_name or ("Active Deck #" ~ summary.active_deck_id) }}</strong> currently assigned to <strong>{{ trunk.name if trunk else job.trunk_id }}</strong>
                 {% else %}
                   No deck is currently assigned to <strong>{{ trunk.name if trunk else job.trunk_id }}</strong>
                 {% endif %}

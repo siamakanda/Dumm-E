@@ -3,17 +3,17 @@
 <section class="card rate-graph-card" id="rate-graph">
   <div class="card-head">
     <div>
-      <div class="eyebrow">Review Deck &middot; Rate graph</div>
+      <div class="eyebrow">Review Deck &middot; Rate Chart</div>
       {% if comparison %}
-        <h2>Rate comparison — uploaded deck vs active deck #{{ graph.old_deck_id }}</h2>
+        <h2>Rate Chart — {{ uploaded_deck_name }} vs {{ active_deck_name }}</h2>
         <p class="card-sub">
-          Prefix counts per price band for the uploaded deck (NEW) and the active deck (OLD)
-          on this trunk.
+          Prefix counts by price band — {{ uploaded_deck_name }} compared with
+          {{ active_deck_name }} on {{ trunk.name if trunk else (job.trunk_id or "this trunk") }}.
         </p>
       {% else %}
-        <h2>Prefix distribution by rate</h2>
+        <h2>Rate Chart — {{ uploaded_deck_name }}</h2>
         <p class="card-sub">
-          Number of prefixes in each price band of the converted deck
+          Prefix counts by price band for the uploaded deck
           {% if selected %}&mdash; <span class="mono">{{ selected.original_name or selected.path }}</span>{% endif %}.
         </p>
       {% endif %}
@@ -68,37 +68,37 @@
   {% if graph.error %}
     <div role="alert" class="callout warning">
       <span class="callout-icon" aria-hidden="true">⚠</span>
-      <div><strong>Rate graph unavailable</strong><p>{{ graph.error }}</p></div>
+      <div><strong>Rate Chart unavailable</strong><p>{{ graph.error }}</p></div>
     </div>
   {% elif comparison %}
     {% if not graph.new.count and not graph.old.count %}
-      <p class="muted">No numeric rates were found for this comparison.</p>
+      <p class="muted">No numeric rates were found in the uploaded deck or active deck.</p>
       {% if graph.old.invalid or graph.new.invalid %}
         <p class="settings-meta">
-          Invalid or blank rows skipped:
-          NEW {{ graph.new.invalid }}, OLD {{ graph.old.invalid }}.
+          Invalid or blank rows skipped: Uploaded Deck {{ graph.new.invalid }},
+          Active Deck {{ graph.old.invalid }}.
         </p>
       {% endif %}
     {% else %}
       <div class="rate-compare-legend" aria-label="Legend">
         <span class="rate-compare-legend-item">
           <span class="rate-compare-swatch new" aria-hidden="true"></span>
-          <strong>NEW</strong> uploaded deck
+          <strong>Uploaded Deck</strong> — {{ uploaded_deck_name }}
         </span>
         <span class="rate-compare-legend-item">
           <span class="rate-compare-swatch old" aria-hidden="true"></span>
-          <strong>OLD</strong> active deck #{{ graph.old_deck_id }}
+          <strong>Active Deck</strong> — {{ active_deck_name }}
         </span>
       </div>
 
       <div class="table-wrap rate-compare-summary-wrap">
         <table class="data rate-compare-summary">
-          <caption class="sr-only">{{ graph.metric_label }} comparison summary</caption>
+          <caption class="sr-only">{{ graph.metric_label }} rate chart summary: {{ uploaded_deck_name }} vs {{ active_deck_name }}</caption>
           <thead>
             <tr>
               <th scope="col">Summary</th>
-              <th scope="col">Uploaded (NEW)</th>
-              <th scope="col">Active (OLD)</th>
+              <th scope="col">Uploaded Deck</th>
+              <th scope="col">Active Deck</th>
             </tr>
           </thead>
           <tbody>
@@ -127,11 +127,11 @@
       </div>
 
       <div class="rate-compare-bars" role="group"
-           aria-label="{{ graph.metric_label }} comparison by price band: OLD active deck #{{ graph.old_deck_id }} and NEW uploaded deck">
+           aria-label="{{ graph.metric_label }} rate chart by price band: Uploaded Deck {{ uploaded_deck_name }} and Active Deck {{ active_deck_name }}">
         <div class="rate-compare-row-head" aria-hidden="true">
-          <span>Rate band</span>
-          <span>OLD active deck #{{ graph.old_deck_id }} &middot; NEW uploaded deck</span>
-          <span class="rate-compare-delta-head">NEW &minus; OLD</span>
+          <span>Rate Band</span>
+          <span>Uploaded Deck &middot; Active Deck</span>
+          <span class="rate-compare-delta-head">Uploaded &minus; Active</span>
         </div>
         {% for bucket in graph.buckets %}
           <div class="rate-compare-row">
@@ -140,27 +140,27 @@
             </div>
             <div class="rate-compare-series">
               <div class="rate-compare-bar-line">
-                <span class="rate-compare-series-label old">OLD</span>
-                <progress class="rate-compare-progress old"
-                          max="{{ max_bucket_count or 1 }}"
-                          value="{{ bucket.old_count }}"
-                          aria-label="OLD active deck #{{ graph.old_deck_id }}: {{ bucket.old_count }} prefixes in {{ bucket.label }} ({{ "%.1f" | format(bucket.old_pct) }}%)"></progress>
-                <span class="rate-compare-count"><strong>{{ bucket.old_count }}</strong><span class="muted">{{ "%.1f" | format(bucket.old_pct) }}%</span></span>
-              </div>
-              <div class="rate-compare-bar-line">
-                <span class="rate-compare-series-label new">NEW</span>
+                <span class="rate-compare-series-label new">Uploaded</span>
                 <progress class="rate-compare-progress new"
                           max="{{ max_bucket_count or 1 }}"
                           value="{{ bucket.new_count }}"
-                          aria-label="NEW uploaded deck: {{ bucket.new_count }} prefixes in {{ bucket.label }} ({{ "%.1f" | format(bucket.new_pct) }}%)"></progress>
+                          aria-label="Uploaded Deck {{ uploaded_deck_name }}: {{ bucket.new_count }} prefixes in {{ bucket.label }} ({{ "%.1f" | format(bucket.new_pct) }}%)"></progress>
                 <span class="rate-compare-count"><strong>{{ bucket.new_count }}</strong><span class="muted">{{ "%.1f" | format(bucket.new_pct) }}%</span></span>
+              </div>
+              <div class="rate-compare-bar-line">
+                <span class="rate-compare-series-label old">Active</span>
+                <progress class="rate-compare-progress old"
+                          max="{{ max_bucket_count or 1 }}"
+                          value="{{ bucket.old_count }}"
+                          aria-label="Active Deck {{ active_deck_name }}: {{ bucket.old_count }} prefixes in {{ bucket.label }} ({{ "%.1f" | format(bucket.old_pct) }}%)"></progress>
+                <span class="rate-compare-count"><strong>{{ bucket.old_count }}</strong><span class="muted">{{ "%.1f" | format(bucket.old_pct) }}%</span></span>
               </div>
             </div>
             <div class="rate-compare-delta-cell">
               {% if bucket.diff > 0 %}
-                <span class="rate-compare-delta up" aria-label="NEW has {{ bucket.diff }} more prefixes in this band">+{{ bucket.diff }}</span>
+                <span class="rate-compare-delta up" aria-label="Uploaded Deck has {{ bucket.diff }} more prefixes in this band">+{{ bucket.diff }}</span>
               {% elif bucket.diff < 0 %}
-                <span class="rate-compare-delta down" aria-label="OLD has {{ -bucket.diff }} more prefixes in this band">&minus;{{ -bucket.diff }}</span>
+                <span class="rate-compare-delta down" aria-label="Active Deck has {{ -bucket.diff }} more prefixes in this band">&minus;{{ -bucket.diff }}</span>
               {% else %}
                 <span class="rate-compare-delta zero" aria-label="No difference in this band">0</span>
               {% endif %}
@@ -170,17 +170,17 @@
       </div>
 
       <p class="settings-meta rate-compare-scale-note">
-        Both series share one count scale. The right column shows NEW &minus; OLD for each band.
+        Both series share one count scale. The right column shows Uploaded Deck &minus; Active Deck for each band.
       </p>
 
       <p class="settings-meta">
         {% if graph.all_equal %}All plotted rates are the same value.
         {% else %}Band width: {{ graph.step }}.{% endif %}
         {% if graph.truncated %}The final bar groups {{ graph.overflow_count }} rate(s) at or above its lower boundary
-        (NEW {{ graph.overflow_new }}, OLD {{ graph.overflow_old }});
+        (Uploaded Deck {{ graph.overflow_new }}, Active Deck {{ graph.overflow_old }});
         the summary covers the full decks.{% else %}The last band includes its upper boundary.{% endif %}
         {% if graph.old.invalid or graph.new.invalid %}
-          Invalid or blank rows skipped: NEW {{ graph.new.invalid }}, OLD {{ graph.old.invalid }}.
+          Invalid or blank rows skipped: Uploaded Deck {{ graph.new.invalid }}, Active Deck {{ graph.old.invalid }}.
         {% endif %}
       </p>
 
@@ -188,15 +188,15 @@
         <summary>Show as table</summary>
         <div class="table-wrap">
           <table class="data">
-            <caption>{{ graph.metric_label }} comparison by price band</caption>
+            <caption>{{ graph.metric_label }} rate chart by price band: {{ uploaded_deck_name }} vs {{ active_deck_name }}</caption>
             <thead>
               <tr>
                 <th scope="col">Rate band</th>
-                <th scope="col">NEW count</th>
-                <th scope="col">NEW share</th>
-                <th scope="col">OLD count</th>
-                <th scope="col">OLD share</th>
-                <th scope="col">Difference (NEW &minus; OLD)</th>
+                <th scope="col">Uploaded count</th>
+                <th scope="col">Uploaded share</th>
+                <th scope="col">Active count</th>
+                <th scope="col">Active share</th>
+                <th scope="col">Difference (Uploaded &minus; Active)</th>
               </tr>
             </thead>
             <tbody>
@@ -216,7 +216,7 @@
       </details>
     {% endif %}
   {% elif not graph.count %}
-    <p class="muted">No numeric rates were found in this converted deck.</p>
+    <p class="muted">No numeric rates were found in this uploaded deck.</p>
     {% if graph.invalid %}
       <p class="settings-meta">{{ graph.invalid }} invalid or blank row(s) were not plotted.</p>
     {% endif %}

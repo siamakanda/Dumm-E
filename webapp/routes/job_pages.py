@@ -11,6 +11,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, RedirectResponse, Res
 import config
 import csvsafe
 import db
+import deck_ownership
 import jobs
 import preview
 import rate_graph
@@ -220,30 +221,42 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
     step_value = rate_graph.parse_step(step_raw)
     selected_step = str(step_value) if step_value is not None else "auto"
     summary = context.get("diff_summary")
+    uploaded_deck_name = (context["job"].get("requested_deck_name")
+                          or context.get("deck_name")
+                          or f"Uploaded Deck #{job_id}")
+    trunk_name = (context["trunk"]["name"] if context.get("trunk")
+                  else context["job"].get("trunk_id") or "this trunk")
+    active_deck_id = summary.get("active_deck_id") if summary else None
+    active_deck_name = None
+    if active_deck_id is not None:
+        active_deck_name = (deck_ownership.name_for(active_deck_id)
+                            or f"Active Deck #{active_deck_id}")
     comparison = None
     compare_note = None
     selected = None
-    graph = None
 
     if context.get("diff_detail_pruned_at"):
         compare_note = (
-            "Per-prefix diff detail aged out, so the active-deck comparison is not available; "
-            "showing the uploaded deck only.")
+            "Per-prefix diff detail aged out, so the active deck comparison is not available; "
+            f"showing {uploaded_deck_name} only.")
     elif summary is None:
         if context.get("diff_pending"):
             compare_note = (
-                "The rate diff is still being computed; the active-deck comparison appears "
-                "after the diff completes. Showing the uploaded deck only for now.")
+                "The rate diff is still being computed; the comparison appears after the diff "
+                f"completes. Showing {uploaded_deck_name} only for now.")
         elif (context.get("diff_progress") or {}).get("state") == "failed":
             compare_note = (
-                "The active-deck diff could not be computed; showing the uploaded deck only.")
+                "The active deck diff could not be computed; "
+                f"showing {uploaded_deck_name} only.")
         else:
             compare_note = (
-                "No active-deck diff is available yet; showing the uploaded deck only.")
-    elif summary.get("active_deck_id") is None:
+                "No active deck diff is available yet; "
+                f"showing {uploaded_deck_name} only.")
+    elif active_deck_id is None:
         compare_note = (
-            "No active deck is assigned to this trunk (or its rates are unavailable), so "
-            "there is nothing to compare against; showing the uploaded deck only.")
+            f"No active deck is assigned to {trunk_name} (or its rates are unavailable), so "
+            "there is nothing to compare against; "
+            f"showing {uploaded_deck_name} only.")
     else:
         rates = jobs.diff_rate_values(job_id, metric)
         if rates["rows"]:
@@ -251,11 +264,13 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
                 rates["old"], rates["new"], step=step_value)
             comparison.update({
                 "metric": metric, "metric_label": metric_label,
-                "old_deck_id": summary.get("active_deck_id"),
+                "old_deck_id": active_deck_id,
+                "active_deck_name": active_deck_name,
             })
         else:
             compare_note = (
-                "The active-deck diff has no per-prefix rows; showing the uploaded deck only.")
+                "The active deck diff has no per-prefix rows; "
+                f"showing {uploaded_deck_name} only.")
 
     if comparison is not None:
         graph = comparison
@@ -269,11 +284,11 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
         elif selected is not None:
             graph = {"metric": metric, "metric_label": metric_label,
                      "count": 0, "invalid": 0, "buckets": [],
-                     "error": "converted deck file is missing on disk"}
+                     "error": "uploaded deck file is missing on disk"}
         else:
             graph = {"metric": metric, "metric_label": metric_label,
                      "count": 0, "invalid": 0, "buckets": [],
-                     "error": "no converted deck is available yet"}
+                     "error": "no uploaded deck is available yet"}
 
     max_count = max((
         bucket.get("count", max(bucket.get("old_count", 0),
@@ -282,6 +297,8 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
     context.update({
         "converted": converted, "selected": selected, "graph": graph,
         "comparison": comparison is not None, "compare_note": compare_note,
+        "uploaded_deck_name": uploaded_deck_name,
+        "active_deck_name": active_deck_name,
         "metric": metric, "metric_options": [
             {"key": key, "label": label} for key, (_column, label) in
             rate_graph.METRIC_COLUMNS.items()],

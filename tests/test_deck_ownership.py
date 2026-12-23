@@ -55,3 +55,13 @@ def test_operations_log_fallback_backfills_the_db_ledger():
     assert operations.owns_deck(700) is False
     assert deck_ownership.is_owned(700) is True
     assert any(row["deck_id"] == 700 for row in deck_ownership.list_owned())
+
+
+def test_name_for_returns_recorded_deck_name_or_none():
+    assert deck_ownership.record(640, name="Active Deck Alpha", source="dashboard")
+    assert deck_ownership.name_for(640) == "Active Deck Alpha"
+    assert deck_ownership.name_for("640") == "Active Deck Alpha"
+    assert deck_ownership.name_for(9999) is None
+    assert deck_ownership.name_for("bad") is None
+    assert deck_ownership.name_for(None) is None
+    deck_ownership.forget(640)

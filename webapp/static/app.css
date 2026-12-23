@@ -1262,7 +1262,7 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
 .rate-compare-delta-head { text-align: right; }
 .rate-compare-band { font-size: 11.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rate-compare-series { display: grid; gap: 5px; min-width: 0; }
-.rate-compare-bar-line { display: grid; grid-template-columns: 32px minmax(0, 1fr) 112px; gap: 8px; align-items: center; min-width: 0; }
+.rate-compare-bar-line { display: grid; grid-template-columns: 58px minmax(0, 1fr) 112px; gap: 8px; align-items: center; min-width: 0; }
 .rate-compare-series-label { font-size: 9.5px; font-weight: 750; letter-spacing: 0.04em; }
 .rate-compare-series-label.old { color: var(--warn); }
 .rate-compare-series-label.new { color: var(--ok); }
@@ -1489,7 +1489,7 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
   .rate-compare-band { grid-column: 1; grid-row: 1; white-space: normal; overflow-wrap: anywhere; }
   .rate-compare-delta-cell { grid-column: 2; grid-row: 1; }
   .rate-compare-series { grid-column: 1 / -1; grid-row: 2; }
-  .rate-compare-bar-line { grid-template-columns: 30px minmax(0, 1fr) 92px; gap: 6px; }
+  .rate-compare-bar-line { grid-template-columns: 56px minmax(0, 1fr) 92px; gap: 6px; }
   .recipient-add-form .button { width: 100%; }
   .upload-actions { flex-direction: column-reverse; }
   .upload-actions .button { width: 100%; }

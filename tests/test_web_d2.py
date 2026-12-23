@@ -362,7 +362,7 @@ def test_breadcrumb_lists_every_workflow_step_with_always_visible_pages(client, 
     assert 'class="steps"' not in html
     review = client.get(f"/jobs/{job_id}/review").text
     assert 'class="tabs secondary-tabs task-reference-tabs"' in review
-    for label in (">Review<", ">Rate graph<", ">Preview<", ">Files<", ">History<"):
+    for label in (">Review<", ">Rate Chart<", ">Preview<", ">Files<", ">History<"):
         assert label in review
     assert ">Full diff<" not in review
     assert ">Mapping<" not in review  # normal known-layout tasks hide the mapping editor

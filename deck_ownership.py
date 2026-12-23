@@ -92,6 +92,21 @@ def list_owned(*, conn=None) -> list[dict]:
         return []
 
 
+def name_for(deck_id, *, conn=None) -> str | None:
+    """Recorded name for a deck in the ownership ledger, or ``None``."""
+    try:
+        target = int(deck_id)
+    except (TypeError, ValueError):
+        return None
+    try:
+        with _conn(conn) as active:
+            row = active.execute(
+                "SELECT name FROM owned_decks WHERE deck_id=?", (target,)).fetchone()
+        return str(row[0]) if row and row[0] else None
+    except (sqlite3.Error, OSError):
+        return None
+
+
 def backfill_from_operations(*, conn=None) -> int:
     """Seed the DB ledger from existing done create-deck intent records; returns new rows."""
     path = Path(config.OPERATIONS_LOG)

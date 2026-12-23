@@ -18,6 +18,7 @@ import commands
 import config
 import dates
 import db
+import deck_ownership
 import directory
 import jobs
 import learning
@@ -354,6 +355,9 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
                 "warn", f"Rollback complete, but deck #{deck_id} was kept: "
                         f"{detail['deck_delete_skipped']}.")
         break
+    active_deck_id = diff_summary.get("active_deck_id") if diff_summary else None
+    active_deck_name = (deck_ownership.name_for(active_deck_id)
+                        if active_deck_id is not None else None)
     return {
         "job": job, "files": files, "findings": findings, "events": events,
         "trunk": trunk, "trunks": trunks, "extracted": _extracted(job),
@@ -390,6 +394,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         "discard_failed": discard_failed,
         "retryable": job["status"] == "failed", "errors": errors or [],
         "diff_summary": diff_summary, "warnings": warnings,
+        "active_deck_name": active_deck_name,
         "diff_detail_pruned_at": diff_detail_pruned_at,
         "diff_progress": diff_progress, "diff_pending": diff_pending,
         "job_progress": job_progress, "conversion_pending": conversion_pending,

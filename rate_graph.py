@@ -265,13 +265,13 @@ def compute_file(path: str | Path, metric: str = DEFAULT_METRIC,
                 header = [str(item).strip() for item in next(reader)]
             except StopIteration:
                 return {"metric": metric_key, "metric_label": label, "count": 0,
-                        "invalid": 0, "buckets": [], "error": "converted deck is empty"}
+                        "invalid": 0, "buckets": [], "error": "uploaded deck is empty"}
             try:
                 index = header.index(column_name)
             except ValueError:
                 return {"metric": metric_key, "metric_label": label, "count": 0,
                         "invalid": 0, "buckets": [],
-                        "error": f"column '{column_name}' is missing from the converted deck"}
+                        "error": f"column '{column_name}' is missing from the uploaded deck"}
             for row in reader:
                 if len(row) <= index:
                     invalid += 1
@@ -284,7 +284,7 @@ def compute_file(path: str | Path, metric: str = DEFAULT_METRIC,
                 values.append(value)
     except OSError as exc:
         return {"metric": metric_key, "metric_label": label, "count": 0, "invalid": 0,
-                "buckets": [], "error": f"could not read converted deck: {exc}"}
+                "buckets": [], "error": f"could not read uploaded deck: {exc}"}
     result = histogram(values, step=parsed_step)
     result.update({"metric": metric_key, "metric_label": label, "invalid": invalid,
                    "error": None})

@@ -25,13 +25,13 @@
   control, and the Upload a Deck picker accumulates additional files across selections and drops.
   Task pages are a two-step workspace: **Review Deck → Activate**. Inputs are edited on an
   optional **Edit** utility page and shown read-only on Review Deck; reference views
-  (Rate graph, Preview, conditional Mapping, Files, History) are nested under Review Deck, status
+  (Rate Chart, Preview, conditional Mapping, Files, History) are nested under Review Deck, status
   is one banner, and activation choice moved out of Review into Activate. Publishing progress,
   verification and Retry publish are folded into Activate, so there is no separate Publish page;
   `/jobs/{id}/publish` redirects to `/activate`. The separate Full diff page was removed (the
   Review diff table handles filters/pagination and CSV download); `/jobs/{id}/diff` redirects to
   Review. Old `/understood` and `/schedule` task URLs remain as aliases.
-- **Rate graph:** Review Deck tab shows the uploaded deck's rate distribution as an HTML/CSS
+- **Rate Chart:** Review Deck tab shows the uploaded deck's rate distribution as an HTML/CSS
   histogram by price band, with a metric selector for Inter / Intra / Indeterminate, selectable
   band width (Auto or fixed steps) and prefix counts/percentages, lowest/highest/median summary,
   and an accessible table fallback. Auto mode sizes bands for the dense range through p95 and
