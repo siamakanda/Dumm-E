@@ -3,13 +3,13 @@
 {% block page_subtitle %}Give each person their own dashboard login. Role changes and password resets take effect immediately.{% endblock %}
 {% block breadcrumb_current %}<span class="crumb-sep" aria-hidden="true">›</span> <span>Users</span>{% endblock %}
 {% block page_actions %}
-  <a class="button primary" href="/settings/users/new">Add user</a>
+  <a class="button primary" href="/settings/users/new">Add User</a>
 {% endblock %}
 {% block settings_content %}
 <section class="card">
   <div class="card-head">
     <div>
-      <h2>Dashboard users</h2>
+      <h2>Dashboard Users</h2>
       <p class="card-sub">{{ users | length }} account{{ "" if users | length == 1 else "s" }}. Admins manage users, notifications and diagnostics; Operators run the rate-deck workflow.</p>
     </div>
   </div>
@@ -21,7 +21,7 @@
           <th scope="col">User</th>
           <th scope="col">Role</th>
           <th scope="col">Status</th>
-          <th scope="col">Last sign-in</th>
+          <th scope="col">Last Sign-In</th>
           <th scope="col">Created</th>
           <th scope="col"><span class="sr-only">Actions</span></th>
         </tr>

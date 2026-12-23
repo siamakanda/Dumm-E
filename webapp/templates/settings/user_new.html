@@ -1,13 +1,13 @@
 {% extends "settings/base.html" %}
-{% block page_title %}Add user{% endblock %}
+{% block page_title %}Add User{% endblock %}
 {% block page_subtitle %}Create a dashboard login. New accounts are Operators unless you choose Admin.{% endblock %}
-{% block breadcrumb_current %}<span class="crumb-sep" aria-hidden="true">›</span> <a href="/settings/users">Users</a> <span class="crumb-sep" aria-hidden="true">›</span> <span>Add user</span>{% endblock %}
+{% block breadcrumb_current %}<span class="crumb-sep" aria-hidden="true">›</span> <a href="/settings/users">Users</a> <span class="crumb-sep" aria-hidden="true">›</span> <span>Add User</span>{% endblock %}
 {% block settings_content %}
 <section class="card settings-form-card">
   {% if user_errors %}
     <div role="alert" class="callout error">
       <span class="callout-icon" aria-hidden="true">✕</span>
-      <div><strong>User not created</strong><ul>{% for error in user_errors %}<li>{{ error }}</li>{% endfor %}</ul></div>
+      <div><strong>User Not Created</strong><ul>{% for error in user_errors %}<li>{{ error }}</li>{% endfor %}</ul></div>
     </div>
   {% endif %}
   <form method="post" action="/settings/users" class="stack settings-form">
@@ -19,7 +19,7 @@
       <span class="helper-text left">3–32 characters: letters, digits, dot, dash or underscore.</span>
     </div>
     <div class="field-group">
-      <label for="new-display-name">Display name (optional)</label>
+      <label for="new-display-name">Display Name (Optional)</label>
       <input id="new-display-name" name="display_name" maxlength="80"
              value="{{ user_values.display_name }}" placeholder="Night Operator">
     </div>
@@ -45,7 +45,7 @@
     </div>
     <div class="form-actions">
       <a class="button secondary" href="/settings/users">Cancel</a>
-      <button type="submit" class="button primary">Create user</button>
+      <button type="submit" class="button primary">Create User</button>
     </div>
   </form>
 </section>

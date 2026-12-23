@@ -74,7 +74,7 @@ def test_legacy_env_admin_is_seeded_and_manageable(client):
     assert admin["username"] == "admin" and admin["role"] == "admin"
     assert admin["active"] is True and admin["display_name"] == "Administrator"
     page = client.get("/settings/users").text
-    assert "Dashboard users" in page and "Administrator" in page
+    assert "Dashboard Users" in page and "Administrator" in page
     assert '@admin' in page and "You" in page
 
 
@@ -203,8 +203,8 @@ def test_roles_enforce_admin_and_operator_permissions(app, client):
     assert _login(operator, "operator1", USER_PASSWORD).status_code == 303
     assert operator.get("/dashboard").status_code == 200
     operator_page = operator.get("/settings").text
-    assert "Dashboard users" not in operator_page
-    assert "Email notifications" not in operator_page
+    assert "Dashboard Users" not in operator_page
+    assert "Email Notifications" not in operator_page
     assert operator.get("/settings/users").status_code == 403
     assert operator.get("/settings/users/new").status_code == 403
     assert operator.get("/settings/notifications").status_code == 403
@@ -226,7 +226,7 @@ def test_roles_enforce_admin_and_operator_permissions(app, client):
 
     promoted = _client(app)
     assert _login(promoted, "admin2", USER_PASSWORD).status_code == 303
-    assert "Dashboard users" in promoted.get("/settings/users").text
+    assert "Dashboard Users" in promoted.get("/settings/users").text
     assert "System Health" in promoted.get("/settings").text
 
 
@@ -250,36 +250,36 @@ def test_settings_pages_are_routes_with_legacy_system_redirect(app, client):
 
     overview = client.get("/settings")
     assert overview.status_code == 200
-    assert "System Health" in overview.text and "Portal API health" in overview.text
-    assert "Dashboard users" not in overview.text
-    assert "Email notifications" not in overview.text
+    assert "System Health" in overview.text and "Portal API Health" in overview.text
+    assert "Dashboard Users" not in overview.text
+    assert "Email Notifications" not in overview.text
 
     users = client.get("/settings/users")
     assert users.status_code == 200
-    assert "Add user" in users.text and 'href="/settings/users/new"' in users.text
-    assert "Dashboard users" in users.text
+    assert "Add User" in users.text and 'href="/settings/users/new"' in users.text
+    assert "Dashboard Users" in users.text
 
     new_page = client.get("/settings/users/new")
     assert new_page.status_code == 200
     assert 'action="/settings/users"' in new_page.text
-    assert "Create user" in new_page.text
+    assert "Create User" in new_page.text
 
     admin = security.get_user_by_username("admin")
     detail = client.get(f"/settings/users/{admin['id']}")
     assert detail.status_code == 200
-    assert "Profile and role" in detail.text and "Reset this user" not in detail.text
-    assert "My account" in detail.text
+    assert "Profile And Role" in detail.text and "Reset this user" not in detail.text
+    assert "My Account" in detail.text
     assert "You cannot disable or delete your own account" in detail.text
     assert f'action="/settings/users/{admin["id"]}/delete"' not in detail.text
     assert client.get("/settings/users/99999").status_code == 404
 
     notifications = client.get("/settings/notifications")
     assert notifications.status_code == 200
-    assert "Email notifications" in notifications.text
+    assert "Email Notifications" in notifications.text
     diagnostics = client.get("/settings/diagnostics")
-    assert diagnostics.status_code == 200 and "Host health" in diagnostics.text
+    assert diagnostics.status_code == 200 and "Host Health" in diagnostics.text
     account = client.get("/settings/account")
-    assert account.status_code == 200 and "Dashboard password" in account.text
+    assert account.status_code == 200 and "Dashboard Password" in account.text
 
 
 def test_user_update_redirects_to_detail_and_delete_returns_to_list(app, client):
@@ -288,6 +288,7 @@ def test_user_update_redirects_to_detail_and_delete_returns_to_list(app, client)
     target = client.get(f"/settings/users/{created['id']}").text
     token = _token(target)
     assert f'action="/settings/users/{created["id"]}/toggle"' in target
+    assert 'data-confirm="Disable this account and sign out its sessions?"' in target
     assert f'action="/settings/users/{created["id"]}/password"' in target
     assert f'action="/settings/users/{created["id"]}/delete"' in target
 

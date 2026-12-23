@@ -3,62 +3,80 @@
 {% block page_subtitle %}Email recipients, event preferences and delivery history.{% endblock %}
 {% block breadcrumb_current %} <span class="crumb-sep" aria-hidden="true">›</span> <span>Notifications</span>{% endblock %}
 {% block settings_content %}
+{% if email_errors %}
+  <div role="alert" class="callout error">
+    <span class="callout-icon" aria-hidden="true">✕</span>
+    <div><strong>Email Setting Not Saved</strong><ul>{% for error in email_errors %}<li>{{ error }}</li>{% endfor %}</ul></div>
+  </div>
+{% endif %}
+
 <section class="card settings-card email-card" id="email-notifications">
   <div class="card-head">
     <div>
-      <h2>Email notifications</h2>
-      <p class="card-sub">Recipients for failure alerts, portal-health alerts, deck activation emails and test messages. SMTP transport stays in <span class="mono">.env</span>.</p>
+      <div class="eyebrow">Notifications</div>
+      <h2>Email Notifications</h2>
+      <p class="card-sub">Delivery status for failure alerts, portal-health alerts, deck activation emails and test messages. SMTP transport stays in <span class="mono">.env</span>.</p>
     </div>
     <span class="pill {{ 'ok' if email_settings.email_channel and email_settings.smtp_configured else 'warn' }}">
-      {{ "Email ready" if email_settings.email_channel and email_settings.smtp_configured else "Needs .env setup" }}
+      {{ "Email Ready" if email_settings.email_channel and email_settings.smtp_configured else "Needs .env Setup" }}
     </span>
   </div>
-  <p class="settings-meta">
-    Channel: <strong>{{ email_settings.channel }}</strong>
-    &middot; SMTP: {% if email_settings.smtp_configured %}{{ email_settings.smtp_host }}:{{ email_settings.smtp_port }} ({{ email_settings.smtp_security }}){% else %}not configured{% endif %}
-    &middot; Source: {{ email_settings.source }} &middot; {{ email_settings.active_count }} active of {{ email_settings.total_count }} recipient(s)
-    &middot; From: {{ email_settings.effective_from or "not set" }}
-    &middot; Subject prefix: {{ email_settings.effective_subject_prefix }}
-  </p>
-  <p class="settings-meta">
-    {% if notifications.last_sent_at %}Last sent {{ notifications.last_sent_at | short_datetime }} UTC{% else %}No email sent yet{% endif %}
-    &middot; {% if notifications.last_failed_at %}Last failed {{ notifications.last_failed_at | short_datetime }} UTC{% else %}No failed email{% endif %}
-    &middot; Outbox {{ notifications.pending }} pending / {{ notifications.sent }} sent / {{ notifications.failed }} failed
-  </p>
-
+  <dl class="facts email-status-facts">
+    <dt>Channel</dt><dd><strong>{{ email_settings.channel }}</strong></dd>
+    <dt>SMTP</dt><dd>{% if email_settings.smtp_configured %}<span class="mono">{{ email_settings.smtp_host }}:{{ email_settings.smtp_port }}</span> ({{ email_settings.smtp_security }}){% else %}Not configured{% endif %}</dd>
+    <dt>Source</dt><dd>{{ email_settings.source }} &middot; {{ email_settings.active_count }} active of {{ email_settings.total_count }} recipient(s)</dd>
+    <dt>From</dt><dd>{{ email_settings.effective_from or "not set" }}</dd>
+    <dt>Subject Prefix</dt><dd>{{ email_settings.effective_subject_prefix }}</dd>
+    <dt>Last Sent</dt><dd>{% if notifications.last_sent_at %}{{ notifications.last_sent_at | short_datetime }} UTC{% else %}No email sent yet{% endif %}</dd>
+    <dt>Last Failed</dt><dd>{% if notifications.last_failed_at %}{{ notifications.last_failed_at | short_datetime }} UTC{% else %}No failed email{% endif %}</dd>
+    <dt>Outbox</dt><dd>{{ notifications.pending }} pending &middot; {{ notifications.sent }} sent &middot; {{ notifications.failed }} failed</dd>
+  </dl>
   {% if not email_settings.email_channel %}
     <div role="alert" class="callout warning">
       <span class="callout-icon" aria-hidden="true">⚠</span>
-      <div><strong>Email channel is not active</strong><p>Set <span class="mono">NOTIFY_CHANNEL=email</span> in <span class="mono">.env</span>; recipients can be prepared here in advance.</p></div>
+      <div><strong>Email Channel Is Not Active</strong><p>Set <span class="mono">NOTIFY_CHANNEL=email</span> in <span class="mono">.env</span>; recipients can be prepared here in advance.</p></div>
     </div>
   {% endif %}
-  {% if email_errors %}
-    <div role="alert" class="callout error">
-      <span class="callout-icon" aria-hidden="true">✕</span>
-      <div><strong>Email setting not saved</strong><ul>{% for error in email_errors %}<li>{{ error }}</li>{% endfor %}</ul></div>
+  {% if email_settings.managed and email_settings.active_count == 0 %}
+    <div role="alert" class="callout warning">
+      <span class="callout-icon" aria-hidden="true">⚠</span>
+      <div><strong>No Active Recipients</strong><p>Email notifications will fail with “No active email recipients configured” until you add or enable one.</p></div>
     </div>
   {% endif %}
+  <div class="email-footer-actions">
+    <form method="post" action="/settings/notifications/test" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="button secondary compact">Send Test Email</button>
+    </form>
+    {% if notifications.last_error %}<span class="muted error">Last error: {{ notifications.last_error }}</span>{% endif %}
+  </div>
+</section>
 
+<section class="card settings-card email-recipients-card" id="email-recipients">
+  <div class="card-head">
+    <div>
+      <div class="eyebrow">Notifications</div>
+      <h2>Recipients</h2>
+      <p class="card-sub">Manage who receives dashboard email notifications.</p>
+    </div>
+    {% if email_settings.managed %}
+      <span class="pill {{ 'ok' if email_settings.active_count else 'warn' }}">{{ email_settings.active_count }} Active / {{ email_settings.total_count }} Total</span>
+    {% endif %}
+  </div>
   {% if not email_settings.managed %}
     <div class="callout info">
       <span class="callout-icon" aria-hidden="true">✉</span>
       <div>
-        <strong>Using recipients from .env</strong>
+        <strong>Using Recipients From .env</strong>
         <p>{{ email_settings.env_recipient_count }} recipient(s) configured by <span class="mono">NOTIFY_EMAIL_TO</span>{% if email_settings.recipients %}: {{ email_settings.recipients | map(attribute='email') | join(', ') }}{% endif %}.</p>
         <p>Import them into the dashboard to add, edit, disable or remove recipients. After that, this list is authoritative.</p>
         <form method="post" action="/settings/notifications/manage" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit" class="button primary compact">Start managing recipients</button>
+          <button type="submit" class="button primary compact">Start Managing Recipients</button>
         </form>
       </div>
     </div>
   {% else %}
-    {% if email_settings.active_count == 0 %}
-      <div role="alert" class="callout warning">
-        <span class="callout-icon" aria-hidden="true">⚠</span>
-        <div><strong>No active recipients</strong><p>Email notifications will fail with “No active email recipients configured” until you add or enable one.</p></div>
-      </div>
-    {% endif %}
     {% if email_settings.recipients %}
       <ul class="recipient-list">
         {% for r in email_settings.recipients %}
@@ -68,7 +86,7 @@
               {% if r.name %}<span class="mono">{{ r.email }}</span>{% endif %}
               <span><span class="pill {{ 'ok' if r.active else 'warn' }}">{{ "Active" if r.active else "Disabled" }}</span></span>
               <details class="recipient-edit" {% if email_edit_id == r.id %}open{% endif %}>
-                <summary>Edit recipient</summary>
+                <summary>Edit Recipient</summary>
                 <form method="post" action="/settings/notifications/recipients/{{ r.id }}" class="recipient-edit-form stack">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <div class="recipient-fields">
@@ -78,12 +96,12 @@
                              value="{{ email_edit_values.email if email_edit_id == r.id else r.email }}">
                     </div>
                     <div class="field-group">
-                      <label for="recipient-name-{{ r.id }}">Name (optional)</label>
+                      <label for="recipient-name-{{ r.id }}">Name (Optional)</label>
                       <input id="recipient-name-{{ r.id }}" name="name"
                              value="{{ email_edit_values.name if email_edit_id == r.id else r.name }}">
                     </div>
                   </div>
-                  <div><button type="submit" class="button secondary compact">Save recipient</button></div>
+                  <div><button type="submit" class="button secondary compact">Save Recipient</button></div>
                 </form>
               </details>
             </div>
@@ -97,7 +115,7 @@
                 <form method="post" action="/settings/notifications/recipients/{{ r.id }}/delete" class="recipient-delete-form">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <input type="hidden" name="confirm" value="1">
-                  <button type="submit" class="button danger-button compact">Confirm delete</button>
+                  <button type="submit" class="button danger-button compact">Confirm Delete</button>
                 </form>
               </details>
             </div>
@@ -110,51 +128,55 @@
     <form method="post" action="/settings/notifications/recipients" class="recipient-add-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="field-group">
-        <label for="email-new">Add recipient — email</label>
+        <label for="email-new">Add Recipient — Email</label>
         <input id="email-new" name="email" type="email" value="{{ email_values.email }}"
                placeholder="ops@example.com" required>
       </div>
       <div class="field-group">
-        <label for="name-new">Name (optional)</label>
+        <label for="name-new">Name (Optional)</label>
         <input id="name-new" name="name" value="{{ email_values.name }}" placeholder="Operations">
       </div>
-      <button type="submit" class="button primary compact">Add recipient</button>
+      <button type="submit" class="button primary compact">Add Recipient</button>
     </form>
   {% endif %}
+</section>
 
-  <details class="advanced-panel email-options-panel">
-    <summary>Sender and subject options</summary>
+<section class="card settings-card email-options-card" id="email-options">
+  <div class="card-head">
+    <div>
+      <div class="eyebrow">Notifications</div>
+      <h2>Email Options</h2>
+      <p class="card-sub">Sender identity, subject prefix and event preferences.</p>
+    </div>
+  </div>
+  <div class="inner-panel">
+    <h3>Sender And Subject</h3>
     <form method="post" action="/settings/notifications/options" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <div class="field-group">
-        <label for="email-from">From address</label>
-        <input id="email-from" name="email_from" value="{{ email_settings.from_override }}"
-               placeholder="{{ email_settings.env_from or 'Dumm-E <alerts@example.com>' }}">
-        <span class="helper-text left">Leave blank to use the <span class="mono">.env</span> value{% if email_settings.env_from %} ({{ email_settings.env_from }}){% endif %}.</span>
+      <div class="settings-form-grid">
+        <div class="field-group">
+          <label for="email-from">From Address</label>
+          <input id="email-from" name="email_from" value="{{ email_settings.from_override }}"
+                 placeholder="{{ email_settings.env_from or 'Dumm-E <alerts@example.com>' }}">
+          <span class="helper-text left">Leave blank to use the <span class="mono">.env</span> value{% if email_settings.env_from %} ({{ email_settings.env_from }}){% endif %}.</span>
+        </div>
+        <div class="field-group">
+          <label for="email-subject-prefix">Subject Prefix</label>
+          <input id="email-subject-prefix" name="email_subject_prefix"
+                 value="{{ email_settings.subject_prefix_override }}"
+                 placeholder="{{ email_settings.env_subject_prefix }}" maxlength="40">
+          <span class="helper-text left">Leave blank for the <span class="mono">.env</span> prefix ({{ email_settings.env_subject_prefix }}).</span>
+        </div>
       </div>
-      <div class="field-group">
-        <label for="email-subject-prefix">Subject prefix</label>
-        <input id="email-subject-prefix" name="email_subject_prefix"
-               value="{{ email_settings.subject_prefix_override }}"
-               placeholder="{{ email_settings.env_subject_prefix }}" maxlength="40">
-        <span class="helper-text left">Leave blank for the <span class="mono">.env</span> prefix ({{ email_settings.env_subject_prefix }}).</span>
-      </div>
-      <div><button type="submit" class="button secondary compact">Save email options</button></div>
-    </form>
-  </details>
-
-  <div class="email-footer-actions">
-    <form method="post" action="/settings/notifications/test" class="inline">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="button secondary compact">Send test email</button>
+      <div><button type="submit" class="button secondary compact">Save Email Options</button></div>
     </form>
   </div>
-  <details class="advanced-panel email-events-panel">
-    <summary>Email events</summary>
+  <div class="inner-panel">
+    <h3>Email Events</h3>
     <form method="post" action="/settings/notifications/events" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <fieldset class="choice">
-        <legend>Send email for</legend>
+        <legend>Send Email For</legend>
         {% for key, label in email_settings.event_categories %}
           <label class="check">
             <input type="checkbox" name="{{ key }}" value="1"
@@ -164,66 +186,75 @@
         {% endfor %}
         <p class="muted helper-text left">Test emails are always sent. Changes apply to subsequent notifications.</p>
       </fieldset>
-      <div><button type="submit" class="button secondary compact">Save email events</button></div>
+      <div><button type="submit" class="button secondary compact">Save Email Events</button></div>
     </form>
-  </details>
+  </div>
+</section>
 
-  <details class="advanced-panel email-outbox-history" id="email-outbox-history">
-    <summary>Recent notifications ({{ recent_notifications | length }})</summary>
-    {% set failed_rows = recent_notifications | selectattr('status', 'equalto', 'failed') | list %}
-    {% if failed_rows %}
+<section class="card settings-card email-outbox-history" id="email-outbox-history">
+  {% set failed_rows = recent_notifications | selectattr('status', 'equalto', 'failed') | list %}
+  <div class="card-head">
+    <div>
+      <div class="eyebrow">Notifications</div>
+      <h2>Recent Notifications</h2>
+      <p class="card-sub">Recent delivery attempts and retry controls.</p>
+    </div>
+    <span class="pill">{{ recent_notifications | length }} Record{{ "" if recent_notifications | length == 1 else "s" }}</span>
+  </div>
+  {% if failed_rows %}
+    <div class="email-outbox-actions">
       <form method="post" action="/settings/notifications/retry-failed" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="button secondary compact">Retry all failed ({{ failed_rows | length }})</button>
+        <button type="submit" class="button secondary compact">Retry All Failed ({{ failed_rows | length }})</button>
       </form>
-    {% endif %}
-    {% if recent_notifications %}
-      <div class="table-wrap email-outbox-table">
-        <table class="data">
-          <caption class="sr-only">Recent notification delivery attempts</caption>
-          <thead>
+    </div>
+  {% endif %}
+  {% if recent_notifications %}
+    <div class="table-wrap email-outbox-table">
+      <table class="data">
+        <caption class="sr-only">Recent notification delivery attempts</caption>
+        <thead>
+          <tr>
+            <th scope="col">Created (UTC)</th>
+            <th scope="col">Event</th>
+            <th scope="col">Status</th>
+            <th scope="col">Attempts</th>
+            <th scope="col">Message / Error</th>
+            <th scope="col">Retry</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for n in recent_notifications %}
             <tr>
-              <th scope="col">Created (UTC)</th>
-              <th scope="col">Event</th>
-              <th scope="col">Status</th>
-              <th scope="col">Attempts</th>
-              <th scope="col">Message / error</th>
-              <th scope="col">Retry</th>
+              <td class="date-cell">{{ n.created_at | short_datetime }}</td>
+              <td>{{ n.event | replace("_", " ") }}</td>
+              <td><span class="pill {{ 'ok' if n.status == 'sent' else ('fail' if n.status == 'failed' else 'warn') }}">{{ n.status }}</span></td>
+              <td class="mono">{{ n.attempts }}</td>
+              <td>
+                <span class="outbox-message">{{ n.message | truncate(90, true, "…") }}</span>
+                {% if n.last_error %}<span class="muted error outbox-message">{{ n.last_error | truncate(130, true, "…") }}</span>{% endif %}
+              </td>
+              <td>
+                {% if n.status == 'failed' %}
+                  <form method="post" action="/settings/notifications/retry-failed" class="inline">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="notification_id" value="{{ n.id }}">
+                    <button type="submit" class="text-link">Retry</button>
+                  </form>
+                {% else %}—{% endif %}
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {% for n in recent_notifications %}
-              <tr>
-                <td class="date-cell">{{ n.created_at | short_datetime }}</td>
-                <td>{{ n.event | replace("_", " ") }}</td>
-                <td><span class="pill {{ 'ok' if n.status == 'sent' else ('fail' if n.status == 'failed' else 'warn') }}">{{ n.status }}</span></td>
-                <td class="mono">{{ n.attempts }}</td>
-                <td>
-                  <span class="outbox-message">{{ n.message | truncate(90, true, "…") }}</span>
-                  {% if n.last_error %}<span class="muted error outbox-message">{{ n.last_error | truncate(130, true, "…") }}</span>{% endif %}
-                </td>
-                <td>
-                  {% if n.status == 'failed' %}
-                    <form method="post" action="/settings/notifications/retry-failed" class="inline">
-                      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                      <input type="hidden" name="notification_id" value="{{ n.id }}">
-                      <button type="submit" class="text-link">Retry</button>
-                    </form>
-                  {% else %}—{% endif %}
-                </td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    {% else %}
-      <p class="muted">No notifications have been recorded yet.</p>
-    {% endif %}
-  </details>
-
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state email-empty-state">
+      <strong>No Notifications Yet</strong>
+      <p class="muted">Delivery attempts will appear here after notifications are sent.</p>
+    </div>
+  {% endif %}
   <p class="settings-meta">
-    Outbox: {{ notifications.pending }} pending &middot; {{ notifications.sent }} sent &middot; {{ notifications.failed }} failed
-    {% if notifications.last_error %} &middot; Last error: {{ notifications.last_error }}{% endif %}.
     Recipient edits apply immediately to new sends and queued retries.
   </p>
 </section>

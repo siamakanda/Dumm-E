@@ -229,9 +229,9 @@ def test_system_page_shows_system_health_card(client):
     html = page.text
     assert "System Health" in html
     assert "Memory (RAM)" in html
-    assert "Disk (data directory)" in html
+    assert "Disk (Data Directory)" in html
     assert "Portal &amp; Trunks" in html
-    assert "Portal API health" in html
+    assert "Portal API Health" in html
 
 
 def test_diagnostics_page_shows_runtime_and_debug_cards(client):
@@ -242,11 +242,13 @@ def test_diagnostics_page_shows_runtime_and_debug_cards(client):
     assert page.status_code == 200
     html = page.text
     assert "System &amp; Diagnostics" in html
-    assert "Host health" in html
-    assert "CPU load" in html
+    assert "Host Health" in html
+    assert "CPU Load" in html
     assert "Uptime" in html
     assert "Notifications" in html
-    assert html.index("Host health") < html.index("CPU load")
+    assert "Advanced Diagnostics" in html
+    assert html.index("Host Health") < html.index("CPU Load")
+    assert html.index("System &amp; Diagnostics</h2>") < html.index("<details")
 
 
 def test_system_page_shows_the_worker_down_banner_when_stale(client):
@@ -360,16 +362,16 @@ def test_settings_pages_are_split_and_own_their_forms(client):
     users = client.get("/settings/users").text
 
     assert "System &amp; Diagnostics" not in overview
-    assert "Dashboard users" not in overview
-    assert "Email notifications" not in overview
-    assert overview.count("Portal API health") == 1
+    assert "Dashboard Users" not in overview
+    assert "Email Notifications" not in overview
+    assert overview.count("Portal API Health") == 1
     assert "System &amp; Diagnostics" in diagnostics
-    assert "Dashboard password" not in diagnostics
-    assert "Dashboard password" in account
+    assert "Dashboard Password" not in diagnostics
+    assert "Dashboard Password" in account
     assert 'class="advanced-panel password-details"' in account
-    assert "<summary>Change password</summary>" in account
-    assert "Dashboard users" in users
-    assert "Add user" in users
+    assert "<summary>Password Storage Details</summary>" in account
+    assert "Dashboard Users" in users
+    assert "Add User" in users
 
 
 def test_settings_nav_links_sections(client):

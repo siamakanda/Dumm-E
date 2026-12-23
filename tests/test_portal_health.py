@@ -337,7 +337,7 @@ def test_system_page_shows_portal_health_card_and_banner(sent, monkeypatch):
                                        "csrf_token": token}).status_code == 303
 
     system = client.get("/settings")
-    assert "Portal API health" in system.text
+    assert "Portal API Health" in system.text
     assert "Portal API broken" in system.text
     assert "endpoint moved or method changed" in system.text
     assert "Worker operations are paused" in system.text
@@ -509,4 +509,4 @@ def test_system_page_collapses_healthy_portal_checks(sent, monkeypatch):
 
     system = client.get("/settings").text
     assert "checks passing." in system
-    assert "Show all" in system and "passing)" in system
+    assert "Show All" in system and "Passing)" in system

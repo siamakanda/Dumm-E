@@ -18,7 +18,7 @@
     <a href="/learning" {% if request.url.path.startswith('/learning') %}aria-current="page"{% endif %}>Mappings</a>
     <a href="/audit" {% if request.url.path.startswith('/audit') %}aria-current="page"{% endif %}>Audit</a>
     {% if is_admin %}<a href="/settings/diagnostics" {% if request.url.path.startswith('/settings/diagnostics') %}aria-current="page"{% endif %}>Diagnostics</a>{% endif %}
-    <a href="/settings/account" {% if request.url.path.startswith('/settings/account') %}aria-current="page"{% endif %}>My account</a>
+    <a href="/settings/account" {% if request.url.path.startswith('/settings/account') %}aria-current="page"{% endif %}>My Account</a>
   </nav>
   <div class="settings-content">
     {% if notice %}<div role="status" class="notice">{{ notice }}</div>{% endif %}

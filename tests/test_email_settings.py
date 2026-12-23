@@ -104,10 +104,13 @@ def test_system_page_shows_env_fallback_and_start_managing(client, monkeypatch):
     _login(client)
 
     html = client.get("/settings/notifications").text
-    assert "Email notifications" in html
-    assert "Using recipients from .env" in html
+    assert "Email Notifications" in html
+    assert 'id="email-recipients"' in html and "Recipients" in html
+    assert 'id="email-options"' in html and "Email Options" in html
+    assert 'id="email-outbox-history"' in html and "Recent Notifications" in html
+    assert "Using Recipients From .env" in html
     assert "env-one@example.com" in html and "env-two@example.com" in html
-    assert "Start managing recipients" in html
+    assert "Start Managing Recipients" in html
     assert 'id="email-new"' not in html
 
     response = client.post("/settings/notifications/manage", data={"csrf_token": _token(html)})
@@ -123,7 +126,7 @@ def test_system_page_shows_env_fallback_and_start_managing(client, monkeypatch):
     assert events and events[-1]["imported"] == 2
 
     managed = client.get("/settings/notifications").text
-    assert "Using recipients from .env" not in managed
+    assert "Using Recipients From .env" not in managed
     assert 'id="email-new"' in managed
     assert "env-one@example.com" in managed
     assert "Reset email settings to .env" not in managed
@@ -408,7 +411,7 @@ def test_email_event_preferences_filter_only_email_events(client, monkeypatch):
     prefs = notify.email_event_preferences()
     assert prefs == {"activation": False, "failures": True, "portal": True}
     page = client.get("/settings/notifications").text
-    assert "Email events" in page and "Deck activated" in page
+    assert "Email Events" in page and "Deck activated" in page
 
     activated = notify.send("deck_activated", "Deck is live")
     assert activated["filtered"] is True and activated["skipped"] is True
@@ -456,8 +459,8 @@ def test_outbox_history_and_retry_failed_notifications(client, monkeypatch):
     assert summary["failed"] == 1 and summary["last_error"] == "smtp down"
 
     page = client.get("/settings/notifications").text
-    assert "Recent notifications" in page and "first failure" in page
-    assert "smtp down" in page and "Retry all failed" in page
+    assert "Recent Notifications" in page and "first failure" in page
+    assert "smtp down" in page and "Retry All Failed" in page
 
     # Restore working SMTP and retry through the dashboard route.
     smtp_cls = _enable_fake_smtp(monkeypatch)

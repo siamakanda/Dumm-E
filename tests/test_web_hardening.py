@@ -250,7 +250,7 @@ def test_system_page_shows_recent_security_events(client):
     page = client.get("/settings/diagnostics")
 
     assert page.status_code == 200
-    assert "Recent security events" in page.text
+    assert "Recent Security Events" in page.text
     assert "login_success" in page.text and "admin" in page.text
     assert 'href="/audit?view=security"' in page.text
     assert 'href="/audit?view=admin"' in page.text

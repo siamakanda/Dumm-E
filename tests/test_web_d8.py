@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
+import commands
 import config
 import directory
 import jobs
@@ -170,7 +171,7 @@ def test_system_page_shows_timing_summary(client, monkeypatch):
 
     html = client.get("/settings/diagnostics").text
 
-    assert "Timing summary" in html
+    assert "Timing Summary" in html
     assert "operation" in html
     assert "12.5" in html
 
@@ -184,7 +185,7 @@ def test_system_page_shows_recent_structured_worker_events(client):
 
     assert page.status_code == 200
     html = page.text
-    assert "Recent worker events" in html
+    assert "Recent Worker Events" in html
     assert "job_processed" in html and "tick_failed" in html
     assert "/jobs/42" in html and "boom" in html
 
@@ -231,8 +232,37 @@ def test_system_page_puts_timing_summary_last(client, monkeypatch):
     html = client.get("/settings/diagnostics").text
 
     assert html.index("<h2>Worker</h2>") < html.index("<h2>Runtime</h2>")
-    assert html.index("<h2>Recent worker events</h2>") < html.index(
-        "<h2>Timing summary</h2>")
+    assert html.index("<h2>Recent Worker Events</h2>") < html.index(
+        "<h2>Timing Summary</h2>")
+
+
+def test_settings_overview_glance_and_failed_sync_details(client):
+    _seed()
+    command_id = commands.enqueue("sync_trunks", requested_by="admin")
+    commands.finish(command_id, commands.FAILED, result={"error": "portal timeout"})
+    _login(client)
+
+    html = client.get("/settings").text
+
+    assert "At A Glance" in html
+    assert html.count('class="diagnostic-tile glance-tile"') == 4
+    for label in ("Worker", "Portal API", "Backup", "Notifications"):
+        assert label in html
+    assert "Last Sync Failed" in html and "portal timeout" in html
+    assert "Sync Trunks" in html
+    assert "Switch portal is connected" not in html
+
+
+def test_settings_overview_pending_sync_disables_sync_action(client):
+    _seed()
+    commands.enqueue("sync_trunks", requested_by="admin")
+    _login(client)
+
+    html = client.get("/settings").text
+
+    assert "Sync Pending" in html
+    assert "Syncing…" in html
+    assert 'action="/trunks/sync"' in html
 
 
 def test_learning_page_marks_aliases_informational(client):
@@ -266,7 +296,7 @@ def test_settings_pages_show_portal_mappings_and_diagnostics(client):
     assert "<h1>Settings</h1>" in overview
     assert "Portal &amp; Trunks" in overview
     assert "System Health" in overview
-    assert "Portal API health" in overview
+    assert "Portal API Health" in overview
     assert 'action="/trunks/sync"' in overview
     assert 'href="/trunks"' in overview
     assert "Remembered Mappings" not in overview

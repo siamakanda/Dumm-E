@@ -70,11 +70,16 @@ def test_account_page_shows_password_change_card(client):
 
     assert page.status_code == 200
     html = page.text
-    assert "Dashboard password" in html
+    assert "Dashboard Password" in html
+    assert "My Account" in html
     assert 'action="/settings/account"' in html
     for field in ("current_password", "new_password", "confirm_password"):
         assert f'name="{field}"' in html
     assert "At least 12 characters" in html
+    assert "Update Password" in html
+    assert html.index('action="/settings/account"') < html.index(
+        '<details class="advanced-panel password-details"')
+    assert "<summary>Password Storage Details</summary>" in html
 
 
 def test_change_password_updates_login_and_leaves_env_untouched(client):

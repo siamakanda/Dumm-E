@@ -92,7 +92,14 @@ def _overview_context() -> dict:
         trunks = directory.list_trunks()
     except Exception:  # noqa: BLE001
         trunks = []
-    return {"info": info, "trunks": trunks, "latest_sync": _latest_sync()}
+    try:
+        notifications = notify.queue_summary()
+    except Exception:  # noqa: BLE001
+        notifications = {"channel": "none", "enabled": False, "pending": 0,
+                         "sent": 0, "failed": 0, "last_error": None,
+                         "last_sent_at": None, "last_failed_at": None}
+    return {"info": info, "trunks": trunks, "latest_sync": _latest_sync(),
+            "backup_summary": _backup_summary(), "notifications": notifications}
 
 
 @router.get("/settings", response_class=HTMLResponse)

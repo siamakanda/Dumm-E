@@ -420,7 +420,7 @@ def test_system_page_lists_recent_commands(client):
 
     html = client.get("/settings/diagnostics").text
 
-    assert "Recent commands" in html
+    assert "Recent Commands" in html
     assert "sync_trunks" in html and "pending" in html
 
 

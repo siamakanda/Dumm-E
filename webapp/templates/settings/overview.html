@@ -8,8 +8,8 @@
         <th scope="col">Check</th>
         <th scope="col">Status</th>
         <th scope="col">Endpoint</th>
-        <th scope="col">Last checked</th>
-        <th scope="col">Last success</th>
+        <th scope="col">Last Checked</th>
+        <th scope="col">Last Success</th>
         <th scope="col">Failure</th>
       </tr>
     </thead>
@@ -37,27 +37,96 @@
 {% block page_title %}Settings{% endblock %}
 {% block page_subtitle %}System health, portal connection and API status.{% endblock %}
 {% block settings_content %}
+<section class="card settings-card glance-card" id="at-a-glance">
+  <div class="card-head">
+    <div>
+      <h2>At A Glance</h2>
+      <p class="card-sub">Worker, portal, backup and notification status.</p>
+    </div>
+  </div>
+  <div class="glance-grid">
+    <div class="diagnostic-tile glance-tile">
+      <span class="diagnostic-label">Worker</span>
+      <strong class="{{ 'diagnostic-ok' if worker.level == 'ok' else 'diagnostic-warn' }}">{{ worker.label }}</strong>
+      <span class="muted">{% if worker.last_seen %}Last seen {{ worker.last_seen }}{% else %}No heartbeat yet{% endif %}</span>
+    </div>
+    <div class="diagnostic-tile glance-tile">
+      <span class="diagnostic-label">Portal API</span>
+      <strong><span class="pill {{ portal_health.level }}">{{ portal_health.label }}</span></strong>
+      <span class="muted">{% if portal_health.last_checked_at %}Checked {{ portal_health.last_checked_at | short_datetime }}{% else %}Not checked yet{% endif %}</span>
+    </div>
+    <div class="diagnostic-tile glance-tile">
+      <span class="diagnostic-label">Backup</span>
+      <strong class="{{ 'diagnostic-ok' if backup_summary.ok else 'diagnostic-warn' }}">{{ backup_summary.label }}</strong>
+      <span class="muted">{% if backup_summary.when %}{{ backup_summary.when }}{% else %}No snapshot recorded{% endif %}</span>
+    </div>
+    <div class="diagnostic-tile glance-tile">
+      <span class="diagnostic-label">Notifications</span>
+      <strong>{{ notifications.channel if notifications.enabled else "Disabled" }}</strong>
+      <span class="muted">{{ notifications.pending }} pending &middot; {{ notifications.failed }} failed{% if notifications.sent %} &middot; {{ notifications.sent }} sent{% endif %}</span>
+    </div>
+  </div>
+</section>
+
 <section class="card settings-card portal-trunks-card" id="portal-trunks">
-  <div class="settings-row">
+  <div class="card-head">
     <div>
       <h2>Portal &amp; Trunks</h2>
-      <p class="muted">Switch portal is connected · {{ trunks | length }} trunk{{ "" if trunks | length == 1 else "s" }} available</p>
-      <p class="settings-meta">
-        {% if latest_sync %}
-          Last synced {{ (latest_sync.finished_at or latest_sync.requested_at) | utc }}
-          {% if latest_sync.result %} · {{ latest_sync.result.carriers }} carrier(s), {{ latest_sync.result.trunks }} trunk(s){% endif %}
-        {% else %}
-          Not synced yet
-        {% endif %}
-      </p>
+      <p class="card-sub">{{ trunks | length }} trunk{{ "" if trunks | length == 1 else "s" }} available from the switch portal.</p>
     </div>
-    <div class="settings-actions">
-      <a class="button-link" href="/trunks">View trunks</a>
-      <form method="post" action="/trunks/sync" class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="button secondary">Sync trunks</button>
-      </form>
+    <div class="overview-pills">
+      <span class="pill {{ portal_health.level }}">{{ portal_health.label }}</span>
+      {% if latest_sync %}
+        <span class="pill {{ 'ok' if latest_sync.status == 'done' else ('fail' if latest_sync.status == 'failed' else 'warn') }}">
+          {% if latest_sync.status == 'done' %}Synced{% elif latest_sync.status == 'failed' %}Sync Failed{% elif latest_sync.status == 'running' %}Syncing{% else %}Sync Pending{% endif %}
+        </span>
+      {% else %}
+        <span class="pill">Not Synced Yet</span>
+      {% endif %}
     </div>
+  </div>
+  <dl class="facts overview-facts">
+    {% if latest_sync %}
+      <dt>Last Sync</dt>
+      <dd>
+        {{ (latest_sync.finished_at or latest_sync.requested_at) | utc }}
+        &middot; <span class="mono">#{{ latest_sync.id }}</span>
+      </dd>
+      {% if latest_sync.status == 'done' and latest_sync.result %}
+        <dt>Last Sync Result</dt>
+        <dd>{{ latest_sync.result.carriers }} carrier(s), {{ latest_sync.result.trunks }} trunk(s)</dd>
+      {% endif %}
+    {% else %}
+      <dt>Last Sync</dt><dd>Not Synced Yet</dd>
+    {% endif %}
+    {% if portal_health.last_checked_at %}
+      <dt>Last Portal Check</dt>
+      <dd>{{ portal_health.last_checked_at | short_datetime }}{% if portal_health.last_success_at %} &middot; Last success {{ portal_health.last_success_at | short_datetime }}{% endif %}</dd>
+    {% endif %}
+  </dl>
+  {% if latest_sync and latest_sync.status == 'failed' %}
+    <div role="alert" class="callout error">
+      <span class="callout-icon" aria-hidden="true">✕</span>
+      <div>
+        <strong>Last Sync Failed</strong>
+        <p>{% if latest_sync.result and latest_sync.result.error %}{{ latest_sync.result.error }}{% else %}The trunk sync command failed.{% endif %}</p>
+      </div>
+    </div>
+  {% elif latest_sync and latest_sync.status in ('pending', 'running') %}
+    <p class="callout info" role="status">
+      <span class="callout-icon" aria-hidden="true">◷</span>
+      <span>Trunk sync is {{ latest_sync.status }}. The worker will update the list when it completes.</span>
+    </p>
+  {% endif %}
+  <div class="settings-actions overview-actions">
+    <a class="button secondary" href="/trunks">View Trunks</a>
+    <form method="post" action="/trunks/sync" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="button secondary"
+              {% if latest_sync and latest_sync.status in ('pending', 'running') %}disabled{% endif %}>
+        {% if latest_sync and latest_sync.status in ('pending', 'running') %}Syncing…{% else %}Sync Trunks{% endif %}
+      </button>
+    </form>
   </div>
 </section>
 
@@ -65,16 +134,32 @@
   <div class="card-head">
     <div>
       <h2>System Health</h2>
-      <p class="card-sub">Live memory and disk usage on the host running Dumm-E.</p>
+      <p class="card-sub">Live CPU, memory and disk usage on the host running Dumm-E.</p>
     </div>
     <span class="settings-meta mono">{{ info.get("hostname", "Unknown") }}</span>
   </div>
   <div class="system-health-grid">
+    {% set cpu_pct = info.get("cpu_load_pct") %}
+    {% set cpu_count = info.get("cpu_count", 1) or 1 %}
+    <div class="health-tile">
+      <span class="diagnostic-label">CPU Load</span>
+      {% if cpu_pct is not none %}
+        {% set cpu_level = 'danger' if cpu_pct >= 90 else ('warn' if cpu_pct >= 75 else 'ok') %}
+        <strong>{{ "%.0f" | format(cpu_pct) }}% of {{ cpu_count }} core{{ "" if cpu_count == 1 else "s" }}</strong>
+        <progress class="health-progress {{ cpu_level }}" value="{{ cpu_pct }}" max="100" aria-label="CPU load"></progress>
+        <span class="muted">Load {{ "%.2f" | format(info.get("load_1") or 0) }} / {{ "%.2f" | format(info.get("load_5") or 0) }} / {{ "%.2f" | format(info.get("load_15") or 0) }} (1 / 5 / 15 min)</span>
+      {% else %}
+        <strong>Unavailable</strong>
+        <span class="muted">{{ cpu_count }} core{{ "" if cpu_count == 1 else "s" }} &middot; load average is not exposed on this host</span>
+      {% endif %}
+    </div>
     <div class="health-tile">
       <span class="diagnostic-label">Memory (RAM)</span>
       {% if info.get("memory_total_bytes") %}
-        <strong>{{ "%.0f" | format(info.get("memory_percent") or 0) }}% used</strong>
-        <progress value="{{ info.get("memory_percent") or 0 }}" max="100" aria-label="Memory usage"></progress>
+        {% set mem_pct = info.get("memory_percent") or 0 %}
+        {% set mem_level = 'danger' if mem_pct >= 90 else ('warn' if mem_pct >= 80 else 'ok') %}
+        <strong>{{ "%.0f" | format(mem_pct) }}% used</strong>
+        <progress class="health-progress {{ mem_level }}" value="{{ mem_pct }}" max="100" aria-label="Memory usage"></progress>
         <span class="muted">{{ info.get("memory_used_bytes", 0) | bytesize }} of {{ info.get("memory_total_bytes", 0) | bytesize }} &middot; {{ info.get("memory_available_bytes", 0) | bytesize }} free</span>
         {% if info.get("swap_total_bytes") %}
           <span class="muted">Swap {{ info.get("swap_used_bytes", 0) | bytesize }} / {{ info.get("swap_total_bytes", 0) | bytesize }} ({{ "%.0f" | format(info.get("swap_percent") or 0) }}%)</span>
@@ -85,23 +170,32 @@
       {% endif %}
     </div>
     <div class="health-tile">
-      <span class="diagnostic-label">Disk (data directory)</span>
+      <span class="diagnostic-label">Disk (Data Directory)</span>
       {% if info.get("disk_total_bytes") %}
-        <strong>{{ "%.0f" | format(info.get("disk_used_pct") or 0) }}% used &middot; {{ info.get("disk_free_bytes", 0) | bytesize }} free</strong>
-        <progress value="{{ info.get("disk_used_pct") or 0 }}" max="100" aria-label="Disk usage"></progress>
+        {% set disk_pct = info.get("disk_used_pct") or 0 %}
+        {% set disk_level = 'danger' if disk_pct >= 90 else ('warn' if disk_pct >= 80 else 'ok') %}
+        <strong>{{ "%.0f" | format(disk_pct) }}% used &middot; {{ info.get("disk_free_bytes", 0) | bytesize }} free</strong>
+        <progress class="health-progress {{ disk_level }}" value="{{ disk_pct }}" max="100" aria-label="Disk usage"></progress>
         <span class="muted">{{ info.get("disk_used_bytes", 0) | bytesize }} of {{ info.get("disk_total_bytes", 0) | bytesize }} &middot; <span class="mono">{{ info.get("data_dir", "") }}</span></span>
       {% else %}
         <strong>Unavailable</strong>
         <span class="muted">Disk usage could not be read</span>
       {% endif %}
     </div>
+    <div class="health-tile">
+      <span class="diagnostic-label">Host &amp; Uptime</span>
+      <strong>Uptime {{ info.get("uptime_label") or "unavailable" }}</strong>
+      <span class="muted">{{ info.get("platform_label", "") }}{% if info.get("architecture") %} &middot; {{ info.get("architecture") }}{% endif %}</span>
+      <span class="muted">Python {{ info.get("python_version", "—") }}</span>
+    </div>
   </div>
 </section>
 
 <section class="card settings-card portal-health-card" id="portal-health">
+  {% set healthy_checks = portal_health.checks | selectattr("ok") | list %}
   <div class="card-head">
     <div>
-      <h2>Portal API health</h2>
+      <h2>Portal API Health</h2>
       <p class="card-sub">Read-only canary checks for the switch endpoints Dumm-E depends on.</p>
     </div>
     <span class="pill {{ portal_health.level }}" role="status">{{ portal_health.label }}</span>
@@ -110,12 +204,12 @@
     {% if portal_health.last_checked_at %}Last checked {{ portal_health.last_checked_at | short_datetime }}{% else %}Not checked yet{% endif %}
     {% if portal_health.last_success_at %} &middot; Last success {{ portal_health.last_success_at | short_datetime }}{% endif %}
     {% if portal_health.first_failure_at %} &middot; Failing since {{ portal_health.first_failure_at | short_datetime }}{% endif %}
+    {% if portal_health.checks %} &middot; {{ portal_health.checks | length }} check{{ "" if portal_health.checks | length == 1 else "s" }}: {{ healthy_checks | length }} passing, {{ portal_health.failing | length }} failing{% endif %}
   </p>
   {% if portal_health.blocked %}
     <p role="alert" class="error">Worker operations are paused until the canary passes.</p>
   {% endif %}
   {% if portal_health.checks %}
-    {% set healthy_checks = portal_health.checks | selectattr("ok") | list %}
     {% if portal_health.failing %}
       {{ health_table(portal_health.failing) }}
     {% else %}
@@ -123,7 +217,7 @@
     {% endif %}
     {% if healthy_checks %}
     <details class="advanced-panel portal-checks-all">
-      <summary>Show all {{ portal_health.checks | length }} checks ({{ healthy_checks | length }} passing)</summary>
+      <summary>Show All {{ portal_health.checks | length }} Checks ({{ healthy_checks | length }} Passing)</summary>
       {{ health_table(healthy_checks) }}
     </details>
     {% endif %}

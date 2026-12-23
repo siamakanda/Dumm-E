@@ -50,6 +50,10 @@
   sidebar is present, deck names in pending-schedule warnings/live/discard cards, clearer
   immediate-vs-scheduled activation copy, grouped current-schedule panel with relative time and
   cancel-schedule confirmation.
+- **Settings polish:** overview At A Glance status tiles, truthful portal/sync status with
+  failed/pending details, CPU/uptime tiles and usage thresholds, visible diagnostics summary
+  with formatted sizes and status pills, a direct My Account password form, split Notification
+  cards for status/recipients/options/outbox, and Title Case settings headings and actions.
 - **Multi-user accounts:** SQLite `users` table (migration `014_users.sql`), legacy `.env` admin
   seeded only while the table is empty, Settings → Dashboard users card (add/edit username,
   display name and role, enable/disable, reset password, delete with confirmation), roles
