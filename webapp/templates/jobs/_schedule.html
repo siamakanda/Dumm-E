@@ -2,28 +2,31 @@
   <div class="card-head">
     <div>
       <div class="eyebrow">Step 2 &middot; Activate</div>
-      <h2>{{ "Scheduled activation" if job.status == 'scheduled' else "Reschedule activation" }}</h2>
+      <h2>{{ "Scheduled Activation" if job.status == 'scheduled' else "Reschedule Activation" }}</h2>
       <p class="card-sub">
         {% if job.status == 'scheduled' %}The deck is published and verified. The trunk switches at the scheduled UTC time below. This page updates automatically once the worker activates it.
         {% else %}The deck is already published and verified. Choose a new UTC activation time without republishing.{% endif %}
       </p>
     </div>
-    <span class="muted small-note">All times are UTC. Current UTC: {{ now_utc }}</span>
+    <span class="pill {{ 'ok' if job.status == 'scheduled' else 'fail' }}">{{ "Scheduled" if job.status == 'scheduled' else "Activation Failed" }}</span>
   </div>
+  <p class="muted small-note schedule-utc-note">All times are UTC. Current UTC: {{ now_utc }}</p>
 
   {% if job_assignment and job_assignment.status in ('pending', 'running') %}
     <div class="activation-time-panel">
-      <span class="diagnostic-label">Activation time</span>
+      <span class="diagnostic-label">Current Schedule:</span>
       <strong class="mono activation-big">{{ job_assignment.run_at }}</strong>
-      <span class="muted">{{ job_assignment.status | capitalize }} <span class="local-time-hint" data-local-utc="{{ job_assignment.run_at }}"></span></span>
+      <span class="muted">
+        {{ job_assignment.status | capitalize }}
+        <span class="local-time-hint" data-local-utc="{{ job_assignment.run_at }}"></span>
+        {% if job_assignment_relative %} &middot; {{ job_assignment_relative }}{% endif %}
+      </span>
     </div>
-    <p class="current-schedule">
-      Current schedule: <strong class="mono">{{ job_assignment.run_at }}</strong> ({{ job_assignment.status }})
-    </p>
     {% if job_assignment.status == 'pending' %}
-      <form method="post" action="/jobs/{{ job.id }}/schedule/cancel" class="inline">
+      <form method="post" action="/jobs/{{ job.id }}/schedule/cancel" class="inline"
+            data-confirm="Cancel this scheduled activation?">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="button secondary danger-button">Cancel schedule</button>
+        <button type="submit" class="button secondary danger-button">Cancel Schedule</button>
       </form>
     {% endif %}
   {% endif %}
@@ -32,12 +35,14 @@
     <div role="alert" class="callout warning">
       <span class="callout-icon" aria-hidden="true">⚠</span>
       <div>
-        <strong>Another schedule is pending</strong>
-        <p>A pending schedule already exists on this trunk:
-          job {{ pending_for_trunk[0].job_id or "—" }} at
+        <strong>Another Schedule Is Pending</strong>
+        <p>
+          Deck <strong>{{ pending_for_trunk[0].deck_name or ("Deck #" ~ pending_for_trunk[0].deck_id) }}</strong>
+          is already scheduled on this trunk for
           <span class="mono">{{ pending_for_trunk[0].run_at }}</span>
-          (deck {{ pending_for_trunk[0].deck_name }}).
-          Tick &ldquo;Replace existing schedule&rdquo; to replace it.</p>
+          <span class="muted">(Job {{ pending_for_trunk[0].job_id or "—" }})</span>.
+          Tick &ldquo;Replace Existing Schedule&rdquo; to replace it.
+        </p>
       </div>
     </div>
   {% endif %}
@@ -50,7 +55,7 @@
          hx-trigger="change, keyup changed delay:400ms"
          hx-target="#schedule-echo" hx-include="#activate_date, #activate_time">
       <div class="field-group">
-        <label for="activate_date">{{ "New activation date (UTC)" if job.status == 'scheduled' else "Activation date (UTC)" }}</label>
+        <label for="activate_date">{{ "New Activation Date (UTC)" if job.status == 'scheduled' else "Activation Date (UTC)" }}</label>
         <input id="activate_date" name="activate_date" value="{{ form_schedule_date }}"
                placeholder="YYYY-MM-DD" required>
       </div>
@@ -60,15 +65,15 @@
                placeholder="HH:MM" required>
       </div>
     </div>
-    <div id="schedule-echo" aria-live="polite">{{ schedule_echo }}</div>
+    <div id="schedule-echo" class="schedule-echo" aria-live="polite">{{ schedule_echo }}</div>
     {% if pending_for_trunk %}
-      <label class="check">
+      <label class="check replace-schedule-check">
         <input type="checkbox" name="replace_existing" value="1"
-               {% if form_replace %}checked{% endif %}> Replace existing schedule
+               {% if form_replace %}checked{% endif %}> Replace Existing Schedule
       </label>
     {% endif %}
     <div class="form-actions">
-      <button type="submit" class="button primary">{{ "Change Schedule" if job.status == 'scheduled' and job_assignment else "Reschedule activation" }}</button>
+      <button type="submit" class="button primary">{{ "Change Schedule" if job.status == 'scheduled' and job_assignment else "Reschedule Activation" }}</button>
     </div>
   </form>
 </section>

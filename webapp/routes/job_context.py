@@ -114,6 +114,16 @@ def _human_delta(delta: dt.timedelta) -> str:
     return f"in {minutes} m"
 
 
+def _relative_utc(stamp, now=None):
+    try:
+        moment = dt.datetime.strptime(str(stamp), config.UTC_FORMAT).replace(
+            tzinfo=dt.timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    delta = moment - (now or dt.datetime.now(dt.timezone.utc))
+    return _human_delta(delta) if delta.total_seconds() > 60 else "due now"
+
+
 def _schedule_echo(date_text, time_text, now=None):
     now_moment = now or dt.datetime.now(dt.timezone.utc)
     try:
@@ -358,6 +368,15 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
     active_deck_id = diff_summary.get("active_deck_id") if diff_summary else None
     active_deck_name = (deck_ownership.name_for(active_deck_id)
                         if active_deck_id is not None else None)
+    deck_name_value = approvals.deck_name_for(job, trunk)
+    uploaded_deck_name = (job.get("requested_deck_name") or deck_name_value
+                          or f"Uploaded Deck #{job_id}")
+    previous_deck_id = job.get("previous_deck_id")
+    previous_deck_name = (deck_ownership.name_for(previous_deck_id)
+                          if previous_deck_id is not None else None)
+    job_assignment_relative = (
+        _relative_utc(job_assignment.get("run_at"), now_moment)
+        if job_assignment else None)
     return {
         "job": job, "files": files, "findings": findings, "events": events,
         "trunk": trunk, "trunks": trunks, "extracted": _extracted(job),
@@ -395,11 +414,13 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         "retryable": job["status"] == "failed", "errors": errors or [],
         "diff_summary": diff_summary, "warnings": warnings,
         "active_deck_name": active_deck_name,
+        "uploaded_deck_name": uploaded_deck_name,
+        "previous_deck_name": previous_deck_name,
         "diff_detail_pruned_at": diff_detail_pruned_at,
         "diff_progress": diff_progress, "diff_pending": diff_pending,
         "job_progress": job_progress, "conversion_pending": conversion_pending,
         "error_findings": error_findings,
-        "deck_name": approvals.deck_name_for(job, trunk),
+        "deck_name": deck_name_value,
         "approve_blockers": approvals.checklist(job, findings, diff_summary,
                                                 trunk=trunk,
                                                 diff_progress=diff_progress,
@@ -409,6 +430,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
         "delta_ack_required": approvals.delta_full_warning(diff_summary),
         "pending_for_trunk": pending_on_trunk,
         "job_assignment": job_assignment,
+        "job_assignment_relative": job_assignment_relative,
         "rollback_pending": rollback_pending,
         "polling": _should_poll(job, diff_pending=diff_pending,
                                 rollback_pending=rollback_pending,

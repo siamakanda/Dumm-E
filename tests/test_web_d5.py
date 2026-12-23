@@ -13,6 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 import assignments
 import commands
 import config
+import deck_ownership
 import directory
 import jobs
 from webapp import security
@@ -101,12 +102,12 @@ def test_schedule_panel_renders_for_uploaded_j_job(client):
 
     html = client.get(f"/jobs/{job_id}/schedule").text
 
-    assert "Schedule activation" in html
-    assert "Activate now" in html
+    assert "Schedule Activation" in html
+    assert "Activate Now" in html
     assert "All times are UTC" in html
     assert "BTCL TNT 02/02/2027" in html and "#412" in html
     assert "BTCL TNT TRUNK" in html
-    assert "Schedule activation" in html
+    assert "Schedule Activation" in html
     assert 'name="activate_date"' in html and 'name="activate_time"' in html
     assert "Will activate at" in html
     assert "/partial/schedule-echo" in html
@@ -120,9 +121,11 @@ def test_schedule_panel_names_an_existing_pending_schedule(client):
 
     html = client.get(f"/jobs/{second}/schedule").text
 
-    assert "Another schedule is pending" in html
+    assert "Another Schedule Is Pending" in html
+    assert "BTCL TNT 02/02/2027" in html
     assert f"Job {first}" in html and "2027-05-05T05:05:00Z" in html
     assert 'name="replace_existing"' in html
+    assert "Replace Existing Schedule" in html
 
 
 def test_schedule_echo_endpoint(client):
@@ -177,8 +180,11 @@ def test_schedule_creates_pending_assignment_and_moves_job(client):
     event = jobs.events_for(job_id)[-1]
     assert event["action"] == "scheduled" and event["actor"] == "admin"
     page = client.get(f"/jobs/{job_id}/schedule").text
-    assert "Current schedule:" in page and "2099-06-01T12:30:00Z" in page
-    assert "Cancel schedule" in page
+    assert "Current Schedule:" in page and "2099-06-01T12:30:00Z" in page
+    assert "Cancel Schedule" in page
+    assert 'data-confirm="Cancel this scheduled activation?"' in page
+    assert "Change Schedule" in page
+    assert "Scheduled Activation" in page
 
 
 def test_schedule_rejects_past_soon_and_malformed_times(client):
@@ -302,6 +308,38 @@ def test_cancel_rejects_non_pending_and_wrong_status(client):
 
 
 # --- rollback ---------------------------------------------------------------
+
+def test_uploaded_activate_page_keeps_discard_sidebar(client):
+    job_id = _make_job("uploaded")
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/activate").text
+
+    assert 'class="task-two-col"' in html
+    assert 'class="task-two-col no-side"' not in html
+    assert 'id="discard-task"' in html
+    assert "Ready To Activate" in html
+    assert "Activate Now" in html and "Schedule Activation" in html
+    assert "Schedule For Later" in html
+    assert "Deck ID" in html and "#412" in html
+
+
+def test_active_activate_page_uses_full_width_and_deck_names(client):
+    job_id = _make_job("active", previous_deck_id=203)
+    deck_ownership.record(203, name="BTCL TNT 01/01/2027", source="test")
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/activate").text
+
+    assert 'class="task-two-col no-side"' in html
+    assert 'id="discard-task"' not in html
+    assert "Live On BTCL TNT TRUNK" in html
+    assert "BTCL TNT 02/02/2027" in html
+    assert "BTCL TNT 01/01/2027" in html
+    assert "Previous Deck #203" not in html
+    assert ">Live<" in html
+    assert "Roll Back" in html
+
 
 def test_rollback_panel_renders_for_active_job(client):
     job_id = _make_job("active")

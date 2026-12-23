@@ -31,19 +31,19 @@
         {% if job.archived_at %}
           <form method="post" action="/jobs/{{ job.id }}/unarchive" class="inline">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" class="button secondary compact">Unarchive task</button>
+            <button type="submit" class="button secondary compact">Unarchive Task</button>
           </form>
         {% else %}
           <form method="post" action="/jobs/{{ job.id }}/archive" class="inline">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" class="button secondary compact">Archive task</button>
+            <button type="submit" class="button secondary compact">Archive Task</button>
           </form>
         {% endif %}
       {% endif %}
       {% if deletable %}
-        <a class="button-link danger-link" href="/jobs/{{ job.id }}/delete">Delete task</a>
+        <a class="button-link danger-link" href="/jobs/{{ job.id }}/delete">Delete Task</a>
       {% elif discardable %}
-        <a class="button-link danger-link" href="/jobs/{{ job.id }}/delete">Discard task</a>
+        <a class="button-link danger-link" href="/jobs/{{ job.id }}/delete">Discard Task</a>
       {% endif %}
     </div>
   </header>
@@ -75,7 +75,7 @@
   {% if job.status == 'failed' and job.failure_stage == 'activation' and job.failure_reason %}
     <div role="alert" class="callout error">
       <span class="callout-icon" aria-hidden="true">✕</span>
-      <div><strong>Activation failed</strong><p>{{ job.failure_reason }}</p></div>
+      <div><strong>Activation Failed</strong><p>{{ job.failure_reason }}</p></div>
     </div>
   {% endif %}
 

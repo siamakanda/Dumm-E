@@ -208,7 +208,7 @@ def test_review_approves_publish_only_and_activate_owns_scheduling(client, tmp_p
 
     # The Activate step owns publishing progress until the deck verifies.
     publishing = client.get(f"/jobs/{job_id}/activate").text
-    assert "Publishing deck to the switch" in publishing
+    assert "Publishing Deck To The Switch" in publishing
     assert "activating immediately once verified" not in publishing
     assert 'name="activate_date"' not in publishing
     assert client.get(f"/jobs/{job_id}/publish").headers["location"] == (
@@ -218,7 +218,7 @@ def test_review_approves_publish_only_and_activate_owns_scheduling(client, tmp_p
     jobs.transition(job_id, "uploaded", action="uploaded", actor="system",
                     conn=None)
     activate = client.get(f"/jobs/{job_id}/activate").text
-    assert "Activate now" in activate
+    assert "Activate Now" in activate
     assert f'action="/jobs/{job_id}/activate-now"' in activate
     assert 'name="activate_date"' in activate and 'name="activate_time"' in activate
     assert f'hx-get="/jobs/{job_id}/partial/schedule-echo"' in activate
@@ -301,7 +301,7 @@ def test_failed_publish_can_retry_without_reconversion(client, tmp_path):
     _login(client)
 
     page = client.get(f"/jobs/{job_id}").text
-    assert "Retry publish" in page
+    assert "Retry Publish" in page
     assert f'action="/jobs/{job_id}/retry-publish"' in page
     dashboard = client.get("/dashboard").text
     assert "Retry publish" in dashboard
@@ -347,7 +347,7 @@ def test_permanent_activation_failure_marks_task_failed_and_reschedules(client, 
     dashboard = client.get("/dashboard").text
     assert "Reschedule activation" in dashboard
     page = client.get(f"/jobs/{job_id}").text
-    assert "Activation failed" in page and 'name="activate_date"' in page
+    assert "Activation Failed" in page and 'name="activate_date"' in page
     response = client.post(f"/jobs/{job_id}/schedule", data={
         "csrf_token": _token(page), "activate_date": "2099-06-01",
         "activate_time": "12:30"})
@@ -371,11 +371,23 @@ def test_job_root_opens_the_current_actionable_step(client, tmp_path):
 
     jobs.transition(job_id, "approved", action="approved", actor="admin")
     publish = client.get(f"/jobs/{job_id}")
-    assert "Publishing deck to the switch" in publish.text
+    assert "Publishing Deck To The Switch" in publish.text
     assert 'name="activate_date"' not in publish.text
     jobs.transition(job_id, "uploaded", action="uploaded", actor="system")
     schedule = client.get(f"/jobs/{job_id}")
-    assert "Schedule activation" in schedule.text and 'name="activate_date"' in schedule.text
+    assert "Schedule Activation" in schedule.text and 'name="activate_date"' in schedule.text
+
+
+def test_activate_unavailable_is_full_width_with_friendly_status(client, tmp_path):
+    job_id = _ready_job(tmp_path)
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/activate").text
+
+    assert 'class="task-two-col no-side"' in html
+    assert "Activation Not Available Yet" in html
+    assert "This task is <strong>Ready for review</strong>" in html
+    assert "This task is <strong>ready_for_review</strong>" not in html
 
 
 def test_breadcrumb_uses_two_workflow_steps(client, tmp_path):
@@ -620,7 +632,7 @@ def test_activate_page_can_queue_immediate_activation(client, tmp_path):
     _login(client)
 
     page = client.get(f"/jobs/{job_id}/activate").text
-    assert "Activate now" in page
+    assert "Activate Now" in page
     assert f'action="/jobs/{job_id}/activate-now"' in page
     assert 'name="activate_date"' in page
 

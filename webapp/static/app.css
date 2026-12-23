@@ -1228,6 +1228,7 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
 /* --- task side panels, mapping, schedule and safety dialogs ------------- */
 
 .task-two-col { display: grid; grid-template-columns: minmax(0, 1fr) 326px; gap: 18px; align-items: start; }
+.task-two-col.no-side { grid-template-columns: minmax(0, 1fr); }
 .task-main-col, .task-side-col { min-width: 0; }
 .task-side-col { display: grid; gap: 14px; }
 .task-side-col > .card { margin-bottom: 0; }
@@ -1355,6 +1356,11 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
 .schedule-input-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 4px; }
 .schedule-form button[type="submit"] { justify-self: start; }
 .schedule-task-card .deck-compare + .small-note { margin: 0 0 10px; }
+.schedule-form-note { margin: 0; font-size: 11.5px; }
+.activation-option-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 2px; }
+.activation-option-head .diagnostic-label { text-transform: uppercase; letter-spacing: 0.04em; }
+.replace-schedule-check { margin: 0; }
+.schedule-utc-note { margin: -6px 0 12px; }
 
 .safety-dialog { max-width: 590px; margin: 24px auto; padding: 26px 28px; border-radius: 16px; position: relative; }
 .safety-dialog-icon { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; margin-bottom: 12px; border-radius: 10px; background: var(--danger-soft); color: var(--danger); font-size: 18px; font-weight: 700; }

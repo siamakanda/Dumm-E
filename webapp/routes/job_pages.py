@@ -225,7 +225,8 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
     step_value = rate_graph.parse_step(step_raw)
     selected_step = str(step_value) if step_value is not None else "auto"
     summary = context.get("diff_summary")
-    uploaded_deck_name = (context["job"].get("requested_deck_name")
+    uploaded_deck_name = (context.get("uploaded_deck_name")
+                          or context["job"].get("requested_deck_name")
                           or context.get("deck_name")
                           or f"Uploaded Deck #{job_id}")
     trunk_name = (context["trunk"]["name"] if context.get("trunk")

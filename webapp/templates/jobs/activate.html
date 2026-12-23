@@ -1,42 +1,45 @@
 {% extends "jobs/base.html" %}
+{% from "_macros.html" import status_label %}
 {% block tab_content %}
 {% set activation_failed = job.status == 'failed' and job.failure_stage == 'activation' %}
 {% set publish_failed = job.status == 'failed' and job.failure_stage == 'publish' %}
-<div class="task-two-col">
+{% set show_side = discardable or discard_pending or discard_failed %}
+<div class="task-two-col{% if not show_side %} no-side{% endif %}">
   <div class="task-main-col">
     {% if job.status == 'approved' %}
       <section class="card" id="publish-progress">
         <div class="card-head">
           <div>
-            <div class="eyebrow">Step 2 &middot; Activate &middot; publishing</div>
-            <h2>Publishing deck to the switch</h2>
+            <div class="eyebrow">Step 2 &middot; Activate &middot; Publishing</div>
+            <h2>Publishing Deck To The Switch</h2>
             <p class="card-sub">The worker is creating the deck, uploading the converted rates and verifying the imported row count. Activation controls appear here once publication is verified.</p>
           </div>
           <span class="pill activity-busy"><span class="dot-spin" aria-hidden="true"></span> Publishing</span>
         </div>
         <dl class="facts">
-          <dt>Deck name</dt><dd>{{ job.requested_deck_name or deck_name or "—" }}</dd>
+          <dt>Deck Name</dt><dd>{{ uploaded_deck_name }}</dd>
           <dt>Trunk</dt><dd>{{ trunk.name if trunk else job.trunk_id }}</dd>
           <dt>Rows</dt><dd>{{ job.converted_row_count or 0 }}</dd>
-          <dt>Next</dt><dd><strong>Activate now</strong> or schedule a time once publish completes.</dd>
+          <dt>Next</dt><dd><strong>Activate Now</strong> or schedule a time once publish completes.</dd>
         </dl>
       </section>
     {% elif publish_failed %}
       <div role="alert" class="callout error">
         <span class="callout-icon" aria-hidden="true">✕</span>
         <div>
-          <strong>Publishing failed</strong>
+          <strong>Publishing Failed</strong>
           <p>{{ job.failure_reason or "The deck could not be published." }} The converted deck is still available &mdash; retry publish without converting or approving again.</p>
         </div>
       </div>
       <section class="card action-card" id="retry-publish-action">
         <div>
-          <h2>Retry publish</h2>
-          <p class="muted">Resumes creating/uploading the deck from the saved approval.</p>
+          <div class="eyebrow">Step 2 &middot; Activate</div>
+          <h2>Retry Publish</h2>
+          <p class="muted">Resumes creating and uploading the deck from the saved approval.</p>
         </div>
         <form method="post" action="/jobs/{{ job.id }}/retry-publish" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit">Retry publish</button>
+          <button type="submit" class="button primary">Retry Publish</button>
         </form>
       </section>
     {% else %}
@@ -44,14 +47,14 @@
         <section class="card" id="published-deck">
           <div class="card-head">
             <div>
-              <div class="eyebrow">Published and verified</div>
-              <h2>{{ job.requested_deck_name or ("Deck #" ~ job.switch_deck_id) }}</h2>
+              <div class="eyebrow">Published And Verified</div>
+              <h2>{{ uploaded_deck_name }}</h2>
               <p class="card-sub">The switch uploaded and confirmed this deck.</p>
             </div>
             <span class="pill ok">Published</span>
           </div>
           <dl class="facts">
-            <dt>Deck</dt><dd><strong>{{ job.requested_deck_name or "—" }}</strong> <span class="mono muted">#{{ job.switch_deck_id }}</span></dd>
+            <dt>Deck ID</dt><dd class="mono">#{{ job.switch_deck_id }}</dd>
             <dt>Trunk</dt><dd>{{ trunk.name if trunk else job.trunk_id }}</dd>
             <dt>Rows</dt><dd>{{ job.converted_row_count or "—" }}</dd>
           </dl>
@@ -66,25 +69,46 @@
               <h2>Activation</h2>
               <p class="card-sub">Activate this deck on {{ trunk.name if trunk else job.trunk_id }} now, or schedule a future UTC date and time. All times are UTC.</p>
             </div>
+            <span class="pill">Ready To Activate</span>
           </div>
-          {% if pending_for_trunk %}
-            <div role="alert" class="callout warning">
-              <span class="callout-icon" aria-hidden="true">⚠</span>
-              <div>
-                <strong>Another schedule is pending</strong>
-                <p>Job {{ pending_for_trunk[0].job_id or "—" }} is pending on this trunk at <span class="mono">{{ pending_for_trunk[0].run_at }}</span>. Tick replace below to cancel it when activating or scheduling this deck.</p>
-              </div>
-            </div>
-          {% endif %}
-          <form method="post" action="/jobs/{{ job.id }}/schedule" class="stack schedule-form">
+          <form method="post" action="/jobs/{{ job.id }}/schedule" class="stack schedule-form activation-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <p class="muted schedule-form-note">
+              Choose <strong>Schedule Activation</strong> to set a future UTC date and time, or
+              <strong>Activate Now</strong> to switch this trunk immediately. Activate Now ignores
+              the date and time fields.
+            </p>
+            {% if pending_for_trunk %}
+              <div role="alert" class="callout warning">
+                <span class="callout-icon" aria-hidden="true">⚠</span>
+                <div>
+                  <strong>Another Schedule Is Pending</strong>
+                  <p>
+                    Deck <strong>{{ pending_for_trunk[0].deck_name or ("Deck #" ~ pending_for_trunk[0].deck_id) }}</strong>
+                    is already scheduled on this trunk for
+                    <span class="mono">{{ pending_for_trunk[0].run_at }}</span>
+                    <span class="muted">(Job {{ pending_for_trunk[0].job_id or "—" }})</span>.
+                    Tick &ldquo;Replace Existing Schedule&rdquo; below to replace it when
+                    scheduling or activating this deck.
+                  </p>
+                </div>
+              </div>
+              <label class="check replace-schedule-check">
+                <input type="checkbox" name="replace_existing" value="1"
+                       {% if form_replace %}checked{% endif %}> Replace Existing Schedule
+              </label>
+            {% endif %}
+            <div class="activation-option-head">
+              <span class="diagnostic-label">Schedule For Later</span>
+              <span class="muted small-note">UTC date and time</span>
+            </div>
             <div class="schedule-input-row filter-row" id="schedule-inputs"
                  data-quiet-request="true"
                  hx-get="/jobs/{{ job.id }}/partial/schedule-echo"
                  hx-trigger="change, keyup changed delay:400ms"
                  hx-target="#schedule-echo" hx-include="#activate_date, #activate_time">
               <div class="field-group">
-                <label for="activate_date">Schedule date (UTC)</label>
+                <label for="activate_date">Schedule Date (UTC)</label>
                 <input id="activate_date" name="activate_date" value="{{ form_schedule_date }}"
                        placeholder="YYYY-MM-DD" required>
               </div>
@@ -94,17 +118,11 @@
                        placeholder="HH:MM" required>
               </div>
             </div>
-            <div id="schedule-echo" aria-live="polite">{{ schedule_echo }}</div>
-            {% if pending_for_trunk %}
-              <label class="check">
-                <input type="checkbox" name="replace_existing" value="1"
-                       {% if form_replace %}checked{% endif %}> Replace existing schedule
-              </label>
-            {% endif %}
+            <div id="schedule-echo" class="schedule-echo" aria-live="polite">{{ schedule_echo }}</div>
             <div class="form-actions">
               <button type="submit" class="button secondary"
-                      formaction="/jobs/{{ job.id }}/activate-now" formnovalidate>Activate now</button>
-              <button type="submit" class="button primary">Schedule activation</button>
+                      formaction="/jobs/{{ job.id }}/activate-now" formnovalidate>Activate Now</button>
+              <button type="submit" class="button primary">Schedule Activation</button>
             </div>
           </form>
         </section>
@@ -112,21 +130,26 @@
         {% include "jobs/_schedule.html" %}
       {% elif job.status == 'active' %}
         <section class="card active-live-card" id="activation-live">
-          <div class="eyebrow">Step 2 &middot; Activate &middot; live</div>
-          <h2>Live on {{ trunk.name if trunk else job.trunk_id }}</h2>
-          <p class="muted">The published deck is live on this trunk. Roll back to restore the previous deck if needed.</p>
+          <div class="card-head">
+            <div>
+              <div class="eyebrow">Step 2 &middot; Activate &middot; Live</div>
+              <h2>Live On {{ trunk.name if trunk else job.trunk_id }}</h2>
+              <p class="card-sub">The published deck is live on this trunk. Roll Back restores the previous deck if needed.</p>
+            </div>
+            <span class="pill ok">Live</span>
+          </div>
           <div class="deck-compare compact">
             <div class="deck-compare-box scheduled">
-              <span class="diagnostic-label">Active deck</span>
-              <strong>{{ job.requested_deck_name or ("Deck #" ~ job.switch_deck_id) }}</strong>
+              <span class="diagnostic-label">Active Deck</span>
+              <strong>{{ uploaded_deck_name }}</strong>
               <span class="muted">#{{ job.switch_deck_id if job.switch_deck_id is not none else "—" }} &middot; Verified live</span>
             </div>
             {% if job.previous_deck_id is not none %}
             <span class="deck-arrow" aria-hidden="true">→</span>
             <div class="deck-compare-box current">
-              <span class="diagnostic-label">Previous deck</span>
-              <strong class="mono">#{{ job.previous_deck_id }}</strong>
-              <span class="muted">Available to restore</span>
+              <span class="diagnostic-label">Previous Deck</span>
+              <strong>{{ previous_deck_name or ("Previous Deck #" ~ job.previous_deck_id) }}</strong>
+              <span class="muted">#{{ job.previous_deck_id }} &middot; Available to restore</span>
             </div>
             {% endif %}
           </div>
@@ -134,19 +157,30 @@
         </section>
       {% elif job.status == 'rolled_back' %}
         <section class="card" id="activation-rolled-back">
-          <div class="eyebrow">Step 2 &middot; Activate</div>
-          <h2>Rolled back</h2>
-          <p class="muted">This task is no longer active on the trunk. The previous deck was restored and the history is preserved.</p>
+          <div class="card-head">
+            <div>
+              <div class="eyebrow">Step 2 &middot; Activate</div>
+              <h2>Rolled Back</h2>
+              <p class="card-sub">This task is no longer active on the trunk. The previous deck was restored and the history is preserved.</p>
+            </div>
+            <span class="pill">Rolled Back</span>
+          </div>
           {% if rollback_note %}<p class="{{ 'muted' if rollback_note[0] == 'ok' else 'warning' }}">{{ rollback_note[1] }}</p>{% endif %}
-          <p><a class="button secondary" href="/jobs/{{ job.id }}/history">View history</a></p>
+          <p><a class="button secondary" href="/jobs/{{ job.id }}/history">View History</a></p>
         </section>
       {% else %}
         <section class="card" id="activation-unavailable">
-          <div class="eyebrow">Step 2 &middot; Activate</div>
-          <h2>Activation not available yet</h2>
-          <p class="muted">
-            This task is <strong>{{ job.status }}</strong>. Activation becomes available after the deck is approved, published and verified.
-          </p>
+          <div class="card-head">
+            <div>
+              <div class="eyebrow">Step 2 &middot; Activate</div>
+              <h2>Activation Not Available Yet</h2>
+              <p class="card-sub">
+                This task is <strong>{{ status_label(job.status) }}</strong>. Activation becomes
+                available after the deck is approved, published and verified.
+              </p>
+            </div>
+            <span class="pill">{{ status_label(job.status) }}</span>
+          </div>
           <p>
             {% if job.status in ('ready_for_review', 'received') %}
               <a class="button primary" href="/jobs/{{ job.id }}/review">Open Review Deck</a>
@@ -158,8 +192,10 @@
       {% endif %}
     {% endif %}
   </div>
-  <aside class="task-side-col">
-    {% include "jobs/_discard_card.html" %}
-  </aside>
+  {% if show_side %}
+    <aside class="task-side-col">
+      {% include "jobs/_discard_card.html" %}
+    </aside>
+  {% endif %}
 </div>
 {% endblock %}

@@ -46,6 +46,10 @@
 - **Preview polish:** summary cards, findings styling, sticky converted-rows table, default 30
   rows per page with a 30/50/100 selector (server cap 100), preserved paging controls and
   highlighted target rows from finding links.
+- **Activate polish:** title-case state cards and actions, full-width layout when no discard
+  sidebar is present, deck names in pending-schedule warnings/live/discard cards, clearer
+  immediate-vs-scheduled activation copy, grouped current-schedule panel with relative time and
+  cancel-schedule confirmation.
 - **Multi-user accounts:** SQLite `users` table (migration `014_users.sql`), legacy `.env` admin
   seeded only while the table is empty, Settings → Dashboard users card (add/edit username,
   display name and role, enable/disable, reset password, delete with confirmation), roles

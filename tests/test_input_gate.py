@@ -327,9 +327,9 @@ def test_uploaded_task_shows_discard_action_and_queues_worker_command(client):
     _login(client)
 
     schedule_html = client.get(f"/jobs/{job_id}/schedule").text
-    assert "Discard task" in schedule_html
+    assert "Discard Task" in schedule_html
     assert f'href="/jobs/{job_id}/delete"' in schedule_html
-    assert f'href="/jobs/{job_id}/delete">Discard task<' in client.get(
+    assert f'href="/jobs/{job_id}/delete">Discard Task<' in client.get(
         f"/jobs/{job_id}/upload").text
     delete_page = client.get(f"/jobs/{job_id}/delete")
     assert delete_page.status_code == 200
@@ -386,7 +386,7 @@ def test_discard_failed_command_refreshes_page_and_shows_retry(client):
     assert failed.headers["HX-Refresh"] == "true"
 
     refreshed = client.get(f"/jobs/{job_id}/schedule").text
-    assert "Discard failed" in refreshed and "switch refused" in refreshed
+    assert "Discard Failed" in refreshed and "switch refused" in refreshed
     assert f'href="/jobs/{job_id}/delete"' in refreshed
 
 
