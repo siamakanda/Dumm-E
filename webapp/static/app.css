@@ -808,10 +808,11 @@ table.data td.mono, table.data th.mono { font-family: ui-monospace, SFMono-Regul
 
 .review-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 318px;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
+.review-layout.has-side { grid-template-columns: minmax(0, 1fr) 318px; }
 .review-main { min-width: 0; }
 .review-side { position: sticky; top: 76px; min-width: 0; }
 
@@ -1368,7 +1369,7 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
 
 @media (max-width: 1020px) {
   .app-shell { grid-template-columns: 204px minmax(0, 1fr); }
-  .review-layout { grid-template-columns: minmax(0, 1fr) 286px; gap: 14px; }
+  .review-layout.has-side { grid-template-columns: minmax(0, 1fr) 286px; gap: 14px; }
   .container { padding: 22px 22px 36px; }
   .topbar { padding: 0 22px; }
 }
@@ -1397,7 +1398,7 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
   .account-identity { padding: 0; }
   .account-details { display: none; }
   .sign-out-button { width: auto; min-height: 32px; padding: 6px 9px; }
-  .review-layout { grid-template-columns: 1fr; }
+  .review-layout.has-side { grid-template-columns: 1fr; }
   .review-side { position: static; }
 }
 

@@ -100,7 +100,7 @@ Normal workflow:
    current schedule with change/cancel, live deck and rollback, or reschedule after an activation
    failure.
 
-**Edit inputs** (`/jobs/{id}/upload`) is an optional utility page reached from Review Deck (or
+**Edit** (`/jobs/{id}/upload`) is an optional utility page reached from Review Deck (or
 directly when input is required). It is the single place to edit trunk, effective date, billing
 cycle, merge setting and column mapping, and to start/reprocess processing; it is not a separate
 workflow step.

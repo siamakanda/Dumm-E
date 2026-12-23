@@ -365,7 +365,7 @@ def test_job_root_opens_the_current_actionable_step(client, tmp_path):
     review = client.get(f"/jobs/{job_id}")
     assert review.status_code == 200
     assert 'name="deck_type"' in review.text
-    assert "Deck inputs" in review.text
+    assert "Rate Deck Information" in review.text
     assert f'href="/jobs/{job_id}/upload"' in review.text
     assert 'name="next" value="review"' not in review.text
 

@@ -151,7 +151,7 @@
             {% if job.status in ('ready_for_review', 'received') %}
               <a class="button primary" href="/jobs/{{ job.id }}/review">Open Review Deck</a>
             {% else %}
-              <a class="button primary" href="/jobs/{{ job.id }}/upload">Edit inputs</a>
+              <a class="button primary" href="/jobs/{{ job.id }}/upload">Edit</a>
             {% endif %}
           </p>
         </section>

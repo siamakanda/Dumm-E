@@ -24,7 +24,7 @@
   account block has an explicit **Sign out** button instead of making the identity itself a logout
   control, and the Upload a Deck picker accumulates additional files across selections and drops.
   Task pages are a two-step workspace: **Review Deck → Activate**. Inputs are edited on an
-  optional **Edit inputs** utility page and shown read-only on Review Deck; reference views
+  optional **Edit** utility page and shown read-only on Review Deck; reference views
   (Rate graph, Preview, conditional Mapping, Files, History) are nested under Review Deck, status
   is one banner, and activation choice moved out of Review into Activate. Publishing progress,
   verification and Retry publish are folded into Activate, so there is no separate Publish page;

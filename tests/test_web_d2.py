@@ -110,7 +110,7 @@ def test_understood_shows_extracted_fields_with_provenance(client, tmp_path):
 
     assert page.status_code == 200
     assert "What I Understood" not in page.text
-    assert "Deck inputs" in page.text and "Single input form" in page.text
+    assert "Rate Deck Information" in page.text and "Single input form" in page.text
     assert "BTCL Test Carrier" in page.text
     assert "BTCL TNT TRUNK" in page.text
     assert "2027-01-01" in page.text
@@ -385,14 +385,15 @@ def test_ready_job_page_order_collapses_edit_form_and_puts_facts_last(client, tm
     assert 'id="job-facts"' not in html
     assert 'class="tabs secondary-tabs"' not in html
     assert '<details class="edit-details"' in html
-    assert "<summary>Edit inputs</summary>" in html
+    assert "<summary>Edit</summary>" in html
     assert "Save inputs" in html
     assert "never approves" in html
     assert html.count('action="/jobs/' + str(job_id) + '/upload"') == 1
     review = client.get(f"/jobs/{job_id}/review").text
     assert 'action="/jobs/' + str(job_id) + '/upload"' not in review
     assert f'href="/jobs/{job_id}/upload"' in review
-    assert "Deck inputs" in review and "read-only" in review
+    assert "Rate Deck Information" in review
+    assert "Confirmed in Upload Files" not in review
 
 
 def test_status_change_removes_stale_approve_panel_with_oob_swap(client, tmp_path):

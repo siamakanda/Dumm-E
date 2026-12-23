@@ -157,7 +157,16 @@ def test_approve_panel_hidden_when_not_ready(client):
 
     html = client.get(f"/jobs/{job_id}/review").text
     # Completed tasks keep a read-only Review Deck view, without the approval form.
-    assert "Deck inputs" in html and "review-unavailable" not in html
+    assert "Rate Deck Information" in html and "review-unavailable" not in html
+    for expected in ("Carrier Name", "Trunk Name", "Effective date", "Billing Cycle",
+                     "Source files", "Planned Deck Name"):
+        assert expected in html
+    assert "BTCL Test Carrier" in html and "BTCL TNT TRUNK" in html
+    assert "Confirmed in Upload Files" not in html
+    assert ">Edit<" in html
+    assert "Progress Status" in html and "Task status" not in html
+    assert 'class="review-layout"' in html
+    assert 'class="review-layout has-side"' not in html
     assert 'name="deck_type"' not in html
     assert 'id="approve"' not in html
 
@@ -483,5 +492,5 @@ def test_review_page_embeds_findings_and_compact_rate_diff(client, tmp_path):
     assert "Validation findings" in html
     assert "Rate diff" in html and "1201200" in html
     assert "Approve deck" in html and "Approve &amp; Publish" in html
-    assert 'class="review-layout"' in html
+    assert 'class="review-layout has-side"' in html
     assert f'href="/jobs/{job_id}/review?change=new"' in html or 'name="change"' in html

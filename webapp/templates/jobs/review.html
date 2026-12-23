@@ -1,6 +1,7 @@
 {% extends "jobs/base.html" %}
 {% block tab_content %}
 {% set review_viewable = job.status in ('ready_for_review', 'approved', 'uploaded', 'scheduled', 'active', 'rolled_back') or (job.status == 'failed' and job.failure_stage in ('publish', 'activation')) %}
+{% set show_approve = job.status == 'ready_for_review' and not approve_blockers %}
 {% if not review_viewable %}
   <section class="card" id="review-unavailable">
     <h2>{{ "Preparing Review Deck" if job.status == 'received' else "Review Deck" }}</h2>
@@ -16,22 +17,22 @@
     {% endif %}
   </section>
 {% else %}
-<div class="review-layout">
+<div class="review-layout{% if show_approve %} has-side{% endif %}">
   <div class="review-main">
     <section class="card review-summary-card" id="review-details">
       <div class="card-head">
         <div>
-          <h2>Deck inputs</h2>
-          <p class="card-sub">Confirmed in Upload Files. Inputs are read-only here; edit them on the Upload Files step.</p>
+          <h2>Rate Deck Information</h2>
         </div>
-        <a class="button secondary compact" href="/jobs/{{ job.id }}/upload">Edit inputs</a>
+        <a class="button secondary compact" href="/jobs/{{ job.id }}/upload">Edit</a>
       </div>
       <dl class="facts">
-        <dt>Trunk</dt><dd>{% if trunk %}{{ trunk.name }}{% else %}{{ job.trunk_id or "—" }}{% endif %}</dd>
+        <dt>Carrier Name</dt><dd>{{ trunk.carrier_name if trunk and trunk.carrier_name else "—" }}</dd>
+        <dt>Trunk Name</dt><dd>{% if trunk %}{{ trunk.name }}{% else %}{{ job.trunk_id or "—" }}{% endif %}</dd>
         <dt>Effective date</dt><dd>{{ job.effective_date or "Not provided" }}{% if job.effective_date_source == 'filename_hint' %} <span class="source-badge">From filename</span>{% endif %}</dd>
-        <dt>Billing cycle</dt><dd>{{ job.billing_cycle or "—" }}{% if job.billing_cycle and not job.billing_cycle_confirmed %} <span class="muted">(not confirmed)</span>{% endif %}</dd>
+        <dt>Billing Cycle</dt><dd>{{ job.billing_cycle or "—" }}{% if job.billing_cycle and not job.billing_cycle_confirmed %} <span class="muted">(not confirmed)</span>{% endif %}</dd>
         <dt>Source files</dt><dd>{{ source_files | length }} file{{ "" if source_files | length == 1 else "s" }} &middot; {{ "merge into one deck" if job.merge_files else "separate converted files" }}</dd>
-        <dt>Planned deck name</dt><dd>{{ deck_name or job.requested_deck_name or "—" }}</dd>
+        <dt>Planned Deck Name</dt><dd>{{ deck_name or job.requested_deck_name or "—" }}</dd>
       </dl>
       {% if reprocess_needed %}
         <div role="alert" class="warning">
@@ -214,7 +215,7 @@
     {% endif %}
   </div>
 
-  {% if job.status == 'ready_for_review' and not approve_blockers %}
+  {% if show_approve %}
     <aside class="review-side">
       {% include "jobs/_approve.html" %}
     </aside>
