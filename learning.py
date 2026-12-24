@@ -11,7 +11,6 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from contextlib import contextmanager
 
 import db
 
@@ -21,15 +20,6 @@ MAPPING_TARGETS = ("prefix", "inter_rate", "intra_rate", "indeterminate_rate",
 REQUIRED_TARGETS = ("prefix", "inter_rate", "intra_rate")
 
 
-@contextmanager
-def _conn(conn: sqlite3.Connection | None):
-    owned = conn is None
-    active = conn or db.connect()
-    try:
-        yield active
-    finally:
-        if owned:
-            active.close()
 
 
 def normalize_header(value) -> str:
@@ -51,7 +41,7 @@ def get_active_profile(carrier_id: int | None, headers, *,
     if carrier_id is None:
         return None
     fingerprint = header_fingerprint(headers)
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute(
             "SELECT * FROM header_profile WHERE carrier_id=? AND fingerprint=? AND active=1"
             " ORDER BY id DESC LIMIT 1", (int(carrier_id), fingerprint)).fetchone()
@@ -66,7 +56,7 @@ def get_global_profile(headers, *,
     (``rate_scale``/``strip_currency`` stay scoped to the carrier that confirmed them).
     """
     fingerprint = header_fingerprint(headers)
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute(
             "SELECT * FROM header_profile WHERE fingerprint=? AND active=1"
             " ORDER BY id DESC LIMIT 1", (fingerprint,)).fetchone()
@@ -85,7 +75,7 @@ def save_global_aliases(column_map: dict, *, confirmed_by: str,
     stamp = db.now_utc()
     saved: list[int] = []
     seen: set[str] = set()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         for target in MAPPING_TARGETS:
             source = column_map.get(target)
             if source is None or not str(source).strip():
@@ -130,7 +120,7 @@ def remember_mapping(*, carrier_id: int | None, headers, column_map: dict,
 
 
 def list_global_aliases(*, conn: sqlite3.Connection | None = None) -> list[dict]:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         rows = active.execute(
             "SELECT g.*, c.name AS carrier_name, j.status AS source_job_status"
             " FROM global_column_alias g"
@@ -149,7 +139,7 @@ def list_global_aliases(*, conn: sqlite3.Connection | None = None) -> list[dict]
 
 def get_global_alias(alias_id: int, *,
                      conn: sqlite3.Connection | None = None) -> dict | None:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute("SELECT * FROM global_column_alias WHERE id=?",
                              (alias_id,)).fetchone()
     return dict(row) if row else None
@@ -162,7 +152,7 @@ def set_global_alias_active(alias_id: int, active: int | bool | None = None, *,
 
 def mark_global_alias_reviewed(alias_id: int, *, actor: str,
                                conn: sqlite3.Connection | None = None) -> bool:
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         cur = active.execute(
             "UPDATE global_column_alias SET reviewed_at=?, reviewed_by=? WHERE id=?",
             (db.now_utc(), actor, alias_id))
@@ -171,7 +161,7 @@ def mark_global_alias_reviewed(alias_id: int, *, actor: str,
 
 def global_alias_map(*, conn: sqlite3.Connection | None = None) -> dict[str, str]:
     """Active global aliases as ``{normalized_source_header: canonical_target}``."""
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         rows = active.execute(
             "SELECT source_norm, target FROM global_column_alias"
             " WHERE active=1 ORDER BY id DESC").fetchall()
@@ -258,7 +248,7 @@ def save_profile(*, carrier_id: int | None, column_map: dict, transforms: dict |
                    for canonical in MAPPING_TARGETS}
     transforms = transforms or {}
     stamp = db.now_utc()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         active.execute(
             "UPDATE header_profile SET active=0 WHERE carrier_id=? AND fingerprint=? AND active=1",
             (int(carrier_id), fingerprint))
@@ -274,14 +264,14 @@ def save_profile(*, carrier_id: int | None, column_map: dict, transforms: dict |
 
 def get_profile(profile_id: int, *,
                 conn: sqlite3.Connection | None = None) -> dict | None:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute("SELECT * FROM header_profile WHERE id=?",
                              (profile_id,)).fetchone()
     return _profile_row(row) if row else None
 
 
 def list_profiles(*, conn: sqlite3.Connection | None = None) -> list[dict]:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         rows = active.execute(
             "SELECT p.*, c.name AS carrier_name, j.status AS source_job_status"
             " FROM header_profile p LEFT JOIN carriers c ON c.id = p.carrier_id"
@@ -305,7 +295,7 @@ def save_alias(*, alias: str, trunk_id: int, carrier_id: int | None = None,
     if carrier_id is None and not domain:
         raise ValueError("an alias must be scoped to a carrier or sender domain (never global)")
     stamp = db.now_utc()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         cur = active.execute(
             "INSERT INTO trunk_alias"
             " (alias, carrier_id, sender_domain, trunk_id, confirmed_by, confirmed_at,"
@@ -316,14 +306,14 @@ def save_alias(*, alias: str, trunk_id: int, carrier_id: int | None = None,
 
 
 def get_alias(alias_id: int, *, conn: sqlite3.Connection | None = None) -> dict | None:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute("SELECT * FROM trunk_alias WHERE id=?",
                              (alias_id,)).fetchone()
     return dict(row) if row else None
 
 
 def list_aliases(*, conn: sqlite3.Connection | None = None) -> list[dict]:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         rows = active.execute(
             "SELECT a.*, t.name AS trunk_name, c.name AS carrier_name,"
             " j.status AS source_job_status FROM trunk_alias a"
@@ -352,7 +342,7 @@ def find_alias(alias: str, *, carrier_id: int | None = None,
     cleaned = normalize_alias(alias)
     if not cleaned or (carrier_id is None and not sender_domain):
         return None
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         if carrier_id is not None:
             row = active.execute(
                 "SELECT * FROM trunk_alias WHERE alias=? AND carrier_id=? AND active=1"
@@ -367,7 +357,7 @@ def find_alias(alias: str, *, carrier_id: int | None = None,
 
 def _set_active(table: str, row_id: int, active: int | bool | None,
                 conn: sqlite3.Connection | None) -> bool:
-    with _conn(conn) as connection, connection:
+    with db.session(conn) as connection, connection:
         row = connection.execute(f"SELECT active FROM {table} WHERE id=?",
                                  (row_id,)).fetchone()
         if row is None:
@@ -397,7 +387,7 @@ def _profile_row(row, *, review: bool = False) -> dict:
 
 def mark_profile_reviewed(profile_id: int, *, actor: str,
                           conn: sqlite3.Connection | None = None) -> bool:
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         cur = active.execute(
             "UPDATE header_profile SET reviewed_at=?, reviewed_by=? WHERE id=?",
             (db.now_utc(), actor, profile_id))
@@ -406,7 +396,7 @@ def mark_profile_reviewed(profile_id: int, *, actor: str,
 
 def mark_alias_reviewed(alias_id: int, *, actor: str,
                         conn: sqlite3.Connection | None = None) -> bool:
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         cur = active.execute(
             "UPDATE trunk_alias SET reviewed_at=?, reviewed_by=? WHERE id=?",
             (db.now_utc(), actor, alias_id))
@@ -415,7 +405,7 @@ def mark_alias_reviewed(alias_id: int, *, actor: str,
 
 def rows_for_job(job_id: int, *, conn: sqlite3.Connection | None = None) -> dict:
     """Active learned rows sourced from this job, for the keep/disable prompt."""
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         profiles = active.execute(
             "SELECT p.*, c.name AS carrier_name, j.status AS source_job_status"
             " FROM header_profile p LEFT JOIN carriers c ON c.id = p.carrier_id"

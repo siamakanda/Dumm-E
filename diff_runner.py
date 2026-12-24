@@ -20,6 +20,7 @@ import db
 import health
 import jobs
 import portal_health
+import prefixes
 import timing
 from portal import PortalContractError, kind_label
 
@@ -391,9 +392,10 @@ def _converted_map(paths) -> dict[str, dict[str, str]]:
         try:
             with open(path, encoding="utf-8", newline="") as handle:
                 for row in csv.DictReader(handle):
-                    prefix = str(row.get("prefix") or "").strip()
-                    if not prefix:
+                    raw_prefix = str(row.get("prefix") or "").strip()
+                    if not raw_prefix:
                         continue
+                    prefix = prefixes.split_prefix(raw_prefix)["normalized"]
                     result[prefix] = {
                         key: str(row.get(key) or "").strip()
                         for key in (*RATE_COLUMNS, *TERM_COLUMNS)}
@@ -405,9 +407,10 @@ def _converted_map(paths) -> dict[str, dict[str, str]]:
 def _active_map(rows) -> dict[str, dict]:
     result: dict[str, dict] = {}
     for row in rows or ():
-        prefix = str(row.get("prefix") or "").strip()
-        if not prefix:
+        raw_prefix = str(row.get("prefix") or "").strip()
+        if not raw_prefix:
             continue
+        prefix = prefixes.split_prefix(raw_prefix)["normalized"]
         entry = {column: ("" if row.get(column) is None else str(row.get(column)).strip())
                  for column in RATE_COLUMNS}
         entry.update({column: (None if row.get(column) is None

@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 import admin_audit
 import notify
 import web_log
-from webapp.deps import csrf_protect, render
+from webapp.deps import actor as current_actor, csrf_protect, notice_for, render, require_admin
 
 router = APIRouter()
 
@@ -28,19 +28,6 @@ _NOTICES = {
 _EMAIL_TEST_COOLDOWN_SECONDS = 2
 
 
-def _require_admin(request: Request) -> None:
-    if request.session.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Admin role required")
-
-
-def _actor(request: Request) -> str:
-    return request.session.get("user") or "operator"
-
-
-def _notice(request: Request) -> str | None:
-    return _NOTICES.get(str(request.query_params.get("notice") or ""))
-
-
 def _notifications_context() -> dict:
     return {
         "notifications": notify.queue_summary(),
@@ -59,7 +46,7 @@ def _render_notifications(request: Request, *, status_code: int = 200,
                           email_edit_id: int | None = None,
                           email_edit_values: dict | None = None) -> HTMLResponse:
     context = _notifications_context()
-    notice = _notice(request)
+    notice = notice_for(request, _NOTICES)
     if notice:
         context["notice"] = notice
     if email_errors:
@@ -73,15 +60,15 @@ def _render_notifications(request: Request, *, status_code: int = 200,
 
 
 @router.get(_BASE, response_class=HTMLResponse,
-            dependencies=[Depends(_require_admin)])
+            dependencies=[Depends(require_admin)])
 def notifications_page(request: Request) -> HTMLResponse:
     return _render_notifications(request)
 
 
 @router.post(f"{_BASE}/manage", response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def email_manage(request: Request) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     try:
         imported = notify.start_managing_email_recipients()
     except Exception as exc:  # noqa: BLE001 - show the validation/config error in the card
@@ -94,10 +81,10 @@ def email_manage(request: Request) -> HTMLResponse:
 
 
 @router.post(f"{_BASE}/recipients", response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def email_recipient_add(request: Request, email: str = Form(""),
                         name: str = Form("")) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     values = {"email": str(email or "").strip(), "name": str(name or "").strip()}
     try:
         created = notify.add_email_recipient(values["email"], values["name"])
@@ -113,10 +100,10 @@ def email_recipient_add(request: Request, email: str = Form(""),
 
 
 @router.post(f"{_BASE}/recipients/{{recipient_id}}", response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def email_recipient_update(request: Request, recipient_id: int,
                            email: str = Form(""), name: str = Form("")) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     values = {"email": str(email or "").strip(), "name": str(name or "").strip()}
     try:
         updated = notify.update_email_recipient(recipient_id, values["email"], values["name"])
@@ -134,9 +121,9 @@ def email_recipient_update(request: Request, recipient_id: int,
 
 
 @router.post(f"{_BASE}/recipients/{{recipient_id}}/toggle",
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def email_recipient_toggle(request: Request, recipient_id: int) -> RedirectResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     try:
         updated = notify.toggle_email_recipient(recipient_id)
     except LookupError as exc:
@@ -152,10 +139,10 @@ def email_recipient_toggle(request: Request, recipient_id: int) -> RedirectRespo
 
 @router.post(f"{_BASE}/recipients/{{recipient_id}}/delete",
              response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def email_recipient_delete(request: Request, recipient_id: int,
                            confirm: str = Form("")) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     if str(confirm or "").strip().lower() not in ("1", "on", "true", "yes"):
         return _render_notifications(
             request, status_code=400,
@@ -173,10 +160,10 @@ def email_recipient_delete(request: Request, recipient_id: int,
 
 
 @router.post(f"{_BASE}/options", response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def email_options_save(request: Request, email_from: str = Form(""),
                        email_subject_prefix: str = Form("")) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     try:
         saved = notify.save_email_options(email_from=email_from,
                                           subject_prefix=email_subject_prefix)
@@ -191,9 +178,9 @@ def email_options_save(request: Request, email_from: str = Form(""),
 
 
 @router.post(f"{_BASE}/test", response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def email_test_send(request: Request) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     settings = notify.email_settings_summary()
     if not settings["email_channel"]:
         return _render_notifications(
@@ -227,9 +214,9 @@ def email_test_send(request: Request) -> HTMLResponse:
 
 
 @router.post(f"{_BASE}/events", response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 async def email_events_save(request: Request) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     form = await request.form()
     enabled = {}
     for key, _label in notify.email_event_groups():
@@ -246,9 +233,9 @@ async def email_events_save(request: Request) -> HTMLResponse:
 
 
 @router.post(f"{_BASE}/retry-failed", response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def email_retry_failed(request: Request, notification_id: str = Form("")) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     ids = [int(notification_id)] if str(notification_id).strip().isdigit() else []
     count = notify.retry_failed_notifications(ids=ids or None)
     admin_audit.emit("email_notifications_retried", actor=actor, target_type="settings",

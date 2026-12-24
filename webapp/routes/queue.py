@@ -11,7 +11,7 @@ import assignments
 import directory
 import domain
 import jobs
-from webapp.deps import render
+from webapp.deps import parse_page, render
 
 router = APIRouter()
 PAGE_SIZE = 100
@@ -23,11 +23,6 @@ def _filters(request: Request):
     trunk_id = int(trunk_raw) if trunk_raw.isdigit() else None
     q = request.query_params.get("q", "").strip()
     return statuses, trunk_id, q
-
-
-def _parse_page(request: Request) -> int:
-    raw = request.query_params.get("page", "1")
-    return int(raw) if raw.isdigit() and int(raw) > 0 else 1
 
 
 def _parse_sort(request: Request) -> str:
@@ -82,7 +77,7 @@ def _context(request: Request) -> dict:
     statuses, trunk_id, q = _filters(request)
     archived = str(request.query_params.get("archived", "")).strip().lower() in (
         "1", "on", "true", "yes")
-    page = _parse_page(request)
+    page = parse_page(request.query_params)
     sort = _parse_sort(request)
     rows, total = jobs.queue_jobs(statuses=statuses, trunk_id=trunk_id, q=q,
                                   page=page, page_size=PAGE_SIZE, sort=sort,

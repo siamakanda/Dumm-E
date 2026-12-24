@@ -9,7 +9,6 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import (HTMLResponse, RedirectResponse)
 
 import admin_audit
-import approvals
 import assignments
 import commands
 import config
@@ -21,13 +20,18 @@ import learning
 import notify
 import uploads
 from domain import parse_billing_cycle
+from webapp.approval_plan import plan_approval
+from webapp.schedule_plan import plan_immediate_activation, plan_scheduled_activation
+from webapp.understood_plan import merge_extracted_fields, parse_understood_submission
 from webapp.deps import csrf_protect, render
+from webapp.discard_plan import plan_discard
 
 from webapp.routes.job_context import (
-    _extracted, _is_reprocess_needed, _job_or_404,
-    _job_redirect, _mapping_context, _parse_mapping, _parse_schedule, _render_review,
-    _render_rollback_page, _render_schedule_page, _render_understood, _source_preview, EDITABLE_STATUSES,
+    EDITABLE_STATUSES, _job_redirect, _render_delete_page, _render_review,
+    _render_rollback_page, _render_schedule_page, _render_understood,
 )
+from webapp.routes.job_mapping import _mapping_context, _parse_mapping, _source_preview
+from webapp.routes.job_status import _extracted, _is_reprocess_needed, _job_or_404
 
 router = APIRouter()
 
@@ -53,77 +57,28 @@ def job_understood_save(
             raise HTTPException(
                 status_code=409,
                 detail=f"job is {job['status']} and can no longer be edited")
-        errors: list[str] = []
         chosen_trunk = None
         if str(trunk_id).isdigit():
             chosen_trunk = directory.get_trunk(int(trunk_id), conn=conn)
-        if chosen_trunk is None:
-            errors.append("Choose a trunk from the list.")
-        new_trunk_id = int(trunk_id) if chosen_trunk else job["trunk_id"]
-        date_value = job["effective_date"]
-        date_text = str(effective_date).strip()
-        if date_text:
-            try:
-                date_value = dates.to_iso(date_text)
-            except ValueError:
-                errors.append("effective date must be a valid date (e.g. 2026-11-14)")
-        else:
-            date_value = None
-        cycle_value = job["billing_cycle"]
-        cycle_text = str(billing_cycle).strip()
-        if cycle_text:
-            try:
-                parse_billing_cycle(cycle_text)
-                cycle_value = cycle_text
-            except ValueError:
-                errors.append("billing cycle must look like 12/6")
-        confirmed = 1 if str(confirm_billing_cycle).strip().lower() in (
-            "1", "on", "true", "yes") else 0
-        merge_flag = 1 if str(merge_files).strip().lower() in (
-            "1", "on", "true", "yes") else 0
-        if errors:
+        submission = parse_understood_submission(
+            job, chosen_trunk, trunk_id=trunk_id, effective_date=effective_date,
+            billing_cycle=billing_cycle,
+            confirm_billing_cycle=confirm_billing_cycle, merge_files=merge_files)
+        if submission["errors"]:
             return _render_understood(
-                request, job_id, errors=errors, status_code=400,
-                values={"trunk_id": trunk_id, "effective_date": effective_date,
-                        "billing_cycle": billing_cycle,
-                        "confirm_billing_cycle": confirmed,
-                        "merge_files": merge_flag})
-
+                request, job_id, errors=submission["errors"], status_code=400,
+                values=submission["values"])
+        new_trunk_id = submission["new_trunk_id"]
+        date_value = submission["date_value"]
+        cycle_value = submission["cycle_value"]
+        confirmed = submission["confirmed"]
+        merge_flag = submission["merge_flag"]
         trunk_name = chosen_trunk["name"] if chosen_trunk else ""
         carrier_name = chosen_trunk.get("carrier_name") if chosen_trunk else None
-        extracted = _extracted(job)
-        if not extracted:
-            extracted = [
-                {"field": "carrier", "value": carrier_name or "", "source": "trunk_default",
-                 "confidence": 0.9 if carrier_name else 0.0},
-                {"field": "trunk", "value": trunk_name, "source": "operator",
-                 "confidence": 1.0},
-            ]
-        fields_seen = set()
-        for record in extracted:
-            field = record.get("field")
-            fields_seen.add(field)
-            if field == "trunk":
-                record.update(value=trunk_name, source="operator", confidence=1.0)
-            elif field == "carrier" and carrier_name:
-                record.update(value=carrier_name, source="trunk_default", confidence=0.9)
-            elif field == "effective_date":
-                record.update(value=date_value or "",
-                              source="operator" if date_value else "missing",
-                              confidence=1.0 if date_value else 0.0)
-            elif field == "billing_cycle":
-                record.update(value=cycle_value or "",
-                              source="operator" if cycle_text else "missing",
-                              confidence=1.0 if cycle_value else 0.0)
-        if "effective_date" not in fields_seen:
-            extracted.append({"field": "effective_date", "value": date_value or "",
-                              "source": "operator" if date_value else "missing",
-                              "confidence": 1.0 if date_value else 0.0})
-        if "billing_cycle" not in fields_seen:
-            extracted.append({"field": "billing_cycle", "value": cycle_value or "",
-                              "source": "operator" if cycle_text else "missing",
-                              "confidence": 1.0 if cycle_value else 0.0})
-
+        extracted = merge_extracted_fields(
+            _extracted(job), trunk_name=trunk_name, carrier_name=carrier_name,
+            date_value=date_value, cycle_value=cycle_value,
+            cycle_text=submission["cycle_text"])
         updated = jobs.update_job_fields(
             job_id, conn=conn, trunk_id=new_trunk_id, effective_date=date_value,
             effective_date_source=("operator" if date_value else None),
@@ -198,42 +153,26 @@ def job_discard(request: Request, job_id: int,
     try:
         job = _job_or_404(job_id, conn)
         status = job["status"]
-        is_discard = status in jobs.DISCARDABLE_STATUSES
-        if status not in jobs.DELETABLE_STATUSES and not is_discard:
-            raise HTTPException(
-                status_code=409,
-                detail=(f"task is {status} and cannot be deleted - cancel/rollback or "
-                        "finish it first; the switch deck is never deleted from here"))
         existing_discard = [
             row for row in commands.list_all()
             if row["kind"] == "discard_task" and row.get("job_id") == job_id
             and row["status"] in (commands.PENDING, commands.RUNNING)]
-        if is_discard and existing_discard:
-            confirmed = str(confirm_discard or "").strip().lower() in (
-                "1", "on", "true", "yes")
-            if not confirmed:
-                return _render_understood(
-                    request, job_id,
-                    errors=["Tick the confirmation box to discard this task."],
-                    status_code=400)
-            return _job_redirect(job_id, suffix="/activate", notice="discard_requested")
         progress = jobs.get_job_progress(job_id, conn=conn) or {}
         diff_progress = jobs.get_diff_progress(job_id, conn=conn) or {}
-        active_commands = [row for row in commands.active_for_job(job_id, conn=conn)]
-        if (progress.get("state") in ("queued", "running")
-                or diff_progress.get("state") in ("queued", "running")
-                or active_commands):
-            raise HTTPException(
-                status_code=409,
-                detail="task has work queued or running - wait for it to finish before deleting")
-        confirmed = str(confirm_discard or "").strip().lower() in (
-            "1", "on", "true", "yes")
-        if not confirmed:
-            return _render_understood(
-                request, job_id,
-                errors=[("Tick the confirmation box to discard this task." if is_discard
-                         else "Tick the confirmation box to delete this task.")],
-                status_code=400)
+        active_commands = list(commands.active_for_job(job_id, conn=conn))
+        decision = plan_discard(
+            job, existing_discard=bool(existing_discard), progress=progress,
+            diff_progress=diff_progress, active_commands=active_commands,
+            confirm_discard=confirm_discard)
+        if decision["http_error"]:
+            raise HTTPException(status_code=decision["http_error"][0],
+                                detail=decision["http_error"][1])
+        if decision["render_errors"]:
+            return _render_delete_page(
+                request, job_id, errors=decision["render_errors"], status_code=400)
+        if decision["action"] == "already_requested":
+            return _job_redirect(job_id, suffix="/activate", notice="discard_requested")
+        is_discard = decision["is_discard"]
         if is_discard:
             running = [row for row in assignments.list_all()
                        if row.get("job_id") == job_id
@@ -342,7 +281,6 @@ def job_file_remove(request: Request, job_id: int, file_id: int) -> HTMLResponse
 @router.post("/jobs/{job_id}/approve", response_class=HTMLResponse,
              dependencies=[Depends(csrf_protect)])
 async def job_approve(request: Request, job_id: int,
-                      deck_type: str = Form(""),
                       activation: str = Form(""),
                       activate_date: str = Form(""),
                       activate_time: str = Form(""),
@@ -362,98 +300,32 @@ async def job_approve(request: Request, job_id: int,
         diff_progress = jobs.get_diff_progress(job_id, conn=conn)
         trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
                  if job.get("trunk_id") is not None else None)
-        deck_name = approvals.deck_name_for(job, trunk)
-        reprocess_needed = _is_reprocess_needed(job, files)
-        errors = approvals.checklist(
+        trunk_assignments = (
+            [row for row in assignments.list_all()
+             if row.get("trunk_id") == job.get("trunk_id")]
+            if job.get("trunk_id") is not None else [])
+        plan = plan_approval(
             job, findings, diff_summary, trunk=trunk, diff_progress=diff_progress,
-            reprocess_needed=reprocess_needed)
-        choice = str(deck_type or "").strip()
-        if choice not in ("full", "delta"):
-            errors.insert(0, "Choose a deck type (full replacement or delta).")
-        warnings = [f for f in findings if f["severity"] == "warn"]
-        acknowledged = [
-            int(f["id"]) for f in warnings
-            if str(form.get(f"ack_{f['id']}") or "").strip().lower()
-            in ("1", "on", "true", "yes")
-        ]
-        missing = [f for f in warnings if int(f["id"]) not in acknowledged]
-        if missing:
-            errors.append(
-                f"Acknowledge all {len(warnings)} warning(s) before approving "
-                f"({len(missing)} remaining).")
-        delta_warning = approvals.delta_full_warning(diff_summary)
-        delta_ack = str(form.get("ack_delta_full") or "").strip().lower() in (
-            "1", "on", "true", "yes")
-        if delta_warning and not delta_ack:
-            errors.append("Acknowledge the Full-vs-Delta warning before approving.")
-        raw_mode = str(activation or "").strip().lower()
-        if raw_mode in ("immediate", "now", "activate_now", "activate_immediately"):
-            activation_mode = "immediate"
-        elif raw_mode == "scheduled":
-            activation_mode = "scheduled"
-        elif raw_mode in ("later", "publish_only", ""):
-            activation_mode = "later"
-        else:
-            activation_mode = "later"
-            errors.append("Choose when the deck should activate (schedule, later or immediately).")
-        replace = str(replace_existing or "").strip().lower() in ("1", "on", "true", "yes")
-        planned_run_at = None
-        now_moment = dt.datetime.now(dt.timezone.utc)
-        if activation_mode == "immediate" and job.get("trunk_id") is not None:
-            busy = [
-                row for row in assignments.list_all()
-                if row.get("trunk_id") == int(job["trunk_id"])
-                and row.get("status") in (assignments.PENDING, assignments.RUNNING)
-            ]
-            if busy:
-                first = busy[0]
-                errors.append(
-                    "Cannot activate immediately: another activation is already "
-                    f"scheduled/running on this trunk ({first.get('deck_name') or 'deck'} "
-                    f"at {first.get('run_at')}). Cancel or replace it first.")
-        elif activation_mode == "scheduled":
-            try:
-                moment = _parse_schedule(activate_date, activate_time)
-            except ValueError as exc:
-                errors.append(str(exc))
-            else:
-                if moment < now_moment + dt.timedelta(minutes=2):
-                    errors.append(
-                        "activation time must be at least 2 minutes in the future (UTC)")
-                elif job.get("trunk_id") is not None:
-                    planned_run_at = moment.strftime(config.UTC_FORMAT)
-                    busy = [
-                        row for row in assignments.list_all()
-                        if row.get("trunk_id") == int(job["trunk_id"])
-                        and row.get("status") in (assignments.PENDING, assignments.RUNNING)
-                    ]
-                    running = [row for row in busy
-                               if row.get("status") == assignments.RUNNING]
-                    pending = [row for row in busy
-                               if row.get("status") == assignments.PENDING]
-                    if running:
-                        first = running[0]
-                        errors.append(
-                            "Cannot schedule activation: an activation is already running on "
-                            f"this trunk ({first.get('deck_name') or 'deck'}).")
-                        planned_run_at = None
-                    elif pending and not replace:
-                        first = pending[0]
-                        errors.append(
-                            "Another activation is already scheduled on this trunk "
-                            f"({first.get('deck_name') or 'deck'} at {first.get('run_at')}). "
-                            "Tick Replace existing schedule to replace it.")
-                        planned_run_at = None
-        if errors:
+            files=files, form=form, activation=activation,
+            activate_date=activate_date, activate_time=activate_time,
+            replace_existing=replace_existing, trunk_assignments=trunk_assignments,
+            now_moment=dt.datetime.now(dt.timezone.utc))
+        activation_mode = plan["activation_mode"]
+        acknowledged = plan["acknowledged"]
+        replace = plan["replace"]
+        planned_run_at = plan["planned_run_at"]
+        deck_name = plan["deck_name"]
+        delta_warning = plan["delta_warning"]
+        if plan["errors"]:
             return _render_review(
-                request, job_id, errors=errors, status_code=400,
-                values={"deck_type": choice, "acknowledged": acknowledged,
-                        "delta_ack": delta_ack, "activation_mode": activation_mode,
+                request, job_id, errors=plan["errors"], status_code=400,
+                values={"acknowledged": acknowledged,
+                        "delta_ack": plan["delta_ack"], "activation_mode": activation_mode,
                         "activate_date": activate_date, "activate_time": activate_time,
                         "replace_existing": replace})
         now = db.now_utc()
         jobs.update_job_fields(
-            job_id, conn=conn, deck_type=choice, requested_deck_name=deck_name,
+            job_id, conn=conn, deck_type="full", requested_deck_name=deck_name,
             approved_by=user, approved_at=now,
             activate_now=1 if activation_mode == "immediate" else 0,
             planned_run_at=planned_run_at, activation_mode=activation_mode,
@@ -466,12 +338,12 @@ async def job_approve(request: Request, job_id: int,
             "replace_existing": replace,
         }
         jobs.transition(job_id, "approved", action="approved", actor=user,
-                        details={"deck_type": choice, "deck_name": deck_name,
+                        details={"deck_type": "full", "deck_name": deck_name,
                                  "activation": activation_mode,
                                  "planned_run_at": planned_run_at,
                                  "activation_details": activation_details,
                                  "warnings_acknowledged": acknowledged,
-                                 "delta_acknowledged": bool(delta_warning)},
+                                 "delta_acknowledged": delta_warning},
                         conn=conn)
     finally:
         conn.close()
@@ -593,28 +465,21 @@ def job_schedule(request: Request, job_id: int, activate_date: str = Form(""),
         if job.get("switch_deck_id") is None or trunk is None:
             raise HTTPException(status_code=409,
                                 detail="job has no uploaded deck/trunk to schedule")
-        replace = str(replace_existing).strip().lower() in ("1", "on", "true", "yes")
-        schedule_values = {"activate_date": activate_date, "activate_time": activate_time,
-                           "replace_existing": replace}
-        try:
-            moment = _parse_schedule(activate_date, activate_time)
-        except ValueError as exc:
-            return _render_schedule_page(request, job_id, errors=[str(exc)],
-                                         status_code=400, values=schedule_values)
         now_moment = dt.datetime.now(dt.timezone.utc)
-        if moment < now_moment + dt.timedelta(minutes=2):
+        plan = plan_scheduled_activation(
+            job, trunk, activate_date=activate_date, activate_time=activate_time,
+            replace_existing=replace_existing, now_moment=now_moment)
+        schedule_values = plan["values"]
+        if plan["errors"]:
             return _render_schedule_page(
-                request, job_id,
-                errors=["activation time must be at least 2 minutes in the future (UTC)"],
-                status_code=400, values=schedule_values)
-        run_at = moment.strftime(config.UTC_FORMAT)
-        deck_name = (job.get("requested_deck_name")
-                     or approvals.deck_name_for(job, trunk) or "")
+                request, job_id, errors=plan["errors"], status_code=400,
+                values=schedule_values)
+        run_at = plan["run_at"]
         try:
             assignment_id, cancelled = assignments.schedule_job(
                 job_id=job_id, deck_id=int(job["switch_deck_id"]),
-                deck_name=deck_name, trunk_id=int(trunk["id"]),
-                trunk_name=trunk["name"], run_at=run_at, replace=replace,
+                deck_name=plan["deck_name"], trunk_id=int(trunk["id"]),
+                trunk_name=trunk["name"], run_at=run_at, replace=plan["replace"],
                 now=now_moment.strftime(config.UTC_FORMAT))
         except ValueError as exc:
             return _render_schedule_page(request, job_id, errors=[str(exc)],
@@ -642,7 +507,8 @@ def job_schedule(request: Request, job_id: int, activate_date: str = Form(""),
                            from_status="scheduled", to_status="scheduled", conn=conn)
     finally:
         conn.close()
-    notice = "activation_rescheduled" if activation_failed else "scheduled"
+    notice = ("activation_rescheduled"
+              if activation_failed or job["status"] == "scheduled" else "scheduled")
     return _job_redirect(job_id, suffix="/activate", notice=notice)
 
 
@@ -652,7 +518,6 @@ def job_activate_now(request: Request, job_id: int,
                      replace_existing: str = Form("")) -> HTMLResponse:
     """Queue activation immediately for an uploaded, verified deck."""
     user = request.session.get("user") or "operator"
-    replace = str(replace_existing or "").strip().lower() in ("1", "on", "true", "yes")
     conn = db.connect()
     try:
         job = _job_or_404(job_id, conn)
@@ -665,20 +530,20 @@ def job_activate_now(request: Request, job_id: int,
         if job.get("switch_deck_id") is None or trunk is None:
             raise HTTPException(status_code=409,
                                 detail="job has no uploaded deck/trunk to activate")
-        now_moment = dt.datetime.now(dt.timezone.utc)
-        run_at = now_moment.strftime(config.UTC_FORMAT)
-        deck_name = (job.get("requested_deck_name")
-                     or approvals.deck_name_for(job, trunk) or "")
+        plan = plan_immediate_activation(
+            job, trunk, replace_existing=replace_existing,
+            now_moment=dt.datetime.now(dt.timezone.utc))
+        run_at = plan["run_at"]
         try:
             assignment_id, cancelled = assignments.schedule_job(
                 job_id=job_id, deck_id=int(job["switch_deck_id"]),
-                deck_name=deck_name, trunk_id=int(trunk["id"]),
-                trunk_name=trunk["name"], run_at=run_at, replace=replace,
+                deck_name=plan["deck_name"], trunk_id=int(trunk["id"]),
+                trunk_name=trunk["name"], run_at=run_at, replace=plan["replace"],
                 now=run_at)
         except ValueError as exc:
             return _render_schedule_page(
                 request, job_id, errors=[str(exc)], status_code=400,
-                values={"replace_existing": replace})
+                values=plan["values"])
         for row in cancelled:
             old_job_id = row.get("job_id")
             if old_job_id and int(old_job_id) != job_id:

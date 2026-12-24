@@ -1,46 +1,15 @@
 """Login/logout routes (single operator, CSRF-protected, throttled)."""
 from __future__ import annotations
 
-import ipaddress
-
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 import web_log
 from webapp import security
+from webapp.net import client_ip
 from webapp.deps import csrf_protect, render
 
 router = APIRouter()
-
-
-def _valid_ip(value: str) -> str | None:
-    text = str(value or "").strip()
-    if not text:
-        return None
-    try:
-        return str(ipaddress.ip_address(text))
-    except ValueError:
-        return None
-
-
-def _client_ip(request: Request) -> str:
-    """The peer address the proxy saw, not an attacker-supplied forwarded entry.
-
-    nginx overwrites ``X-Real-IP`` with ``$remote_addr`` and *appends* the peer to any client
-    ``X-Forwarded-For`` header. So the left-most forwarded entry is client-controlled (rotating
-    it would reset the login throttle); prefer ``X-Real-IP`` and then the right-most forwarded
-    entry, which is the address the closest proxy actually saw.
-    """
-    real = _valid_ip(request.headers.get("x-real-ip", ""))
-    if real:
-        return real
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        for entry in reversed(forwarded.split(",")):
-            candidate = _valid_ip(entry)
-            if candidate:
-                return candidate
-    return request.client.host if request.client else "unknown"
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -54,7 +23,7 @@ def login_form(request: Request) -> HTMLResponse:
              dependencies=[Depends(csrf_protect)])
 async def login_submit(request: Request, username: str = Form(""),
                        password: str = Form("")) -> HTMLResponse:
-    ip = _client_ip(request)
+    ip = client_ip(request)
     attempted = str(username or "").strip()[:64] or None
     if security.login_throttle.is_blocked(ip):
         web_log.emit_request("login_throttled", request, level="warn", status=429,

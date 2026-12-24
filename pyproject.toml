@@ -7,5 +7,54 @@ target-version = "py311"
 
 [tool.ruff.lint]
 # Breakage (syntax errors, undefined names) plus the whole Pyflakes set (F): unused imports,
-# unused variables and f-string mistakes. Kept narrow so existing style is not churned.
-select = ["E9", "F"]
+# unused variables and f-string mistakes, plus the bugbear correctness checks.
+select = ["E9", "F", "B", "C901"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+follow_imports = "silent"
+files = [
+    "jsonl_log.py",
+    "webapp/net.py",
+    "webapp/deps.py",
+    "webapp/approval_plan.py",
+    "webapp/schedule_plan.py",
+    "webapp/understood_plan.py",
+    "webapp/upload_plan.py",
+    "webapp/discard_plan.py",
+    "webapp/routes/job_status.py",
+    "webapp/routes/job_diff_view.py",
+    "webapp/routes/job_mapping.py",
+]
+
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+# Legacy hotspots flagged when C901 was introduced; kept as-is to avoid churn, new code is checked.
+"daemon.py" = ["C901"]
+"db.py" = ["C901"]
+"deck_retention.py" = ["C901"]
+"diff_runner.py" = ["C901"]
+"dumm_e.py" = ["C901"]
+"job_publisher.py" = ["C901"]
+"portal.py" = ["C901"]
+"portal_contract.py" = ["C901"]
+"portal_health.py" = ["C901"]
+"prompting.py" = ["C901"]
+"retention.py" = ["C901"]
+"self_test.py" = ["C901"]
+"worker.py" = ["C901"]
+"webapp/approval_plan.py" = ["C901"]
+"webapp/routes/audit.py" = ["C901"]
+"webapp/routes/job_pages.py" = ["C901"]
+"webapp/routes/schedule.py" = ["C901"]

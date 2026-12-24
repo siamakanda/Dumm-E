@@ -11,11 +11,14 @@ def test_deploy_script_restarts_services_and_checks_health():
     script = (ROOT / "deploy.sh").read_text(encoding="utf-8")
 
     assert "systemctl restart dumm-e-web.service dumm-e-worker.service" in script
-    assert "--install-units" in script and "--pull" in script and "--test" in script
+    assert ("--install-units" in script and "--pull" in script
+            and "--test" in script and "--status" in script)
     assert "git reset --hard" in script and "flock" in script
     assert "db.connect()" in script and "systemctl is-active --quiet dumm-e-worker.service" in script
     assert "http://127.0.0.1:8000/healthz" in script
     assert "dumm_e.py --status" in script
+    assert "--backup-db" in script and "requirements.lock" in script
+    assert "runuser" in script and "--untracked-files=no" in script
 
 
 def test_service_templates_use_the_production_checkout_path():

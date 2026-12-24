@@ -2,22 +2,12 @@
 from __future__ import annotations
 
 import sqlite3
-from contextlib import contextmanager
 
 import config
 import db
 from domain import parse_billing_cycle
 
 
-@contextmanager
-def _conn(conn: sqlite3.Connection | None):
-    owned = conn is None
-    active = conn or db.connect()
-    try:
-        yield active
-    finally:
-        if owned:
-            active.close()
 
 
 def _normalise_cycle(value) -> str | None:
@@ -130,7 +120,7 @@ def sync_trunks(portal, *, conn: sqlite3.Connection | None = None,
     stamp = now or db.now_utc()
     carriers = portal.list_carriers()
     trunks = portal.list_trunks()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         mappings: dict[str, int] = {}
         for carrier in carriers:
             switch_id = carrier.get("id")
@@ -183,13 +173,13 @@ def sync_trunks(portal, *, conn: sqlite3.Connection | None = None,
 
 
 def list_carriers(*, conn: sqlite3.Connection | None = None) -> list[dict]:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         rows = active.execute("SELECT * FROM carriers ORDER BY name, id").fetchall()
         return [dict(row) for row in rows]
 
 
 def list_trunks(*, conn: sqlite3.Connection | None = None) -> list[dict]:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         rows = active.execute(
             "SELECT t.*, c.name AS carrier_name FROM trunks t"
             " LEFT JOIN carriers c ON c.id = t.carrier_id"
@@ -198,7 +188,7 @@ def list_trunks(*, conn: sqlite3.Connection | None = None) -> list[dict]:
 
 
 def get_trunk(trunk_id: int, *, conn: sqlite3.Connection | None = None) -> dict | None:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute(
             "SELECT t.*, c.name AS carrier_name FROM trunks t"
             " LEFT JOIN carriers c ON c.id = t.carrier_id"
@@ -211,7 +201,7 @@ def record_active_deck(trunk_id: int, deck_id, *, portal=None,
                        now: str | None = None) -> dict | None:
     """Update a trunk's cached active deck and cycle after a Dumm-E trunk change."""
     stamp = now or db.now_utc()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         row = active.execute(
             "SELECT default_billing_cycle, default_billing_cycle_source"
             " FROM trunks WHERE id=?", (int(trunk_id),)).fetchone()
@@ -236,7 +226,7 @@ def record_active_deck(trunk_id: int, deck_id, *, portal=None,
 def repair_trunk_billing_cycles(*, conn: sqlite3.Connection | None = None) -> dict:
     """Repair legacy 6/6 portal defaults using confirmed Dumm-E job history."""
     updated: list[int] = []
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         rows = active.execute(
             "SELECT id, active_deck_id, default_billing_cycle,"
             " default_billing_cycle_source FROM trunks ORDER BY id").fetchall()

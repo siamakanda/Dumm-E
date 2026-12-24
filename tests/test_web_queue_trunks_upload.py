@@ -356,7 +356,7 @@ def test_upload_page_prefills_billing_cycle_and_trunk_hint(client):
     js = pathlib.Path(config.ROOT / "webapp/static/app.js").read_text(encoding="utf-8")
     assert "dateFromFilename" in js and "billingCycle" in js
     assert "effective_date_source" in js
-    assert "From Active Deck" in js and "From Trunk History" in js
+    assert "From Current Deck" in js and "From Trunk History" in js
     assert "-second increments." in js
 
 

@@ -312,8 +312,8 @@ class Portal:
         if last_error is not None:
             # Carry request context so live-operation health can name the endpoint.
             try:
-                setattr(last_error, "method", method.upper())
-                setattr(last_error, "path", path.lstrip("/"))
+                last_error.method = method.upper()
+                last_error.path = path.lstrip("/")
             except Exception:  # noqa: BLE001 - context enrichment is best-effort
                 pass
             raise last_error

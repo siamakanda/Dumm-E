@@ -4,44 +4,160 @@
          {% if polling %}hx-get="/jobs/{{ job.id }}/partial/status?page_status={{ job.status }}&amp;tab={{ active_tab }}{% if diff_progress %}&amp;diff_state={{ diff_progress.state }}{% endif %}{% if diff_pending %}&amp;diff_pending=1{% endif %}{% if discard_pending %}&amp;discard=1{% endif %}"
          hx-trigger="every 5s [canPoll()]" hx-swap="outerHTML"{% endif %}
          aria-live="polite">
-  <h2>Progress Status</h2>
-  {% if job.status == 'approved' %}
-    <p role="status" class="muted">
-      Publishing deck to the switch{% if job.activation_mode == 'scheduled' and job.planned_run_at %}
-      &mdash; activation scheduled for <span class="mono">{{ job.planned_run_at }}</span> UTC once verified{% elif job.activate_now %}
-      &mdash; activating immediately once verified{% endif %}. This page updates automatically.
-    </p>
-    <progress aria-label="Publishing deck"></progress>
-  {% endif %}
   {% if job.status == 'scheduled' %}
-    <p role="status" class="muted">
-      Activation is scheduled &mdash; waiting for the worker to switch the trunk. This page updates automatically.
-    </p>
-    <progress aria-label="Waiting for scheduled activation"></progress>
+    <div class="status-hero">
+      <div class="status-hero-icon" aria-hidden="true">▦</div>
+      <div class="status-hero-main">
+        <div class="status-hero-head">
+          <div>
+            <div class="eyebrow">Progress Status</div>
+            <h2>Activation scheduled</h2>
+          </div>
+          <div class="status-hero-badges">
+            <span class="pill ok">Scheduled</span>
+            {% if polling %}<span class="status-live"><span class="dot-spin" aria-hidden="true"></span>Auto-updating</span>{% endif %}
+          </div>
+        </div>
+        <p role="status" class="status-hero-copy">
+          Activation is scheduled &mdash; waiting for the worker to switch {{ trunk.name if trunk else "the trunk" }}. This page updates automatically.
+        </p>
+        {% if job_assignment and job_assignment.run_at %}
+          <div class="status-facts">
+            <div class="status-fact">
+              <span class="diagnostic-label">Run at</span>
+              <span class="mono">{{ job_assignment.run_at }} <span class="local-time-hint" data-local-utc="{{ job_assignment.run_at }}"></span></span>
+            </div>
+            {% if job_assignment_relative %}
+              <div class="status-fact">
+                <span class="diagnostic-label">Countdown</span>
+                <strong>{{ job_assignment_relative }}</strong>
+              </div>
+            {% endif %}
+          </div>
+        {% endif %}
+        <progress class="status-progress" aria-label="Waiting for scheduled activation"></progress>
+      </div>
+    </div>
+  {% elif job.status == 'approved' %}
+    <div class="status-hero">
+      <div class="status-hero-icon busy" aria-hidden="true"><span>↻</span></div>
+      <div class="status-hero-main">
+        <div class="status-hero-head">
+          <div>
+            <div class="eyebrow">Progress Status</div>
+            <h2>Publishing deck</h2>
+          </div>
+          <div class="status-hero-badges">
+            <span class="pill activity-busy"><span class="dot-spin" aria-hidden="true"></span>Publishing</span>
+            {% if polling %}<span class="status-live"><span class="dot-spin" aria-hidden="true"></span>Auto-updating</span>{% endif %}
+          </div>
+        </div>
+        <p role="status" class="status-hero-copy">
+          Publishing deck to the switch{% if job.activation_mode == 'scheduled' and job.planned_run_at %}
+          &mdash; activation scheduled for <span class="mono">{{ job.planned_run_at }}</span> UTC once verified{% elif job.activate_now %}
+          &mdash; activating immediately once verified{% endif %}. This page updates automatically.
+        </p>
+        <progress class="status-progress" aria-label="Publishing deck"></progress>
+      </div>
+    </div>
   {% endif %}
   {% if conversion_pending %}
-    <p role="status" class="muted">
-      Converting deck{% if job_progress and job_progress.total %}: file
-      {{ job_progress.position or 0 }} of {{ job_progress.total }}{% if job_progress.stage %} ({{ job_progress.stage }}){% endif %}{% endif %}
-      &mdash; this page updates automatically; no need to resubmit.
-    </p>
-    {% if job_progress and job_progress.total %}
-      <progress max="{{ job_progress.total }}" value="{{ job_progress.position or 0 }}"
-                aria-label="Deck conversion progress"></progress>
-    {% else %}
-      <progress aria-label="Deck conversion in progress"></progress>
-    {% endif %}
+    <div class="status-hero">
+      <div class="status-hero-icon busy" aria-hidden="true"><span>↻</span></div>
+      <div class="status-hero-main">
+        <div class="status-hero-head">
+          <div>
+            <div class="eyebrow">Progress Status</div>
+            <h2>Converting deck</h2>
+          </div>
+          <div class="status-hero-badges">
+            <span class="pill activity-busy"><span class="dot-spin" aria-hidden="true"></span>Converting</span>
+            {% if polling %}<span class="status-live"><span class="dot-spin" aria-hidden="true"></span>Auto-updating</span>{% endif %}
+          </div>
+        </div>
+        <p role="status" class="status-hero-copy">
+          Converting deck{% if job_progress and job_progress.total %}: file
+          {{ job_progress.position or 0 }} of {{ job_progress.total }}{% if job_progress.stage %} ({{ job_progress.stage }}){% endif %}{% endif %}
+          &mdash; this page updates automatically; no need to resubmit.
+        </p>
+        {% if job_progress and job_progress.total %}
+          <progress class="status-progress" max="{{ job_progress.total }}" value="{{ job_progress.position or 0 }}"
+                    aria-label="Deck conversion progress"></progress>
+        {% else %}
+          <progress class="status-progress" aria-label="Deck conversion in progress"></progress>
+        {% endif %}
+      </div>
+    </div>
   {% endif %}
   {% if diff_pending %}
-    <p role="status" class="muted">
-      Rate diff computing{% if diff_progress and diff_progress.rows %}: {{ diff_progress.rows }}
-      active-deck row(s) read{% endif %} &mdash; opening Review Deck unlocks when it finishes.
-      This page updates automatically.
-    </p>
-    <progress aria-label="Rate diff in progress"></progress>
+    <div class="status-hero">
+      <div class="status-hero-icon busy" aria-hidden="true"><span>↻</span></div>
+      <div class="status-hero-main">
+        <div class="status-hero-head">
+          <div>
+            <div class="eyebrow">Progress Status</div>
+            <h2>Rate Comparison in progress</h2>
+          </div>
+          <div class="status-hero-badges">
+            <span class="pill activity-busy"><span class="dot-spin" aria-hidden="true"></span>Comparing</span>
+            {% if polling %}<span class="status-live"><span class="dot-spin" aria-hidden="true"></span>Auto-updating</span>{% endif %}
+          </div>
+        </div>
+        <p role="status" class="status-hero-copy">
+          Rate Comparison in progress{% if diff_progress and diff_progress.rows %}: {{ "{:,}".format(diff_progress.rows) }}
+          current-deck row(s) read{% endif %} &mdash; opening Review Deck unlocks when it finishes.
+          This page updates automatically.
+        </p>
+        <progress class="status-progress" aria-label="Rate Comparison in progress"></progress>
+      </div>
+    </div>
+  {% endif %}
+  {% if discard_pending %}
+    <div class="status-hero" id="discard-pending">
+      <div class="status-hero-icon busy" aria-hidden="true"><span>↻</span></div>
+      <div class="status-hero-main">
+        <div class="status-hero-head">
+          <div>
+            <div class="eyebrow">Progress Status</div>
+            <h2>Discarding task</h2>
+          </div>
+          <div class="status-hero-badges">
+            <span class="pill activity-busy"><span class="dot-spin" aria-hidden="true"></span>Discarding</span>
+            {% if polling %}<span class="status-live"><span class="dot-spin" aria-hidden="true"></span>Auto-updating</span>{% endif %}
+          </div>
+        </div>
+        <p role="status" class="status-hero-copy">
+          Discard requested &mdash; waiting for the worker to remove
+          <strong>{{ uploaded_deck_name }}</strong>{% if job.switch_deck_id is not none %} <span class="mono">#{{ job.switch_deck_id }}</span>{% endif %}
+          from the switch and delete this task. This page updates automatically.
+        </p>
+        <progress class="status-progress" aria-label="Removing deck and discarding task"></progress>
+      </div>
+    </div>
+  {% endif %}
+  {% if rollback_pending %}
+    <div class="status-hero" id="rollback-pending">
+      <div class="status-hero-icon busy" aria-hidden="true"><span>↻</span></div>
+      <div class="status-hero-main">
+        <div class="status-hero-head">
+          <div>
+            <div class="eyebrow">Progress Status</div>
+            <h2>Rolling back deck</h2>
+          </div>
+          <div class="status-hero-badges">
+            <span class="pill activity-busy"><span class="dot-spin" aria-hidden="true"></span>Rolling back</span>
+            {% if polling %}<span class="status-live"><span class="dot-spin" aria-hidden="true"></span>Auto-updating</span>{% endif %}
+          </div>
+        </div>
+        <p role="status" class="status-hero-copy">
+          Waiting for the worker to restore the previous deck on {{ trunk.name if trunk else "the trunk" }}. This page updates automatically.
+        </p>
+        <progress class="status-progress" aria-label="Rolling back deck"></progress>
+      </div>
+    </div>
   {% endif %}
   {% if job.failure_reason %}
-    <p role="alert" class="error">{{ job.failure_reason }}</p>
+    <p role="alert" class="error status-failure">{{ job.failure_reason }}</p>
   {% endif %}
   {% if oob_actions %}
     <span id="job-status-badge" hx-swap-oob="outerHTML">{{ status_badge(job.status) }}</span>

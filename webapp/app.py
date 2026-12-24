@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import secrets
+from decimal import Decimal, InvalidOperation
 import time
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from starlette.routing import Match
 from starlette.responses import RedirectResponse
 
 import config
+import prefixes
 import ui
 import web_log
 from webapp import security
@@ -39,6 +41,8 @@ from webapp.routes import users as user_routes
 
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_PATHS = {"/login", "/healthz", "/health"}
+# Account routes an operator may call even if a future read-only role is added.
+SELF_SERVICE_PATHS = frozenset({"/logout", "/settings/account", "/system/password"})
 SESSION_MAX_AGE = 12 * 3600
 
 
@@ -78,8 +82,9 @@ class AuthMiddleware(BaseHTTPMiddleware):
         request.session["display_name"] = user["display_name"]
         if (user["role"] not in security.WRITE_ROLES
                 and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
-                and path not in ("/logout", "/settings/account", "/system/password")):
-            return JSONResponse({"detail": "Read-only viewer account"}, status_code=403)
+                and path not in SELF_SERVICE_PATHS):
+            return JSONResponse({"detail": "This account cannot modify the dashboard"},
+                                status_code=403)
         return await call_next(request)
 
 
@@ -206,6 +211,52 @@ def _utc_short_filter(value) -> str:
     return f"{moment.day:02d} {moment.strftime('%b %Y')} · {moment.strftime('%H:%M')}"
 
 
+def _signed_pct_filter(value) -> str:
+    if value is None or str(value).strip() == "":
+        return "—"
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return str(value)
+    if number == 0:
+        return "0.00%"
+    if number > 0:
+        return f"+{number:.2f}%"
+    return f"-{abs(number):.2f}%"
+
+
+def _rate_display_filter(value) -> str:
+    """Render a rate with at least six decimals so Current/New columns line up."""
+    if value is None or str(value).strip() == "":
+        return "—"
+    text = str(value).strip()
+    try:
+        number = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return text
+    if not number.is_finite():
+        return text
+    exponent = number.as_tuple().exponent
+    places = max(6, -exponent if isinstance(exponent, int) and exponent < 0 else 0)
+    return f"{number:.{places}f}"
+
+
+_FINDING_TITLES = {
+    "prefix_length": "Prefix length",
+    "high_rate": "High rate",
+    "missing_effective_date": "Missing effective date",
+    "partial_effective_date": "Partial effective date",
+    "past_effective_date": "Past effective date",
+}
+
+
+def _finding_title_filter(code) -> str:
+    text = str(code or "").strip()
+    if text in _FINDING_TITLES:
+        return _FINDING_TITLES[text]
+    return text.replace("_", " ").capitalize() if text else "Finding"
+
+
 def _bytesize_filter(value) -> str:
     try:
         number = float(value)
@@ -235,6 +286,7 @@ def _session_secret() -> str:
 
 
 def create_app() -> FastAPI:
+    config.ensure_directories()
     app = FastAPI(title="Dumm-E Dashboard", docs_url=None, redoc_url=None,
                   openapi_url=None)
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -243,10 +295,15 @@ def create_app() -> FastAPI:
     templates.env.filters["short_datetime"] = _short_datetime_filter
     templates.env.filters["utc_short"] = _utc_short_filter
     templates.env.filters["bytesize"] = _bytesize_filter
+    templates.env.filters["prefix_parts"] = prefixes.split_prefix
+    templates.env.filters["signed_pct"] = _signed_pct_filter
+    templates.env.filters["rate_display"] = _rate_display_filter
+    templates.env.filters["finding_title"] = _finding_title_filter
     static_dir = BASE_DIR / "static"
     try:
-        static_stamp = max(int((static_dir / name).stat().st_mtime)
-                           for name in ("app.css", "app.js", "htmx.min.js"))
+        static_files = [static_dir / "app.js", static_dir / "htmx.min.js",
+                        *sorted((static_dir / "css").glob("*.css"))]
+        static_stamp = max(int(path.stat().st_mtime) for path in static_files)
         asset_version = f"{ui.APP_VERSION}-{static_stamp}"
     except OSError:
         asset_version = ui.APP_VERSION

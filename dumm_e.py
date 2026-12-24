@@ -14,37 +14,54 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import json
 import os
 import shutil
 import sqlite3
-import subprocess
 import sys
-import time
 from pathlib import Path
 
 import requests
 
 import config
-import panel
 import scheduler
 import setup_check
-import state
-import worker_check
-from scheduling import ask_for_instant, schedule_after_upload
-from worker import report_results, report_rollback, rollback_job, run_due
-from dates import display_local, display_utc, require_date, require_time, to_iso
-from domain import (Cancelled, MissingInput, UnknownLayout, build_deck_name,
-                    parse_billing_cycle)
-from inputs import resolve_inputs, scan_folder
-import assignments
+from cli_maintenance import (_backup_db, _cleanup_archive, _cleanup_archived_tasks,
+                             _cleanup_terminal_files, _prune_decks, _restore_db,
+                             _verify_backup, _verify_latest_backup)
+from cli_panel import (ASSIGNMENTS_MENU, CONVERT_MENU, MENU, _actions_for, _assignment_cells,
+                       _assignment_note, _assignment_option, _cancel_assignment,
+                       _choose_files, _deck_history, _deck_records, _dispatch_action,
+                       _export_run_log, _is_actionable, _list_assignments,
+                       _manage_assignments, _menu, _menu_notes, _open_folder,
+                       _paint_status, _perform, _retry_assignment, _run_due_now,
+                       _trunk_status)
+from cli_status import (_install_scheduler, _portal_health_payload, _remove_scheduler,
+                        _status, _test_worker, _timing_report)
+from dates import require_date, require_time, to_iso
+from domain import Cancelled, MissingInput, UnknownLayout, build_deck_name, parse_billing_cycle
+from inputs import resolve_inputs
 from portal import Portal
-from prompting import ask_choice, ask_confirm, ask_many, make_ask as _make_ask
+from scheduling import schedule_after_upload
+from prompting import ask_confirm, make_ask as _make_ask
 from publish import PublishResult, publish
 from trunks import choose_trunk
 from ui import APP_NAME, APP_VERSION, INDENT, console
 
-__all__ = ["main", "Portal", "_make_ask"]
+# Re-exported for the CLI tests and scripts that reached into the old monolithic module.
+__all__ = [
+    "main", "Portal", "_make_ask", "scheduler",
+    "MENU", "CONVERT_MENU", "ASSIGNMENTS_MENU",
+    "_actions_for", "_assignment_cells", "_assignment_note", "_assignment_option",
+    "_cancel_assignment", "_choose_files", "_deck_history", "_deck_records",
+    "_dispatch_action", "_export_run_log", "_is_actionable", "_list_assignments",
+    "_manage_assignments", "_menu", "_menu_notes", "_open_folder", "_paint_status",
+    "_perform", "_retry_assignment", "_run_due_now", "_trunk_status",
+    "_install_scheduler", "_portal_health_payload", "_remove_scheduler", "_status",
+    "_test_worker", "_timing_report",
+    "_backup_db", "_verify_backup", "_verify_latest_backup", "_restore_db",
+    "_cleanup_archive", "_cleanup_archived_tasks", "_cleanup_terminal_files",
+    "_prune_decks",
+]
 
 
 def convert_files(*args, **kwargs):
@@ -62,49 +79,9 @@ def _has_errors(issues) -> bool:
     return any(issue.level == "error" for issue in issues)
 
 
-MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Convert & Upload Ratedeck", ("convert",)),
-    # One screen for "what is on the switch": the decks we created and what each trunk points at.
-    ("What's Live", ("live",)),
-    ("Scheduled Assignments", ("assignments",)),
-    ("Run Due Assignments", ("run_due",)),
-    ("Worker Settings", ("worker",)),
-    ("Open Folders", ("folders",)),
-    ("Quit", ("quit",)),
-)
-
-
-CONVERT_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Convert all inbox files", ("convert", "inbox")),
-    ("Choose which inbox files...", ("convert", "select")),
-    ("Choose files from another folder...", ("convert", "files")),
-    ("Back", ("back",)),
-)
-
-ASSIGNMENTS_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("View / cancel pending", ("assignments", "manage")),
-    ("Export run log (CSV)", ("assignments", "export")),
-    ("Back", ("back",)),
-)
-
-WORKER_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Test Worker", ("worker", "test")),
-    ("Install Worker", ("worker", "install")),
-    ("Remove Worker", ("worker", "remove")),
-    ("Back", ("back",)),
-)
-
-FOLDERS_MENU: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Inbox", ("folders", "inbox")),
-    ("Converted decks", ("folders", "converted")),
-    ("Uploaded originals", ("folders", "processed")),
-    ("Logs", ("folders", "logs")),
-    ("Back", ("back",)),
-)
-
-
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    config.ensure_directories()
 
     if args.version:
         # Plain and bare, so it is usable in a script: no banner, no colour, just the version.
@@ -183,198 +160,6 @@ def main(argv: list[str] | None = None) -> int:
         return 130
 
 
-def _backup_db() -> int:
-    import backup
-    import notify
-
-    try:
-        path = backup.backup_database()
-        audit_path = backup.backup_audit_files()
-    except (OSError, ValueError, sqlite3.Error) as exc:
-        notify.send("backup_failed", f"Database backup failed: {exc}",
-                    details={"error": str(exc)})
-        console.error(str(exc))
-        return 2
-    print(f"backup written: {path}")
-    if audit_path is not None:
-        print(f"audit backup written: {audit_path}")
-    return 0
-
-
-def _verify_backup(path: str) -> int:
-    import backup
-    import notify
-
-    try:
-        info = backup.validate_backup(path)
-    except (OSError, ValueError, sqlite3.Error) as exc:
-        notify.send("backup_failed", f"Backup verification failed for {path}: {exc}",
-                    details={"path": str(path), "error": str(exc)})
-        console.error(str(exc))
-        return 2
-    print(f"backup ok: {info['path']} ({info['jobs']} job(s), "
-          f"{info['assignments']} assignment(s))")
-    return 0
-
-
-def _verify_latest_backup() -> int:
-    import backup
-    import notify
-
-    try:
-        path = backup.latest_backup()
-        info = backup.validate_backup(path)
-    except (OSError, ValueError, sqlite3.Error) as exc:
-        notify.send("backup_failed", f"Latest backup verification failed: {exc}",
-                    details={"error": str(exc)})
-        console.error(str(exc))
-        return 2
-    print(f"backup ok: {info['path']} ({info['jobs']} job(s), "
-          f"{info['assignments']} assignment(s))")
-    return 0
-
-
-def _restore_db(path: str, *, confirmed: bool, force: bool = False) -> int:
-    import backup
-
-    if not confirmed:
-        console.error("restoring replaces the live database; stop the web/worker services "
-                      "first and pass --yes")
-        return 2
-    try:
-        result = backup.restore_database(path, force=force)
-    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
-        console.error(str(exc))
-        return 2
-    print(f"restored: {result['restored']} (from {result['backup']}, "
-          f"{result['jobs']} job(s), {result['assignments']} assignment(s))")
-    if result.get("safety_copy"):
-        print(f"safety copy: {result['safety_copy']}")
-    return 0
-
-
-def _cleanup_archive(*, apply: bool) -> int:
-    import retention
-
-    try:
-        result = retention.cleanup_archive(dry_run=not apply)
-    except (OSError, sqlite3.Error) as exc:
-        console.error(str(exc))
-        return 2
-    verb = "deleted" if apply else "would delete"
-    print(f"archive cleanup ({'applied' if apply else 'dry-run'}): "
-          f"{result['would_delete']} unreferenced file(s), {result['total_bytes']} bytes "
-          f"older than {result['days']} days (cutoff {result['cutoff']})")
-    for item in result["files"]:
-        print(f"  {verb}: {item['path']} ({item['size_bytes']} bytes, {item['modified_at']})")
-    for error in result["errors"]:
-        console.error(f"could not delete {error['path']}: {error['error']}")
-    if not apply and result["would_delete"]:
-        print("pass --yes to delete these unreferenced files")
-    return 1 if result["errors"] else 0
-
-
-def _cleanup_archived_tasks(*, apply: bool) -> int:
-    import retention
-
-    try:
-        result = retention.cleanup_archived_tasks(dry_run=not apply)
-    except (OSError, sqlite3.Error) as exc:
-        console.error(str(exc))
-        return 2
-    if result["disabled"]:
-        print("archived task cleanup is disabled (ARCHIVED_TASK_RETENTION_DAYS=0)")
-        return 0
-    verb = "deleted" if apply else "would delete"
-    print(f"archived task cleanup ({'applied' if apply else 'dry-run'}): "
-          f"{result['would_delete_jobs']} task(s), {result['would_delete_files']} file(s) "
-          f"archived before {result['cutoff']}")
-    for item in result["jobs"]:
-        print(f"  {verb}: task #{item['id']} ({item['status']}, archived {item['archived_at']})")
-    for error in result["errors"]:
-        console.error(f"could not delete task #{error['job_id']}: {error['error']}")
-    if not apply and result["would_delete_jobs"]:
-        print("pass --yes to delete these archived tasks locally (switch decks are untouched)")
-    return 1 if result["errors"] else 0
-
-
-def _cleanup_terminal_files(*, apply: bool) -> int:
-    import retention
-
-    try:
-        result = retention.cleanup_terminal_files(dry_run=not apply)
-    except (OSError, sqlite3.Error) as exc:
-        console.error(str(exc))
-        return 2
-    if result["disabled"]:
-        print("terminal archive file cleanup is disabled (ARCHIVE_FILE_RETENTION_DAYS=0)")
-        return 0
-    verb = "deleted" if apply else "would delete"
-    print(f"terminal archive file cleanup ({'applied' if apply else 'dry-run'}): "
-          f"{result['would_delete_files']} file(s) from {result['would_delete_jobs']} task(s), "
-          f"{result['total_bytes']} bytes older than {result['days']} days "
-          f"(cutoff {result['cutoff']})")
-    for item in result["jobs"]:
-        print(f"  {verb}: task #{item['job_id']} ({item['status']}, {len(item['files'])} file(s))")
-        for file_item in item["files"]:
-            print(f"    {file_item['path']} ({file_item['size_bytes']} bytes)")
-    for error in result["errors"]:
-        console.error(f"could not delete {error['path']}: {error['error']}")
-    if not apply and result["would_delete_files"]:
-        print("pass --yes to delete these archived files "
-              "(task rows, summaries and audit history stay)")
-    return 1 if result["errors"] else 0
-
-
-def _prune_decks(*, apply: bool) -> int:
-    import deck_retention
-    import retention
-    from portal import Portal
-
-    try:
-        local_plan = retention.plan_local_deck_cleanup()
-    except (OSError, sqlite3.Error) as exc:
-        console.error(str(exc))
-        return 2
-    try:
-        with Portal() as portal:
-            switch_plan = deck_retention.plan_deck_prune(portal)
-            mode = "applied" if apply else "dry-run"
-            print(f"switch deck retention ({mode}, keep newest "
-                  f"{switch_plan['keep_per_trunk']} per trunk + assigned/protected):")
-            print(f"  delete {len(switch_plan['delete'])} deck(s), "
-                  f"keep {len(switch_plan['kept'])}, skip {len(switch_plan['skipped'])}")
-            for item in switch_plan["delete"]:
-                print(f"  {'deleted' if apply else 'would delete'}: deck #{item['deck_id']} "
-                      f"'{item['name']}' on {item['trunk_name']} ({item['reason']})")
-            for item in switch_plan["skipped"]:
-                print(f"  skipped: deck #{item['deck_id']} '{item.get('name')}' ({item['reason']})")
-            switch_result = (deck_retention.apply_deck_prune(portal, switch_plan)
-                             if apply else {"deleted": [], "refused": [], "errors": []})
-    except Exception as exc:  # noqa: BLE001 - portal/network failures abort cleanly
-        console.error(str(exc))
-        return 2
-    print(f"local deck archive retention ({'applied' if apply else 'dry-run'}, keep newest "
-          f"{local_plan['keep_per_trunk']} deck job(s) per trunk + non-terminal jobs):")
-    print(f"  {'delete' if apply else 'would clean'} {local_plan['would_delete_jobs']} job(s), "
-          f"{local_plan['would_delete_files']} file(s), {local_plan['total_bytes']} bytes")
-    for item in local_plan["jobs"]:
-        print(f"  {'deleted' if apply else 'would delete'} job #{item['job_id']} "
-              f"'{item.get('deck_name') or '—'}' on {item.get('trunk_name') or item['trunk_id']} "
-              f"({len(item['files'])} file(s), {item['size_bytes']} bytes)")
-    local_result = (retention.cleanup_local_decks(dry_run=False, plan=local_plan)
-                    if apply else {"errors": [], "deleted_files": []})
-    if not apply:
-        print("dry-run only; pass --yes to delete these older switch decks and local files")
-    for error in switch_result.get("errors", []):
-        console.error(f"switch delete failed for deck {error['deck_id']}: {error['error']}")
-    for item in switch_result.get("refused", []):
-        print(f"  refused: deck #{item['deck_id']} ({item['reason']})")
-    for error in local_result.get("errors", []):
-        console.error(f"local cleanup failed for {error['path']}: {error['error']}")
-    return 1 if (switch_result.get("errors") or local_result.get("errors")) else 0
-
-
 def _self_test() -> int:
     """End-to-end scratch-deck round trip on the test trunk only; cleans up after itself."""
     import self_test
@@ -412,22 +197,6 @@ def _check_portal(*, trunk: str | None = None, include_export: bool = False) -> 
     print(f"portal contract: {'ok' if report['ok'] else 'failed'} "
           f"(trunk={report.get('trunk_id')}, deck={report.get('deck_id')})")
     return 0 if report["ok"] else 2
-
-
-def _timing_report() -> int:
-    import timing
-
-    rows = timing.summarize()
-    if not rows:
-        print(f"no timing records in {config.TIMING_LOG} yet")
-        return 0
-    print(f"{'SCOPE':10s} {'OPERATION':34s} {'COUNT':>7s} {'AVG_MS':>9s} "
-          f"{'P95_MS':>9s} {'MAX_MS':>9s} {'TOTAL_MS':>11s}")
-    for row in rows:
-        print(f"{row['scope'][:10]:10s} {row['name'][:34]:34s} {row['count']:7d} "
-              f"{row['avg_ms']:9.2f} {row['p95_ms']:9.2f} {row['max_ms']:9.2f} "
-              f"{row['total_ms']:11.2f}")
-    return 0
 
 
 def _needs_setup(args: argparse.Namespace) -> bool:
@@ -538,458 +307,11 @@ def _dry_run(args: argparse.Namespace, inputs, ask) -> int:
     console.field("Result", console.dim("dry run - nothing was created, uploaded or archived"))
     return 0
 
-
-def menu_items() -> tuple[tuple[str, tuple[str, ...]], ...]:
-    """The panel rows for this host - Open Folders only where a file manager exists."""
-    if _open_folder_available():
-        return MENU
-    return tuple(item for item in MENU if item[1][0] != "folders")
-
-
-def _open_folder_available() -> bool:
-    """True when there is something that can actually open a folder."""
-    return bool(shutil.which("explorer" if os.name == "nt" else "xdg-open"))
-
-
-def _menu(ask) -> int:
-    """Run the control panel."""
-    return _menu_loop(ask)
-
-
-def _menu_loop(ask) -> int:
-    """The panel loop itself."""
-    _invalidate_state()
-    while True:
-        try:
-            state_now = _gather_state()
-            console.clear()
-            console.banner("control panel")
-            _paint_status(state_now)
-            items = menu_items()
-            labels = [label for label, _ in items]
-            notes = [_menu_notes(state_now).get(action[0], "") for _, action in items]
-            chosen = ask_choice(ask, "Options", labels, notes=notes)
-            action = {label: action for label, action in items}.get(chosen, ("quit",))
-            if action[0] == "quit":
-                return 0
-            if _run_action(action, ask, state_now):
-                # Hold the screen so a run log is readable before the next clear wipes it.
-                console.pause()
-            # Whatever the action did may have changed the queue or the worker, so the next
-            # paint must re-read rather than show what was true before the user's own click.
-            _invalidate_state()
-        except MissingInput as exc:
-            console.blank()
-            console.error(str(exc))
-            return 2
-        except Cancelled:
-            # ESC at the top level is a normal way to leave; nothing to report.
-            return 0
-        except KeyboardInterrupt:
-            console.blank()
-            return 130
-        except (UnknownLayout, ValueError, OSError,
-                RuntimeError, sqlite3.Error, requests.RequestException) as exc:
-            console.blank()
-            console.error(str(exc))
-            console.pause()
-
-
 # The snapshot is a couple of hundred milliseconds of real work (a subprocess, a schema check and
 # a queue query). Reusing it for a second keeps a burst of repaints instant without ever showing
 # stale state for longer than a hiccup.
-STATE_TTL_SECONDS = 1.0
-_state_cache: tuple[float, dict] | None = None
-
-
-def _gather_state() -> dict:
-    """One checked snapshot of runtime state, so no hint on screen is hardcoded.
-
-    Reused for ``STATE_TTL_SECONDS`` so a burst of repaints costs one read, not one each. The
-    menu loop calls ``_invalidate_state()`` after every action, so a repaint that follows a
-    click always re-reads rather than showing what was true before it.
-    """
-    global _state_cache
-    now = time.monotonic()
-    if _state_cache and now - _state_cache[0] < STATE_TTL_SECONDS:
-        return _state_cache[1]
-    snapshot = _read_state()
-    _state_cache = (now, snapshot)
-    return snapshot
-
-
-def _invalidate_state() -> None:
-    """Forget the cached snapshot, so the next paint reads the truth from scratch."""
-    global _state_cache
-    _state_cache = None
-
-
-def _read_state() -> dict:
-    """The unchecked snapshot: every number here comes from a real source, never a constant."""
-    worker = scheduler.task_status()
-    level, message = scheduler.worker_health(worker)
-    jobs = assignments.list_all()
-    return {
-        "files": len(scan_folder(Path(config.INBOX_DIR))),
-        "pending": sum(1 for row in jobs
-                       if row["status"] in (assignments.PENDING, assignments.RUNNING)),
-        "failed": sum(1 for row in jobs if row["status"] == assignments.FAILED),
-        "worker_text": _paint_health(level, message),
-        "worker_level": level,
-        "worker_message": message,
-        "worker": worker,
-        "last_trunk": state.get("last_trunk"),
-    }
-
 
 # The panel views live in panel.py; the aliases keep the CLI's existing call sites and tests.
-_paint_health = panel.paint_health
-_menu_notes = panel.menu_notes
-_paint_status = panel.paint_status
-_assignment_note = panel.assignment_note
-
-
-def _run_action(action: tuple[str, ...], ask, state_now: dict) -> bool:
-    """Dispatch one panel action; returns True when it printed something worth reading.
-
-    ``Cancelled`` anywhere inside is caught here and reported as "nothing happened", so backing
-    out of a submenu or a prompt returns to the panel instead of ending the program.
-    """
-    try:
-        return _dispatch_action(action, ask, state_now)
-    except Cancelled:
-        return False
-
-
-def _dispatch_action(action: tuple[str, ...], ask, state_now: dict) -> bool:
-    """The action table behind ``_run_action``."""
-    name = action[0]
-    if name == "convert":
-        return _convert_menu(ask, state_now)
-    if name == "assignments":
-        return _submenu(ask, "Scheduled Assignments", ASSIGNMENTS_MENU)
-    if name == "run_due":
-        _run_due_now(ask)
-        return True
-    if name == "live":
-        _whats_live()
-        return True
-    if name == "worker":
-        return _submenu(ask, "Worker Settings", WORKER_MENU)
-    if name == "folders":
-        return _submenu(ask, "Open Folders", FOLDERS_MENU)
-    return False
-
-
-def _submenu(ask, title: str, items: tuple[tuple[str, tuple[str, ...]], ...]) -> bool:
-    """A nested panel. An action drops back to the parent so the status repaints; Back does too."""
-    labels = [label for label, _ in items]
-    chosen = ask_choice(ask, title, labels)
-    action = {label: action for label, action in items}.get(chosen, ("back",))
-    if action[0] == "back":
-        return False
-    return _perform(action, ask)
-
-
-def _perform(action: tuple[str, ...], ask) -> bool:
-    """The leaf actions reachable from a submenu; True when it printed something."""
-    key, verb = action[0], (action[1] if len(action) > 1 else "")
-    if key == "assignments":
-        if verb == "export":
-            _export_run_log()
-        else:
-            _manage_assignments(ask)
-        return True
-    if key == "worker":
-        return _worker_action(verb, ask)
-    if key == "folders":
-        target = {"inbox": config.INBOX_DIR, "converted": config.CONVERTED_DIR,
-                  "processed": config.PROCESSED_DIR, "logs": config.ROOT / "logs"}.get(verb)
-        if target is not None:
-            _open_folder(target)
-            return True
-    return False
-
-
-def _worker_action(verb: str, ask) -> bool:
-    """Run the self-check, or install/remove the systemd worker."""
-    if verb == "test":
-        _test_worker()
-        return True
-    if verb == "install":
-        _install_scheduler()
-        return True
-    if verb == "remove" and ask_confirm(ask, "remove the worker? (y/N)", default=False):
-        _remove_scheduler()
-        return True
-    return False
-
-
-def _convert_menu(ask, state_now: dict) -> bool:
-    """Convert & Upload Ratedeck: all of the inbox, some of it, or files from elsewhere."""
-    labels = [label for label, _ in CONVERT_MENU]
-    inbox_note = f"Inbox: {state_now['files']} file(s)" if state_now["files"] else ""
-    notes = [inbox_note, inbox_note, "", ""]
-    chosen = ask_choice(ask, "Convert & Upload Ratedeck", labels, notes=notes)
-    action = {label: action for label, action in CONVERT_MENU}.get(chosen, ("back",))
-    verb = action[1] if len(action) > 1 else ""
-    if verb == "inbox":
-        _dispatch(_parse_args([]), ask)
-        return True
-    if verb == "select":
-        _choose_inbox_files(ask)
-        return True
-    if verb == "files":
-        _choose_files(ask)
-        return True
-    return False
-
-
-def _choose_inbox_files(ask) -> int:
-    """Tick which inbox files to convert. The ones you leave alone stay untouched."""
-    available = scan_folder(Path(config.INBOX_DIR))
-    if not available:
-        console.warn("no rate deck files in the inbox - put some there and try again")
-        return 0
-    console.section("Inbox")
-    labels = [path.name for path in available]
-    chosen = ask_many(ask, "which files?", labels)
-    picked = [path for path in available if path.name in chosen]
-    if not picked:
-        return 0
-    console.section("Selected")
-    for path in picked:
-        console.bullet(path.name)
-    return _dispatch(_parse_args([str(path) for path in picked]), ask)
-
-
-def _trunk_status() -> None:
-    """What every trunk is assigned right now - and whether that deck still exists."""
-    panel.trunk_status(Portal)
-
-
-def _deck_records() -> list[dict]:
-    return panel.deck_records()
-
-
-def _deck_history() -> None:
-    panel.deck_history()
-
-
-def _native_pick() -> tuple[bool, Path | None]:
-    """``(available, chosen)`` from a native file dialog, or ``(False, None)`` when there is none.
-
-    ``available`` is False when tkinter or a display is missing (headless server); the caller
-    then falls back to typing a path. A cancel returns ``(True, None)``.
-    """
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
-    except Exception:  # noqa: BLE001 - no tkinter: fall back to typing the path
-        return False, None
-    try:
-        root = tk.Tk()
-        root.withdraw()
-        try:
-            chosen = filedialog.askopenfilename(
-                title="Choose a rate deck file",
-                filetypes=[("Rate decks", "*.csv *.xlsx *.zip"), ("All files", "*.*")],
-            )
-        finally:
-            root.destroy()
-    except Exception:  # noqa: BLE001 - no display (Tk/TclError): fall back to typing
-        return False, None
-    return True, (Path(chosen) if chosen else None)
-
-
-def _choose_files(ask) -> int:
-    """Let the user point at a file or folder instead of the inbox."""
-    available, picked = _native_pick()
-    if available:
-        if picked is None:                       # cancelled the dialog: do nothing
-            return 0
-        path = picked
-    else:
-        answer = str(ask("path to a file or folder")).strip().strip('"')
-        if not answer:
-            return 0
-        path = Path(answer).expanduser()
-    if path.is_dir():
-        files = scan_folder(path)
-    elif path.is_file():
-        files = [path]
-    else:
-        raise FileNotFoundError(f"not found: {path}")
-    if not files:
-        raise ValueError(f"no rate deck files in {path}")
-    console.section("Selected")
-    for file in files:
-        console.bullet(file.name)
-    return _dispatch(_parse_args([str(file) for file in files]), ask)
-
-
-def _whats_live() -> None:
-    """One screen answering "what is on the switch": our decks, and what each trunk points at."""
-    panel.whats_live(Portal)
-
-
-def _export_run_log() -> None:
-    """Write assignments + deck responses to data/exports/*.csv and show where they went."""
-    from export import export_run_log
-
-    paths = export_run_log()
-    console.section("Run Log Exported")
-    for path in paths:
-        console.bullet(str(path))
-
-
-def _open_folder(folder) -> int:
-    """Open the folder in the host's file manager; print the path when there isn't one.
-
-    On a server there is usually no desktop to open, so the path is the honest answer.
-    """
-    target = Path(folder)
-    target.mkdir(parents=True, exist_ok=True)
-    opener = "explorer" if os.name == "nt" else "xdg-open"
-    if shutil.which(opener):
-        try:
-            subprocess.run([opener, str(target)], check=False,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError as exc:
-            console.warn(f"could not open {target}: {exc}")
-            console.field("Folder", str(target))
-    else:
-        console.field("Folder", str(target))
-    return 0
-
-
-def _assignment_option(row) -> str:
-    return (f"{row['id']}  {display_utc(row['run_at'])}  {row['deck_name']} #{row['deck_id']} -> "
-            f"{row['trunk_name']}")
-
-
-def _manage_assignments(ask) -> int:
-    """Stay in the queue: act on one job, repaint, keep going until the human says Back."""
-    while True:
-        _list_assignments()
-        rows = [row for row in assignments.list_all() if _is_actionable(row)]
-        if not rows:
-            console.blank()
-            console.ok("nothing pending, failed or reversible")
-            return 0
-        options = [_assignment_option(row) for row in rows] + ["Back"]
-        chosen = ask_choice(ask, "which assignment?", options)
-        if chosen == "Back" or chosen not in options:
-            return 0
-        row = rows[options.index(chosen)]
-        _assignment_actions(row, ask)
-
-
-def _is_actionable(row) -> bool:
-    """Pending/running can be cancelled, failed can be retried, done can be rolled back."""
-    return (row["status"] in (assignments.PENDING, assignments.RUNNING, assignments.FAILED)
-            or _is_rollbackable(row))
-
-
-def _is_rollbackable(row) -> bool:
-    return (row["status"] == assignments.DONE
-            and not row.get("rolled_back_at")
-            and int(row.get("previous_captured") or 0) == 1)
-
-
-def _assignment_actions(row, ask) -> None:
-    """Offer only the actions that make sense for this job's current state."""
-    actions = _actions_for(row)
-    if not actions:
-        console.blank()
-        if row["status"] == assignments.RUNNING:
-            console.field("Job", console.dim(f"#{row['id']} is running - wait for it to finish"))
-        else:
-            console.field("Job", console.dim(f"#{row['id']} needs no action"))
-        return
-    chosen = ask_choice(ask, f"job #{row['id']} - what now?", [label for label, _ in actions])
-    action = dict(actions).get(chosen)
-    if action is None:
-        return
-    action(row, ask)
-
-
-def _actions_for(row) -> list[tuple[str, object]]:
-    """The menu for one job. ``failed`` jobs can be retried, ``done`` ones reversed.
-
-    A ``running`` job offers nothing: it may already be PATCHing the trunk, so cancelling or
-    rescheduling it would not undo that and could race the worker.
-    """
-    status = row["status"]
-    if status == assignments.PENDING:
-        return [("Change date/time", _reschedule_action), ("Cancel it", _cancel_action)]
-    if status == assignments.FAILED:
-        return [("Retry it", _retry_action), ("Cancel it", _cancel_action)]
-    if _is_rollbackable(row):
-        target = row.get("previous_deck_id")
-        restore = f"deck #{target}" if target is not None else "no deck"
-        return [(f"Roll back to {restore}", _rollback_action)]
-    return []
-
-
-def _reschedule_action(row, ask) -> None:
-    """Move a pending job to a new local date and time, then show the queue again."""
-    current = dt.datetime.strptime(str(row["run_at"]), config.UTC_FORMAT).replace(
-        tzinfo=dt.timezone.utc).astimezone()
-    console.section(f"Change assignment {row['id']}")
-    console.field("Deck", console.bold(str(row["deck_name"] or row["deck_id"])))
-    console.field("Trunk", console.bold(str(row["trunk_name"])))
-    console.field("Now due", console.dim(display_local(str(row["run_at"]))))
-
-    run_at = ask_for_instant(
-        ask,
-        current.strftime(config.DECK_NAME_DATE_FORMAT),
-        current.strftime("%H:%M"),
-    )
-    if not ask_confirm(ask, f"move it to {display_local(run_at)}? (y/N)", default=False):
-        return
-    if assignments.reschedule(int(row["id"]), run_at):
-        console.ok(f"assignment {row['id']} now due {display_local(run_at)} "
-                   f"({display_utc(run_at)})")
-    else:
-        console.warn(f"assignment {row['id']} is already finished - it was not changed")
-
-
-def _cancel_action(row, ask) -> None:
-    if ask_confirm(ask, f"cancel assignment {row['id']}? (y/N)", default=False):
-        _cancel_assignment(row["id"])
-
-
-def _retry_action(row, ask) -> None:
-    """Reset a failed job so the next worker run tries it again."""
-    if ask_confirm(ask, f"retry assignment {row['id']}? (y/N)", default=False):
-        _retry_assignment(row)
-
-
-def _rollback_action(row, ask) -> None:
-    target = row.get("previous_deck_id")
-    restore = f"deck #{target}" if target is not None else "no deck at all"
-    if ask_confirm(ask, f"put '{row['trunk_name']}' back on {restore}? (y/N)", default=False):
-        with Portal() as portal:
-            result = rollback_job(portal, row["id"])
-        report_rollback(result)
-
-
-def _retry_assignment(row) -> int:
-    """Re-queue a failed job with the same deck, trunk and run time."""
-    job_id = assignments.schedule(
-        deck_id=int(row["deck_id"]), deck_name=str(row["deck_name"] or ""),
-        trunk_id=int(row["trunk_id"]), trunk_name=str(row["trunk_name"] or ""),
-        run_at=str(row["run_at"]),
-    )
-    console.ok(f"assignment {job_id} queued again - the worker will retry it")
-    return 0
-
-
-def _install_scheduler() -> int:
-    scheduler.install()
-    console.ok("installed the continuous systemd worker service")
-    return 0
 
 
 def _hash_password() -> int:
@@ -1012,165 +334,6 @@ def _hash_password() -> int:
         return 2
     print(f"WEB_PASSWORD_HASH={hash_password(password)}")
     return 0
-
-
-def _portal_health_payload() -> dict:
-    """Persisted portal API health for ``--status``; never raises."""
-    try:
-        import portal_health
-        return portal_health.summary()
-    except Exception as exc:  # noqa: BLE001 - a probe must never traceback
-        return {
-            "status": "unknown", "level": "info",
-            "label": f"Portal API health unavailable: {exc}",
-            "checks": [], "failing": [], "last_checked_at": None,
-            "last_success_at": None, "first_failure_at": None,
-            "blocked": False, "enabled": False,
-        }
-
-
-def _status(*, as_json: bool = False) -> int:
-    """A worker probe for scripts and SSH, without the panel or a login.
-
-    ``--json`` emits one machine-readable object for monitoring; the exit code is unchanged
-    (0 only when the worker is healthy).
-    """
-    try:
-        status = scheduler.task_status()
-    except Exception as exc:  # noqa: BLE001 - a probe must never traceback
-        if as_json:
-            print(json.dumps({"level": "fail", "message": f"status check failed: {exc}"},
-                             ensure_ascii=False))
-        else:
-            console.fail(f"status check failed: {console.reason(exc)}")
-        return 1
-    level, message = scheduler.worker_health(status)
-    portal_state = _portal_health_payload()
-    portal_broken = (bool(portal_state.get("enabled", True))
-                     and portal_state.get("status") == "broken")
-    healthy = level == "ok" and not portal_broken
-
-    if as_json:
-        print(json.dumps(_status_payload(level, message, status,
-                                         portal_state=portal_state),
-                         ensure_ascii=False))
-        return 0 if healthy else 1
-
-    console.line(f"Worker: {message}")
-    console.line(f"Portal API: {portal_state.get('label')}")
-    failing = portal_state.get("failing") or []
-    if failing:
-        first = failing[0]
-        target = (" ".join(part for part in (first.get("method"), first.get("endpoint"))
-                           if part) or first.get("name"))
-        console.line(f"  {target}: {first.get('kind_label') or first.get('detail')}")
-    return 0 if healthy else 1
-
-
-def _status_payload(level: str, message: str, status: dict | None, *,
-                    portal_state: dict | None = None) -> dict:
-    """The JSON shape of ``--status``: stable keys plus the raw timestamps."""
-    payload: dict = {"level": level, "message": message}
-    if status:
-        for key in ("installed", "enabled", "last_run", "last_result", "interactive_only"):
-            if key in status:
-                payload[key] = status[key]
-    if portal_state is not None:
-        payload["portal_api"] = portal_state
-    return payload
-
-
-def _test_worker() -> int:
-    """The read-only self-check: prove the worker will fire, without touching the switch."""
-    checks = []
-    try:
-        checks = worker_check.run()
-    except Exception as exc:  # noqa: BLE001 - a broken check must report, not crash the panel
-        console.fail(f"self-check could not run: {exc}")
-        return 1
-
-    console.section("Worker Self-Check")
-    width = max(len(check.name) for check in checks) + 2
-    rows = [_check_row(check, width) for check in checks]
-    console.panel("Checks", rows)
-    failed = worker_check.failures(checks)
-    if failed:
-        console.blank()
-        console.fail(f"{len(failed)} check(s) failed - the worker will not run correctly")
-        return 1
-    console.blank()
-    console.ok("the worker is wired correctly")
-    return 0
-
-
-def _check_row(check, width: int) -> str:
-    """Name on the left, verdict in colour, badge pinned right - never let them collide."""
-    head = f"{console.dim(check.name.ljust(width))}{_check_value(check)}"
-    return console.split_content(head, _check_badge(check.level))
-
-
-def _check_value(check) -> str:
-    paint = {"ok": console.green, "warn": console.yellow,
-             "fail": console.red}.get(check.level, console.dim)
-    return paint(check.detail)
-
-
-def _check_badge(level: str) -> str:
-    text = {"ok": "OK", "warn": "WARN", "fail": "FAIL"}.get(level, "INFO")
-    return console.badge(text, level)
-
-
-def _remove_scheduler() -> int:
-    scheduler.remove()
-    console.ok("removed the worker")
-    return 0
-
-
-def _run_due_now(ask) -> int:
-    """Show what is due and assign it only after confirmation."""
-    due = assignments.due(assignments.now_utc())
-    if not due:
-        console.ok("No assignments are due")
-        return 0
-    console.section("Due Now")
-    for job in due:
-        console.bullet(f"deck {job['deck_id']} -> '{job['trunk_name']}'  "
-                       f"{console.dim(display_utc(job['run_at']))}")
-    if not ask_confirm(ask, f"assign {len(due)} deck(s) now? (y/N)", default=False):
-        return 0
-    with Portal() as portal:
-        results = run_due(portal)
-    return report_results(results)
-
-
-def _list_assignments() -> int:
-    """Show the queue so a wrong schedule is visible before it fires."""
-    rows = assignments.list_all()
-    if not rows:
-        console.ok("No Scheduled Assignments")
-        return 0
-    console.section("Scheduled Assignments")
-    console.table(
-        ("ID", "RUN AT (UTC)", "STATUS", "DECK", "TRUNK"),
-        (_assignment_cells(row) for row in rows),
-    )
-    for row in rows:
-        if row["last_error"] and row["status"] == assignments.FAILED:
-            console.fail(f"#{row['id']} {console.reason(row['last_error'])}")
-    return 0
-
-
-_assignment_cells = panel.assignment_cells
-_short = panel.short
-
-
-def _cancel_assignment(job_id: int) -> int:
-    """Cancel a pending/running assignment by id."""
-    if assignments.cancel(job_id):
-        console.ok(f"cancelled assignment {job_id}")
-        return 0
-    console.error(f"assignment {job_id} not found, running, or already finished")
-    return 1
 
 
 def _validate_cli_flags(args: argparse.Namespace) -> None:
@@ -1412,7 +575,6 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--out-dir",
                         help="where converted CSVs are written (default inbox/converted)")
     return parser.parse_args(argv)
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
