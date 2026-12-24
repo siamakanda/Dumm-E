@@ -1,0 +1,44 @@
+<form method="post" action="/jobs/{{ job.id }}/schedule" class="stack schedule-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if pending_for_trunk %}
+    <div role="alert" class="callout warning">
+      <span class="callout-icon" aria-hidden="true">⚠</span>
+      <div>
+        <strong>Another Schedule Is Pending</strong>
+        <p>
+          Deck <strong>{{ pending_for_trunk[0].deck_name or ("Deck #" ~ pending_for_trunk[0].deck_id) }}</strong>
+          is already scheduled on this trunk for
+          <span class="mono">{{ pending_for_trunk[0].run_at }}</span>
+          <span class="muted">(Job {{ pending_for_trunk[0].job_id or "—" }})</span>.
+          Tick &ldquo;Replace Existing Schedule&rdquo; to replace it.
+        </p>
+      </div>
+    </div>
+  {% endif %}
+  <div class="schedule-input-row filter-row" id="schedule-inputs"
+       data-quiet-request="true"
+       hx-get="/jobs/{{ job.id }}/partial/schedule-echo"
+       hx-trigger="change, keyup changed delay:400ms"
+       hx-target="#schedule-echo" hx-include="#activate_date, #activate_time">
+    <div class="field-group">
+      <label for="activate_date">{{ "New Activation Date (UTC)" if job.status == 'scheduled' else "Activation Date (UTC)" }}</label>
+      <input id="activate_date" name="activate_date" value="{{ form_schedule_date }}"
+             placeholder="YYYY-MM-DD" required>
+    </div>
+    <div class="field-group">
+      <label for="activate_time">{{ "New Activation Time (UTC)" if job.status == 'scheduled' else "Time (UTC)" }}</label>
+      <input id="activate_time" name="activate_time" value="{{ form_schedule_time }}"
+             placeholder="HH:MM" required>
+    </div>
+  </div>
+  <div id="schedule-echo" class="schedule-echo" aria-live="polite">{{ schedule_echo }}</div>
+  {% if pending_for_trunk %}
+    <label class="check replace-schedule-check">
+      <input type="checkbox" name="replace_existing" value="1"
+             {% if form_replace %}checked{% endif %}> Replace Existing Schedule
+    </label>
+  {% endif %}
+  <div class="form-actions">
+    <button type="submit" class="button primary">{{ "Save Schedule" if job.status == 'scheduled' and job_assignment and job_assignment.status == 'pending' else "Reschedule Activation" }}</button>
+  </div>
+</form>

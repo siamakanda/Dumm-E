@@ -189,6 +189,8 @@ def _status_context(job_id: int) -> dict:
     try:
         job = _job_or_404(job_id, conn)
         files = jobs.list_files(job_id, conn=conn)
+        trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
+                 if job.get("trunk_id") is not None else None)
         job_progress = jobs.get_job_progress(job_id, conn=conn)
         diff_progress = jobs.get_diff_progress(job_id, conn=conn)
         diff_summary = jobs.get_diff_summary(job_id, conn=conn)
@@ -196,6 +198,22 @@ def _status_context(job_id: int) -> dict:
         discard_pending = _discard_command(job_id, conn=conn)
     finally:
         conn.close()
+    try:
+        own_assignments = [row for row in assignments.list_all()
+                           if row.get("job_id") == job_id]
+    except Exception:  # noqa: BLE001 - status must render even if the queue is locked
+        own_assignments = []
+    active_own = [row for row in own_assignments
+                  if row["status"] in (assignments.PENDING, assignments.RUNNING)]
+    job_assignment = (max(active_own or own_assignments, key=lambda row: row["id"])
+                      if (active_own or own_assignments) else None)
+    now_moment = dt.datetime.now(dt.timezone.utc)
+    job_assignment_relative = (
+        _relative_utc(job_assignment.get("run_at"), now_moment)
+        if job_assignment else None)
+    uploaded_deck_name = (job.get("requested_deck_name")
+                          or approvals.deck_name_for(job, trunk)
+                          or f"New Deck #{job_id}")
     diff_state = (diff_progress or {}).get("state")
     diff_pending = bool(
         diff_state in ("queued", "running")
@@ -203,11 +221,15 @@ def _status_context(job_id: int) -> dict:
             and bool(job.get("converted_row_count")) and diff_summary is None))
     conversion_pending = job["status"] == "received"
     return {
-        "job": job, "files": files, "steps": _steps(job, files),
+        "job": job, "files": files, "steps": _steps(job, files), "trunk": trunk,
         "job_progress": job_progress, "diff_progress": diff_progress,
         "diff_summary": diff_summary, "conversion_pending": conversion_pending,
         "diff_pending": diff_pending, "rollback_pending": rollback_pending,
         "discard_pending": discard_pending,
+        "job_assignment": job_assignment,
+        "job_assignment_relative": job_assignment_relative,
+        "now_utc": now_moment.strftime(config.UTC_FORMAT),
+        "uploaded_deck_name": uploaded_deck_name,
         "polling": _should_poll(job, diff_pending=diff_pending,
                                 rollback_pending=rollback_pending,
                                 discard_pending=discard_pending),

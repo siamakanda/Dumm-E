@@ -963,7 +963,55 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
 .dropzone.dragover { border-color: var(--accent); background: var(--accent-soft); }
 #schedule-echo { font-size: 12.5px; color: var(--muted); }
 .status-panel:empty { display: none; }
-.status-panel { padding: 14px 16px; }
+.status-panel { padding: 0; overflow: hidden; }
+.status-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; padding: 16px 18px; align-items: start; }
+.status-hero + .status-hero { border-top: 1px solid var(--border); }
+.status-hero-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--info-soft);
+  color: var(--info);
+  font-size: 18px;
+  line-height: 1;
+}
+.status-hero-icon.busy { background: var(--accent-soft); color: var(--accent); }
+.status-hero-icon.busy > span { display: inline-block; animation: status-spin 1.6s linear infinite; }
+@keyframes status-spin { to { transform: rotate(360deg); } }
+.status-hero-main { display: grid; gap: 8px; min-width: 0; }
+.status-hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.status-hero-head h2 { margin: 2px 0 0; font-size: 16px; }
+.status-hero-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 2px; }
+.status-live { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+.status-live .dot-spin { margin-right: 0; }
+.status-hero-copy { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.status-facts { display: flex; flex-wrap: wrap; gap: 8px; }
+.status-fact { display: grid; gap: 2px; min-width: 0; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--surface-soft); }
+.status-fact .mono { font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.status-fact strong { font-size: 11.5px; font-weight: 650; }
+.status-progress {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: 6px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.status-progress::-webkit-progress-bar { background: var(--surface-soft); border-radius: 999px; }
+.status-progress::-webkit-progress-value { background: linear-gradient(90deg, var(--accent), var(--info)); border-radius: 999px; }
+.status-progress::-moz-progress-bar { background: linear-gradient(90deg, var(--accent), var(--info)); border-radius: 999px; }
+.status-failure { margin: 14px 18px 16px; }
+.status-hero + .status-failure { margin-top: 0; }
+@media (max-width: 640px) {
+  .status-hero { grid-template-columns: 1fr; gap: 10px; }
+  .status-hero-icon { width: 32px; height: 32px; font-size: 16px; }
+}
 .next-task { padding: 14px 16px; }
 .next-task h2 { font-size: 14px; margin-bottom: 5px; }
 .next-task p { margin: 0; font-size: 12.5px; }
@@ -1393,7 +1441,21 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
 .schedule-form button[type="submit"] { justify-self: start; }
 .schedule-task-card .deck-compare + .small-note { margin: 0 0 10px; }
 .schedule-form-note { margin: 0; font-size: 11.5px; }
-.schedule-cancel-note { margin: 6px 0 12px; }
+.schedule-current-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 2px 0 10px; }
+.schedule-current-actions .schedule-cancel-form { margin-left: auto; }
+.schedule-cancel-note { margin: 0 0 12px; }
+.schedule-edit-panel { margin: 0 0 4px; }
+.schedule-edit-panel > summary {
+  width: fit-content;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+.schedule-edit-panel > summary::-webkit-details-marker { display: none; }
+.schedule-edit-panel > summary::after { content: "▾"; margin-left: 2px; font-size: 10px; }
+.schedule-edit-panel[open] > summary::after { transform: rotate(180deg); }
+.schedule-edit-panel[open] > summary { margin-bottom: 12px; }
+.schedule-edit-panel > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .activation-option-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 2px; }
 .activation-option-head .diagnostic-label { text-transform: uppercase; letter-spacing: 0.04em; }
 .replace-schedule-check { margin: 0; }

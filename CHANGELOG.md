@@ -84,6 +84,12 @@
   formatted throughout, Current/New rates align to matching precision, approval warnings show
   friendly titles, affected-row counts and finding links, and single-file source wording no longer
   mentions "separate converted files".
+- **Schedule editing and status card:** Scheduled Activation now shows the current schedule with
+  **Cancel Schedule** and **Discard Task** actions plus an **Edit Schedule** disclosure that
+  reveals the date/time editor on demand (errors and activation failures open it inline), and
+  saves with **Save Schedule**. The Progress Status card is now a compact status hero with icon,
+  state pill, auto-update indicator, scheduled run time/local time/countdown facts and styled
+  progress bars for publishing, conversion and comparison states, including partial polling.
 - **Scheduled activation polish:** a job's own pending schedule no longer appears as
   "Another Schedule Is Pending" or requires the replace checkbox; rescheduling the same job
   replaces its own pending assignment while another job's schedule still requires confirmation.
