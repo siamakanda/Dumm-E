@@ -217,6 +217,9 @@ ASSIGN_RETRY_BASE_MINUTES = env_int("ASSIGN_RETRY_BASE_MINUTES", 60)
 # A pending assignment missed by more than this many hours is marked failed instead of
 # silently firing very late; the operator is expected to review and reschedule.
 ASSIGN_MAX_LATENESS_HOURS = env_int("ASSIGN_MAX_LATENESS_HOURS", 24)
+# If a pending assignment is still not active this many seconds after its scheduled time, send
+# one overdue email (rescheduling creates a new schedule/notification).
+ASSIGN_OVERDUE_GRACE_SECONDS = env_int("ASSIGN_OVERDUE_GRACE_SECONDS", 300)
 
 # ---- SQLite backups (M10 / D8) -------------------------------------------
 BACKUP_DIR = env_path("BACKUP_DIR", DATA_DIR / "backups")

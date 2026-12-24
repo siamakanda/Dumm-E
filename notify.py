@@ -138,6 +138,7 @@ _EVENT_LABELS = {
     "portal_api_recovered": "Portal API recovered",
     "assignment_failed": "Assignment failed",
     "assignment_missed": "Assignment missed",
+    "scheduled_activation_overdue": "Scheduled activation overdue",
     "rollback_failed": "Rollback failed",
     "backup_failed": "Backup failed",
     "task_discard_failed": "Task discard failed",
@@ -164,6 +165,8 @@ _DETAIL_LABELS = {
     "planned_run_at": "Planned activation",
     "previous_error": "Previous error",
     "lateness_hours": "Hours late",
+    "next_attempt_at": "Next attempt",
+    "status": "Status",
 }
 _DETAIL_ORDER = (
     "deck_name", "deck_id", "trunk_name", "trunk_id", "previous_deck_id",
@@ -261,6 +264,7 @@ _EMAIL_EVENT_GROUPS = {
     "job_activation_blocked": "failures",
     "assignment_failed": "failures",
     "assignment_missed": "failures",
+    "scheduled_activation_overdue": "failures",
     "rollback_failed": "failures",
     "backup_failed": "failures",
     "task_discard_failed": "failures",

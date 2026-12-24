@@ -316,7 +316,7 @@ def tick(portal_factory=Portal, now: str | None = None, diff_manager=None,
     health.write_heartbeat(stamp)
 
     report: dict = {"heartbeat": stamp, "assignments": [], "commands": [], "jobs": [],
-                    "diffs": [], "publishes": []}
+                    "diffs": [], "publishes": [], "overdue": []}
     try:
         # Once a task is finished its large per-prefix diff rows are no longer needed for a
         # decision; keep the summary and age the detail out. An empty pass is one cheap query.
@@ -333,6 +333,11 @@ def tick(portal_factory=Portal, now: str | None = None, diff_manager=None,
         report["diffs"].extend(diff_manager.drain())
     if conversion_manager is not None:
         report["jobs"].extend(conversion_manager.drain())
+
+    try:
+        report["overdue"] = worker.notify_overdue_assignments(stamp)
+    except Exception as exc:  # noqa: BLE001 - an overdue check must never stop the tick
+        worker_log.emit("overdue_check_failed", level="warn", error=str(exc))
 
     received_jobs = jobs.list_jobs(status="received")
     if conversion_manager is not None and received_jobs:
@@ -502,6 +507,12 @@ def _emit_events(report: dict) -> None:
                         job_id=item.get("job_id"), command_id=item.get("id"),
                         kind=item.get("kind"), status=item.get("status"),
                         error=result.get("error"))
+    for item in report.get("overdue") or []:
+        worker_log.emit("activation_overdue", level="warn",
+                        job_id=item.get("dashboard_job_id"),
+                        assignment_id=item.get("assignment_id"),
+                        deck_id=item.get("deck_id"), trunk_id=item.get("trunk_id"),
+                        run_at=item.get("run_at"), status=item.get("status"))
     for item in report.get("assignments") or []:
         failed = item.get("status") != assignments.DONE
         worker_log.emit("assignment", level="error" if failed else "info",

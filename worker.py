@@ -119,6 +119,100 @@ def _fail_missed(job: dict, now: str, conn, lateness_seconds: int) -> dict[str, 
     return result
 
 
+_OVERDUE_DEDUPE_SECONDS = 30 * 24 * 3600
+
+
+def _overdue_reason(job: dict, *, portal_blocked: bool) -> str:
+    error = str(job.get("last_error") or "").strip()
+    next_attempt = job.get("next_attempt_at")
+    if portal_blocked:
+        reason = "Portal API health is blocking mutations - the activation is paused."
+        if error:
+            reason += f" Last error: {error}."
+        return reason
+    if error and next_attempt:
+        return (f"Last activation attempt failed: {error}. "
+                f"Next retry is scheduled for {next_attempt}.")
+    if error:
+        return f"Last activation attempt failed: {error}."
+    if next_attempt:
+        return f"Next activation attempt is scheduled for {next_attempt}."
+    return ("The worker was unavailable at the scheduled time or the activation did not run.")
+
+
+def notify_overdue_assignments(now: str | None = None, *,
+                               conn=None) -> list[dict[str, Any]]:
+    """Notify once per schedule when a pending assignment is still not active after its grace.
+
+    Called on every worker tick, including ticks where portal health blocks mutations (the
+    scheduled activation never ran). Deduplication is keyed by assignment id + scheduled run_at,
+    so rescheduling to a new time can alert again while repeated ticks stay quiet.
+    """
+    stamp = now or db.now_utc()
+    grace = max(0, int(config.ASSIGN_OVERDUE_GRACE_SECONDS))
+    max_late = int(config.ASSIGN_MAX_LATENESS_HOURS) * 3600
+    try:
+        portal_blocked = bool(portal_health.blocks_mutations())
+    except Exception:  # noqa: BLE001 - health lookup must not stop the overdue check
+        portal_blocked = False
+    overdue: list[dict[str, Any]] = []
+    for job in assignments.list_all(status=assignments.PENDING, conn=conn):
+        late = assignments.lateness_seconds(job["run_at"], stamp)
+        if late is None or late < grace:
+            continue
+        effective_due = job.get("next_attempt_at") or job["run_at"]
+        effective_late = assignments.lateness_seconds(effective_due, stamp)
+        if effective_late is not None and effective_late > max_late:
+            # run_due's missed-schedule policy will mark it failed and email assignment_missed.
+            continue
+        dashboard_job_id = job.get("job_id")
+        deck_name = job.get("deck_name") or f"Deck #{job.get('deck_id')}"
+        trunk_name = job.get("trunk_name") or f"trunk #{job.get('trunk_id')}"
+        reason = _overdue_reason(job, portal_blocked=portal_blocked)
+        message = (
+            f"Scheduled activation of deck '{deck_name}' (#{job.get('deck_id')}) on "
+            f"'{trunk_name}' was due at {job.get('run_at')} but the deck is not active. "
+            f"{reason}")
+        details = {
+            "assignment_id": job.get("id"),
+            "deck_id": job.get("deck_id"),
+            "deck_name": deck_name,
+            "trunk_id": job.get("trunk_id"),
+            "trunk_name": trunk_name,
+            "dashboard_job_id": (int(dashboard_job_id)
+                                 if dashboard_job_id is not None else None),
+            "run_at": job.get("run_at"),
+            "status": job.get("status"),
+            "next_attempt_at": job.get("next_attempt_at"),
+            "reason": reason,
+        }
+        if job.get("last_error"):
+            details["error"] = job.get("last_error")
+        try:
+            outcome = notify.send(
+                "scheduled_activation_overdue", message,
+                job_id=int(dashboard_job_id) if dashboard_job_id is not None else None,
+                details=details,
+                dedupe_key=f"assignment_overdue:{job.get('id')}:{job.get('run_at')}",
+                cooldown_seconds=_OVERDUE_DEDUPE_SECONDS)
+        except Exception as exc:  # noqa: BLE001 - notification must not stop the worker tick
+            console.warn(f"could not send the overdue activation notification: {exc}")
+            continue
+        if (isinstance(outcome, dict)
+                and (outcome.get("deduplicated") or outcome.get("skipped"))):
+            continue
+        overdue.append({
+            "assignment_id": job.get("id"),
+            "dashboard_job_id": (int(dashboard_job_id)
+                                 if dashboard_job_id is not None else None),
+            "deck_id": job.get("deck_id"),
+            "trunk_id": job.get("trunk_id"),
+            "run_at": job.get("run_at"),
+            "status": job.get("status"),
+        })
+    return overdue
+
+
 def rollback_job(portal, job_id: int, *, now: str | None = None) -> dict[str, Any]:
     """Put a trunk back on the deck it had before this job ran.
 
