@@ -57,6 +57,12 @@
 - **Rollback polish:** full-width Roll Back card with deck names for current/restored decks,
   scannable impact bullets, inline validation errors, pending rollback state without duplicate
   form, friendly unavailable state, richer recent activity and task summary side panels.
+- **Intelligent billing cycle suggestions:** trunk sync now prefers the confirmed active-deck
+  job cycle for Dumm-E-created decks, then recent confirmed trunk-job history before the portal
+  deck field, records the source (`job`, `job_history`, `portal`, carried/default), refreshes
+  active deck and cycle after activation/rollback, repairs legacy 6/6 values on worker startup,
+  and the upload form shows a source badge plus dynamic First X/T-second helper text
+  (migration `015_trunk_billing_cycle_source.sql`).
 - **Multi-user accounts:** SQLite `users` table (migration `014_users.sql`), legacy `.env` admin
   seeded only while the table is empty, Settings → Dashboard users card (add/edit username,
   display name and role, enable/disable, reset password, delete with confirmation), roles

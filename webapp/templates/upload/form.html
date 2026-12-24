@@ -79,6 +79,7 @@
             <option value="">Choose a trunk&hellip;</option>
             {% for t in trunks %}
               <option value="{{ t.id }}" data-billing-cycle="{{ t.default_billing_cycle or '' }}"
+                      data-billing-cycle-source="{{ t.default_billing_cycle_source or '' }}"
                       {% if trunk_id == t.id|string %}selected{% endif %}>
                 {{ t.name }}{% if t.carrier_name %} — {{ t.carrier_name }}{% endif %}
               </option>
@@ -105,11 +106,11 @@
         </div>
 
         <div class="field-group">
-          <label for="billing_cycle">Billing cycle <span class="field-badge">From trunk</span></label>
+          <label for="billing_cycle">Billing Cycle <span class="field-badge" id="billing-cycle-badge">Default</span></label>
           <input id="billing_cycle" name="billing_cycle"
                  value="{{ billing_cycle or default_billing_cycle }}"
                  data-default="{{ default_billing_cycle }}" placeholder="{{ default_billing_cycle }}">
-          <p class="muted helper-text left">First 12 seconds, then 6-second increments. The cycle you submit with the upload is treated as confirmed; leave blank to resolve it from the file instead.</p>
+          <p class="muted helper-text left" id="billing-cycle-hint">First 12 seconds, then 6-second increments. The cycle you submit with the upload is treated as confirmed; leave blank to resolve it from the file instead.</p>
         </div>
 
         <details class="advanced-box" open>

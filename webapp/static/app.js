@@ -289,20 +289,71 @@ function dateFromFilename(name) {
 (function () {
   var cycle = document.getElementById("billing_cycle");
   var trunk = document.getElementById("trunk_id");
-  if (cycle && trunk) {
-    var fallback = cycle.dataset.default || cycle.value || "";
-    cycle.addEventListener("input", function () {
-      cycle.dataset.manual = "1";
-    });
-    trunk.addEventListener("change", function () {
-      if (cycle.dataset.manual === "1") {
-        return;
-      }
-      var option = trunk.options[trunk.selectedIndex];
-      var hint = option && option.dataset ? option.dataset.billingCycle : "";
-      cycle.value = hint || fallback;
-    });
+  if (!cycle || !trunk) {
+    return;
   }
+  var badge = document.getElementById("billing-cycle-badge");
+  var helper = document.getElementById("billing-cycle-hint");
+  var fallback = cycle.dataset.default || cycle.value || "";
+  var confirmNote = " The cycle you submit with the upload is treated as confirmed;" +
+    " leave blank to resolve it from the file instead.";
+  var sourceLabels = {
+    job: "From Active Deck",
+    job_history: "From Trunk History",
+    portal: "From Portal Deck",
+    carried: "Carried Forward",
+    previous: "Carried Forward",
+    default: "Default",
+    manual: "Manual"
+  };
+  function setBadge(source) {
+    if (badge) {
+      badge.textContent = sourceLabels[source] || sourceLabels.default;
+    }
+  }
+  function updateHint() {
+    if (!helper) {
+      return;
+    }
+    var value = String(cycle.value || "").trim();
+    if (!value) {
+      helper.textContent = "Leave blank to resolve the billing cycle from the file." +
+        confirmNote;
+      return;
+    }
+    var match = /^(\d+)\s*\/\s*(\d+)$/.exec(value);
+    if (match) {
+      helper.textContent = "First " + parseInt(match[1], 10) + " seconds, then " +
+        parseInt(match[2], 10) + "-second increments." + confirmNote;
+    } else {
+      helper.textContent = "Billing cycle must look like 12/6." + confirmNote;
+    }
+  }
+  function selectedOption() {
+    return trunk.options[trunk.selectedIndex] || null;
+  }
+  cycle.addEventListener("input", function () {
+    cycle.dataset.manual = "1";
+    setBadge("manual");
+    updateHint();
+  });
+  trunk.addEventListener("change", function () {
+    if (cycle.dataset.manual === "1") {
+      setBadge("manual");
+      updateHint();
+      return;
+    }
+    var option = selectedOption();
+    var hint = option && option.dataset ? option.dataset.billingCycle : "";
+    cycle.value = hint || fallback;
+    setBadge(option && option.dataset ? option.dataset.billingCycleSource : "");
+    updateHint();
+  });
+  var initial = selectedOption();
+  if (trunk.value && initial && cycle.dataset.manual !== "1") {
+    setBadge(initial.dataset.billingCycleSource || "");
+  }
+  updateHint();
 })();
 
 (function () {

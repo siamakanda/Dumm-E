@@ -289,6 +289,10 @@ def cleanup_stale_worker_state(now: str | None = None) -> dict:
         deck_ownership.backfill_from_operations()
     except Exception:  # noqa: BLE001 - ownership backfill must never block worker startup
         pass
+    try:
+        directory.repair_trunk_billing_cycles()
+    except Exception:  # noqa: BLE001 - cycle repair must never block worker startup
+        pass
     conn = db.connect()
     try:
         reclaimed = commands.reclaim_stale(stamp, stale_after_minutes=0, conn=conn)

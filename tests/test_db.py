@@ -22,6 +22,7 @@ def test_fresh_database_migrates_the_dashboard_tables(tmp_path):
         job_columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
         profile_columns = {row[1] for row in conn.execute("PRAGMA table_info(header_profile)")}
         alias_columns = {row[1] for row in conn.execute("PRAGMA table_info(trunk_alias)")}
+        trunk_columns = {row[1] for row in conn.execute("PRAGMA table_info(trunks)")}
     finally:
         conn.close()
 
@@ -35,7 +36,8 @@ def test_fresh_database_migrates_the_dashboard_tables(tmp_path):
             "failure_stage", "archived_at"} <= job_columns
     assert {"reviewed_at", "reviewed_by"} <= profile_columns
     assert {"reviewed_at", "reviewed_by"} <= alias_columns
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    assert "default_billing_cycle_source" in trunk_columns
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 
 
 def test_migrations_are_idempotent_on_reconnect(tmp_path):
@@ -49,7 +51,7 @@ def test_migrations_are_idempotent_on_reconnect(tmp_path):
     finally:
         second.close()
 
-    assert versions == 14
+    assert versions == 15
 
 
 def test_pragmas_are_enabled(tmp_path):
@@ -167,7 +169,7 @@ def test_migration_recovers_a_partially_applied_install(tmp_path):
     finally:
         raw.close()
 
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     assert columns.count("column_map_json") == 1
     assert columns.count("activate_now") == 1
     assert "header_profile" in tables and "owned_decks" in tables
@@ -203,7 +205,7 @@ def test_concurrent_migrations_serialize_on_one_database(tmp_path):
         check.close()
 
     assert errors == []
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 
 
 def test_statements_handles_multiple_per_line_and_inline_comments():

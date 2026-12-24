@@ -12,6 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import commands
 import config
+import deck_ownership
 import directory
 import job_runner
 import jobs
@@ -349,10 +350,35 @@ def test_upload_page_prefills_billing_cycle_and_trunk_hint(client):
     assert 'value="12/6"' in html
     assert 'data-default="12/6"' in html
     assert 'data-billing-cycle="6/6"' in html
+    assert 'data-billing-cycle-source="portal"' in html
+    assert 'id="billing-cycle-badge"' in html and 'id="billing-cycle-hint"' in html
     assert 'name="effective_date_source"' in html
     js = pathlib.Path(config.ROOT / "webapp/static/app.js").read_text(encoding="utf-8")
     assert "dateFromFilename" in js and "billingCycle" in js
     assert "effective_date_source" in js
+    assert "From Active Deck" in js and "From Trunk History" in js
+    assert "-second increments." in js
+
+
+def test_upload_suggests_confirmed_job_cycle_over_portal_default(client):
+    class HintPortal(_DirPortal):
+        def get_deck(self, deck_id):
+            return {"id": deck_id, "billing_cycle": "6/6"}
+
+    directory.sync_trunks(_DirPortal(), now="2026-12-14T10:00:00Z")
+    job_id = jobs.create_job(status="active", trunk_id=87)
+    jobs.update_job_fields(job_id, switch_deck_id=203, billing_cycle="12/6",
+                           billing_cycle_confirmed=1)
+    deck_ownership.record(203, name="BTCL TNT 12/27/2026", job_id=job_id,
+                          source="dashboard")
+    directory.sync_trunks(HintPortal(), now="2026-12-24T10:00:00Z")
+    _login(client)
+
+    html = client.get("/upload").text
+
+    assert 'data-billing-cycle="12/6"' in html
+    assert 'data-billing-cycle-source="job"' in html
+    assert 'data-billing-cycle="6/6"' not in html
 
 
 def test_upload_derives_a_filename_date_as_a_hint_provenance(client):

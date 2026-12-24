@@ -10,6 +10,7 @@ import assignments
 import config
 import db
 import deck_ownership
+import directory
 import jobs
 import notify
 import portal_health
@@ -18,6 +19,14 @@ from publish import warn_reload_pending
 from ui import console
 
 _UNSET = object()
+
+
+def _record_active_deck(trunk_id, deck_id, *, portal=None, conn=None, now=None) -> None:
+    """Keep the local trunk cache in step after a successful live trunk change."""
+    try:
+        directory.record_active_deck(trunk_id, deck_id, portal=portal, conn=conn, now=now)
+    except Exception:  # noqa: BLE001 - cache refresh must never undo a successful switch
+        pass
 
 
 def run_job(portal, job_id: int, *, now: str | None = None) -> dict[str, Any] | None:
@@ -151,6 +160,7 @@ def rollback_job(portal, job_id: int, *, now: str | None = None) -> dict[str, An
                                     f"{_deck_label(actual)}, expected {_deck_label(target)}")
         if not assignments.mark_rolled_back(job_id, conn=conn, now=now):
             return _refused(job_id, "already rolled back")
+        _record_active_deck(job["trunk_id"], target, portal=portal, conn=conn, now=now)
         _clear_health_paths(now, [
             ("PATCH", f"carrier-trunks/{job['trunk_id']}"),
             ("GET", f"carrier-trunks/{job['trunk_id']}"),
@@ -367,6 +377,8 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
                               will_retry=False)
             else:
                 _advance_job(job, _UNSET)
+                _record_active_deck(job["trunk_id"], job["deck_id"], portal=portal,
+                                    conn=conn, now=now)
                 _notify_activated(job, previous=previous, already_assigned=True, now=now)
                 _clear_health_paths(now, [
                     ("GET", f"carrier-trunks/{job['trunk_id']}"),
@@ -405,6 +417,8 @@ def _run_one(portal, job: dict, conn, now: str) -> dict[str, Any]:
                               will_retry=False)
             else:
                 _advance_job(job, previous)
+                _record_active_deck(job["trunk_id"], job["deck_id"], portal=portal,
+                                    conn=conn, now=now)
                 _notify_activated(job, previous=previous, response=response, now=now)
                 _clear_health_paths(now, [
                     ("PATCH", f"carrier-trunks/{job['trunk_id']}"),
