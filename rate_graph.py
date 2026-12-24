@@ -93,6 +93,31 @@ def _series_summary(values: list[Decimal], places: int) -> dict:
     }
 
 
+def _with_cumulative(result: dict) -> dict:
+    """Add running prefix totals from the lowest band through each band."""
+    old_total = int((result.get("old") or {}).get("count") or 0)
+    new_total = int((result.get("new") or {}).get("count") or 0)
+    old_cum = 0
+    new_cum = 0
+    for bucket in result.get("buckets") or []:
+        old_cum += int(bucket.get("old_count") or 0)
+        new_cum += int(bucket.get("new_count") or 0)
+        bucket["old_cumulative"] = old_cum
+        bucket["new_cumulative"] = new_cum
+        bucket["old_cumulative_pct"] = (
+            round(100.0 * old_cum / old_total, 1) if old_total else 0.0)
+        bucket["new_cumulative_pct"] = (
+            round(100.0 * new_cum / new_total, 1) if new_total else 0.0)
+        bucket["cumulative_diff"] = new_cum - old_cum
+        if bucket.get("overflow"):
+            bucket["cumulative_label"] = f"All Rates ({bucket.get('label', '')})"
+        elif bucket.get("last"):
+            bucket["cumulative_label"] = f"Up To {bucket.get('high', '')} (Inclusive)"
+        else:
+            bucket["cumulative_label"] = f"Below {bucket.get('high', '')}"
+    return result
+
+
 def choose_step(low: Decimal, high: Decimal, ordered: list[Decimal],
                 *, max_buckets: int = MAX_BUCKETS) -> Decimal:
     """Pick a nice step sized for the dense part (up to p95) with ~10-12 detailed bands."""
@@ -113,20 +138,20 @@ def _build_buckets(old_values: list[Decimal], new_values: list[Decimal],
                    max_buckets: int = MAX_BUCKETS) -> dict:
     combined = sorted(old_values + new_values)
     if not combined:
-        return {
+        return _with_cumulative({
             "old": {"count": 0, "min": "—", "max": "—", "median": "—"},
             "new": {"count": 0, "min": "—", "max": "—", "median": "—"},
             "step": "0.0000", "all_equal": False, "truncated": False,
             "overflow_count": 0, "overflow_old": 0, "overflow_new": 0,
             "buckets": [],
-        }
+        })
     low, high = combined[0], combined[-1]
     if low == high:
         places = _places(Decimal(1), low)
         old_sorted, new_sorted = sorted(old_values), sorted(new_values)
         old_summary = _series_summary(old_sorted, places)
         new_summary = _series_summary(new_sorted, places)
-        return {
+        return _with_cumulative({
             "old": old_summary, "new": new_summary,
             "step": _fmt(Decimal(0), places), "all_equal": True, "truncated": False,
             "overflow_count": 0, "overflow_old": 0, "overflow_new": 0,
@@ -139,7 +164,7 @@ def _build_buckets(old_values: list[Decimal], new_values: list[Decimal],
                 "diff": len(new_values) - len(old_values),
                 "last": True, "overflow": False,
             }],
-        }
+        })
     used_step = step or choose_step(low, high, combined, max_buckets=max_buckets)
     start = _floor_to(low, used_step)
     cutoff = start + used_step * max_buckets
@@ -190,14 +215,14 @@ def _build_buckets(old_values: list[Decimal], new_values: list[Decimal],
             "diff": overflow_new - overflow_old,
             "last": True, "overflow": True,
         })
-    return {
+    return _with_cumulative({
         "old": _series_summary(old_sorted, places),
         "new": _series_summary(new_sorted, places),
         "step": _fmt(used_step, places), "all_equal": False, "truncated": overflow,
         "overflow_count": overflow_old + overflow_new,
         "overflow_old": overflow_old, "overflow_new": overflow_new,
         "buckets": buckets,
-    }
+    })
 
 
 def compare_histograms(old_values: list[Decimal], new_values: list[Decimal], *,
@@ -245,6 +270,9 @@ def histogram(values: list[Decimal], *, step: Decimal | None = None,
         "overflow_count": compared["overflow_new"], "buckets": [{
             "low": bucket["low"], "high": bucket["high"], "label": bucket["label"],
             "count": bucket["new_count"], "pct": bucket["new_pct"],
+            "cumulative_count": bucket["new_cumulative"],
+            "cumulative_pct": bucket["new_cumulative_pct"],
+            "cumulative_label": bucket["cumulative_label"],
             "last": bucket["last"], "overflow": bucket["overflow"],
         } for bucket in compared["buckets"]],
     }

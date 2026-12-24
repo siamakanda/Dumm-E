@@ -1820,3 +1820,11 @@ table.data th.prefix-nxx, table.data td.prefix-nxx {
 }
 .finding-rows-wrap table.data th.prefix-cc,
 .finding-rows-wrap table.data td.prefix-cc { padding-left: 10px; }
+
+
+/* --- rate chart cumulative view ------------------------------------------ */
+
+.rate-graph-view { margin: 0; }
+.rate-compare-band { line-height: 1.25; }
+.rate-compare-band .cumulative-bound { display: block; }
+.rate-compare-band .band-range { display: block; font-size: 9.5px; white-space: nowrap; }

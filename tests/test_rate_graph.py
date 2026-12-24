@@ -308,7 +308,7 @@ def test_graph_compares_uploaded_deck_with_active_deck(client, tmp_path):
     assert "Uploaded Deck" in html and "Active Deck" in html
     assert ">NEW<" not in html and ">OLD<" not in html
     assert "0.0070" in html and "0.0050" in html
-    assert "Difference (Uploaded &minus; Active)" in html
+    assert "Band Difference" in html and "Cumulative Difference" in html
     assert "Uploaded &minus; Active" in html
     assert "Both series share one count scale" in html
     assert 'aria-label="Uploaded Deck BTCL TNT 12/27/2026: 1 prefixes in 0.0020 – 0.0025' in html
@@ -400,3 +400,79 @@ def test_graph_explains_pending_diff_and_aged_out_detail(client, tmp_path):
     assert "Per-prefix diff detail aged out" in pruned.text
     assert 'class="rate-compare-bars"' not in pruned.text
     assert 'class="rate-bar-row"' in pruned.text
+
+
+def test_compare_histograms_cumulative_totals_run_from_top_to_bottom():
+    old_values = [Decimal("0.001")] * 4 + [Decimal("0.003")] * 2
+    new_values = [Decimal("0.001")] * 6 + [Decimal("0.002")]
+    result = rate_graph.compare_histograms(
+        old_values, new_values, step=Decimal("0.002"))
+
+    first, last = result["buckets"]
+    assert first["new_cumulative"] == 6 and first["old_cumulative"] == 4
+    assert first["cumulative_diff"] == 2
+    assert first["new_cumulative_pct"] == 85.7
+    assert first["old_cumulative_pct"] == 66.7
+    assert first["cumulative_label"] == "Below 0.0020"
+    assert last["new_cumulative"] == 7 and last["old_cumulative"] == 6
+    assert last["cumulative_diff"] == 1
+    assert last["new_cumulative_pct"] == 100.0
+    assert last["old_cumulative_pct"] == 100.0
+    assert last["cumulative_label"] == "Up To 0.0040 (Inclusive)"
+
+
+def test_single_histogram_cumulative_reaches_total_at_overflow_bucket():
+    result = rate_graph.histogram([
+        Decimal("0.0001"), Decimal("0.0005"), Decimal("0.001"),
+        Decimal("0.0014"), Decimal("0.0015"), Decimal("0.002"), Decimal("0.01"),
+    ])
+    buckets = result["buckets"]
+    running = [bucket["cumulative_count"] for bucket in buckets]
+    assert running == sorted(running)
+    assert running[-1] == 7 == result["count"]
+    assert buckets[-1]["cumulative_pct"] == 100.0
+    assert buckets[-1]["cumulative_label"] == "All Rates (≥ 0.0028)"
+    assert all(bucket["cumulative_pct"] <= 100.0 for bucket in buckets)
+    assert all(bucket["cumulative_count"] == bucket["count"]
+               for bucket in buckets[:1])
+
+
+def test_graph_cumulative_view_renders_running_totals_and_links(client, tmp_path):
+    job_id = _job_with_converted(tmp_path)
+    jobs.update_job_fields(job_id, requested_deck_name="BTCL TNT 12/27/2026")
+    deck_ownership.record(203, name="BTCL TNT 12/16/2026", source="test")
+    _save_comparison_diff(job_id)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/graph?view=cumulative")
+
+    assert page.status_code == 200
+    html = page.text
+    assert "Cumulative prefixes below each price-band boundary" in html
+    assert "Cumulative Uploaded &minus; Active" in html
+    assert "When cumulative" not in html
+    assert "Uploaded Cumulative" in html and "Active Cumulative" in html
+    assert "Cumulative Difference" in html
+    assert ">Cumulative</a>" in html
+    assert re.search(rf'href="/jobs/{job_id}/graph\?metric=intra[^"]*view=cumulative', html)
+    # Band 0.0020-0.0025: uploaded cumulative 2/3 (66.7%), active 1/3 (33.3%), diff +1.
+    assert "value=\"2\"" in html and "66.7%" in html
+    assert "value=\"1\"" in html and "33.3%" in html
+    assert "Below 0.0015" in html
+    assert "Up To 0.0070 (Inclusive)" in html
+    assert "cumulative prefixes in 0.0020 – 0.0025" in html
+
+
+def test_single_deck_cumulative_view_uses_full_deck_scale(client, tmp_path):
+    job_id = _job_with_converted(tmp_path)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/graph?view=cumulative")
+
+    assert page.status_code == 200
+    html = page.text
+    assert "Cumulative prefixes below each price-band boundary" in html
+    assert "Cumulative Prefixes" in html and "Cumulative Share" in html
+    assert "All Rates (≥ 0.0038)" in html
+    assert "100.0%" in html
+    assert 'max="4"' in html

@@ -75,6 +75,10 @@
   in favor of **No Rate Change**, shows signed **% Change**, and supports NPA, NXX and full
   prefix search in Review and Preview (backend keys `npa`/`nxx` on diff rows); prefix columns
   are visually compact and grouped so `Country Code NPA NXX` reads like one full prefix.
+- **Rate Chart cumulative view:** Band Counts / Cumulative toggle adds running prefix totals from
+  the lowest rate band downward, with separate Uploaded and Active cumulative counts/shares,
+  cumulative difference, Below/Up To/All Rates boundary labels and cumulative columns in the
+  accessible table.
 - **One-command deployment:** `deploy.sh --pull` now ignores untracked files, pulls as the repo
   owner, backs up SQLite, installs dependencies only when lock files changed, applies migrations
   as the service user, restarts and health-checks, rolls back code on failure, and adds a

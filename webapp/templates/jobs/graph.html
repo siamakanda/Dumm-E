@@ -7,13 +7,19 @@
       {% if comparison %}
         <h2>Rate Chart — {{ uploaded_deck_name }} vs {{ active_deck_name }}</h2>
         <p class="card-sub">
-          Prefix counts by price band — {{ uploaded_deck_name }} compared with
+          {% if view == 'cumulative' %}
+            Cumulative prefixes below each price-band boundary —
+          {% else %}
+            Prefix counts by price band —
+          {% endif %}
+          {{ uploaded_deck_name }} compared with
           {{ active_deck_name }} on {{ trunk.name if trunk else (job.trunk_id or "this trunk") }}.
         </p>
       {% else %}
         <h2>Rate Chart — {{ uploaded_deck_name }}</h2>
         <p class="card-sub">
-          Prefix counts by price band for the uploaded deck
+          {% if view == 'cumulative' %}Cumulative prefixes below each price-band boundary{% else %}Prefix counts by price band{% endif %}
+          for the uploaded deck
           {% if selected %}&mdash; <span class="mono">{{ selected.original_name or selected.path }}</span>{% endif %}.
         </p>
       {% endif %}
@@ -25,11 +31,18 @@
     <nav class="chips" aria-label="Rate column">
       {% for opt in metric_options %}
         <a class="chip {% if opt.key == metric %}selected{% endif %}"
-           href="/jobs/{{ job.id }}/graph?metric={{ opt.key }}{% if selected_step != 'auto' %}&amp;step={{ selected_step }}{% endif %}{% if not comparison and selected %}&amp;file_id={{ selected.id }}{% endif %}">{{ opt.label }}</a>
+           href="/jobs/{{ job.id }}/graph?metric={{ opt.key }}{% if selected_step != 'auto' %}&amp;step={{ selected_step }}{% endif %}{% if view != 'band' %}&amp;view={{ view }}{% endif %}{% if not comparison and selected %}&amp;file_id={{ selected.id }}{% endif %}">{{ opt.label }}</a>
       {% endfor %}
+    </nav>
+    <nav class="chips rate-graph-view" aria-label="Chart counting view">
+      <a class="chip {% if view == 'band' %}selected{% endif %}"
+         href="/jobs/{{ job.id }}/graph?metric={{ metric }}{% if selected_step != 'auto' %}&amp;step={{ selected_step }}{% endif %}{% if not comparison and selected %}&amp;file_id={{ selected.id }}{% endif %}">Band Counts</a>
+      <a class="chip {% if view == 'cumulative' %}selected{% endif %}"
+         href="/jobs/{{ job.id }}/graph?metric={{ metric }}{% if selected_step != 'auto' %}&amp;step={{ selected_step }}{% endif %}&amp;view=cumulative{% if not comparison and selected %}&amp;file_id={{ selected.id }}{% endif %}">Cumulative</a>
     </nav>
     <form method="get" action="/jobs/{{ job.id }}/graph" class="inline rate-graph-file-form auto-submit">
       <input type="hidden" name="metric" value="{{ metric }}">
+      {% if view != 'band' %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
       {% if not comparison and selected %}<input type="hidden" name="file_id" value="{{ selected.id }}">{% endif %}
       <label class="select-field" for="graph-step">
         <span class="sr-only">Band width</span>
@@ -45,6 +58,7 @@
       <form method="get" action="/jobs/{{ job.id }}/graph" class="inline rate-graph-file-form auto-submit">
         <input type="hidden" name="metric" value="{{ metric }}">
         <input type="hidden" name="step" value="{{ selected_step }}">
+        {% if view != 'band' %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
         <label class="select-field" for="graph-file">
           <span class="sr-only">Converted file</span>
           <select id="graph-file" name="file_id" aria-label="Converted file">
@@ -131,38 +145,48 @@
         <div class="rate-compare-row-head" aria-hidden="true">
           <span>Rate Band</span>
           <span>Uploaded Deck &middot; Active Deck</span>
-          <span class="rate-compare-delta-head">Uploaded &minus; Active</span>
+          <span class="rate-compare-delta-head">{% if view == 'cumulative' %}Cumulative Uploaded &minus; Active{% else %}Uploaded &minus; Active{% endif %}</span>
         </div>
         {% for bucket in graph.buckets %}
+          {% set band_label = bucket.label if bucket.overflow else bucket.low ~ " – " ~ bucket.high ~ (" (inclusive)" if bucket.last else "") %}
+          {% set is_cum = view == 'cumulative' %}
+          {% set new_val = bucket.new_cumulative if is_cum else bucket.new_count %}
+          {% set old_val = bucket.old_cumulative if is_cum else bucket.old_count %}
+          {% set new_pct = bucket.new_cumulative_pct if is_cum else bucket.new_pct %}
+          {% set old_pct = bucket.old_cumulative_pct if is_cum else bucket.old_pct %}
+          {% set diff_val = bucket.cumulative_diff if is_cum else bucket.diff %}
           <div class="rate-compare-row">
             <div class="rate-compare-band mono">
-              {% if bucket.overflow %}{{ bucket.label }}{% else %}{{ bucket.low }} &ndash; {{ bucket.high }}{% if bucket.last %} (inclusive){% endif %}{% endif %}
+              {% if is_cum %}
+                <span class="cumulative-bound">{{ bucket.cumulative_label }}</span>
+                <span class="band-range muted">{{ band_label }}</span>
+              {% else %}{{ band_label }}{% endif %}
             </div>
             <div class="rate-compare-series">
               <div class="rate-compare-bar-line">
                 <span class="rate-compare-series-label new">Uploaded</span>
                 <progress class="rate-compare-progress new"
                           max="{{ max_bucket_count or 1 }}"
-                          value="{{ bucket.new_count }}"
-                          aria-label="Uploaded Deck {{ uploaded_deck_name }}: {{ bucket.new_count }} prefixes in {{ bucket.label }} ({{ "%.1f" | format(bucket.new_pct) }}%)"></progress>
-                <span class="rate-compare-count"><strong>{{ bucket.new_count }}</strong><span class="muted">{{ "%.1f" | format(bucket.new_pct) }}%</span></span>
+                          value="{{ new_val }}"
+                          aria-label="Uploaded Deck {{ uploaded_deck_name }}: {{ new_val }} {% if is_cum %}cumulative {% endif %}prefixes in {{ bucket.label }} ({{ "%.1f" | format(new_pct) }}%)"></progress>
+                <span class="rate-compare-count"><strong>{{ new_val }}</strong><span class="muted">{{ "%.1f" | format(new_pct) }}%</span></span>
               </div>
               <div class="rate-compare-bar-line">
                 <span class="rate-compare-series-label old">Active</span>
                 <progress class="rate-compare-progress old"
                           max="{{ max_bucket_count or 1 }}"
-                          value="{{ bucket.old_count }}"
-                          aria-label="Active Deck {{ active_deck_name }}: {{ bucket.old_count }} prefixes in {{ bucket.label }} ({{ "%.1f" | format(bucket.old_pct) }}%)"></progress>
-                <span class="rate-compare-count"><strong>{{ bucket.old_count }}</strong><span class="muted">{{ "%.1f" | format(bucket.old_pct) }}%</span></span>
+                          value="{{ old_val }}"
+                          aria-label="Active Deck {{ active_deck_name }}: {{ old_val }} {% if is_cum %}cumulative {% endif %}prefixes in {{ bucket.label }} ({{ "%.1f" | format(old_pct) }}%)"></progress>
+                <span class="rate-compare-count"><strong>{{ old_val }}</strong><span class="muted">{{ "%.1f" | format(old_pct) }}%</span></span>
               </div>
             </div>
             <div class="rate-compare-delta-cell">
-              {% if bucket.diff > 0 %}
-                <span class="rate-compare-delta up" aria-label="Uploaded Deck has {{ bucket.diff }} more prefixes in this band">+{{ bucket.diff }}</span>
-              {% elif bucket.diff < 0 %}
-                <span class="rate-compare-delta down" aria-label="Active Deck has {{ -bucket.diff }} more prefixes in this band">&minus;{{ -bucket.diff }}</span>
+              {% if diff_val > 0 %}
+                <span class="rate-compare-delta up" aria-label="Uploaded Deck has {{ diff_val }} more {% if is_cum %}cumulative {% endif %}prefixes through this band">+{{ diff_val }}</span>
+              {% elif diff_val < 0 %}
+                <span class="rate-compare-delta down" aria-label="Active Deck has {{ -diff_val }} more {% if is_cum %}cumulative {% endif %}prefixes through this band">&minus;{{ -diff_val }}</span>
               {% else %}
-                <span class="rate-compare-delta zero" aria-label="No difference in this band">0</span>
+                <span class="rate-compare-delta zero" aria-label="No cumulative difference through this band">0</span>
               {% endif %}
             </div>
           </div>
@@ -170,7 +194,11 @@
       </div>
 
       <p class="settings-meta rate-compare-scale-note">
-        Both series share one count scale. The right column shows Uploaded Deck &minus; Active Deck for each band.
+        {% if view == 'cumulative' %}
+          Both series share one cumulative count scale from the lowest band downward; the right column shows cumulative Uploaded Deck &minus; Active Deck.
+        {% else %}
+          Both series share one count scale. The right column shows Uploaded Deck &minus; Active Deck for each band.
+        {% endif %}
       </p>
 
       <p class="settings-meta">
@@ -192,22 +220,24 @@
             <thead>
               <tr>
                 <th scope="col">Rate band</th>
-                <th scope="col">Uploaded count</th>
-                <th scope="col">Uploaded share</th>
-                <th scope="col">Active count</th>
-                <th scope="col">Active share</th>
-                <th scope="col">Difference (Uploaded &minus; Active)</th>
+                <th scope="col">Uploaded Band</th>
+                <th scope="col">Uploaded Cumulative</th>
+                <th scope="col">Active Band</th>
+                <th scope="col">Active Cumulative</th>
+                <th scope="col">Band Difference</th>
+                <th scope="col">Cumulative Difference</th>
               </tr>
             </thead>
             <tbody>
               {% for bucket in graph.buckets %}
                 <tr>
                   <td class="mono">{% if bucket.overflow %}{{ bucket.label }}{% else %}{{ bucket.low }} &ndash; {{ bucket.high }}{% if bucket.last %} (inclusive){% endif %}{% endif %}</td>
-                  <td>{{ bucket.new_count }}</td>
-                  <td>{{ "%.1f" | format(bucket.new_pct) }}%</td>
-                  <td>{{ bucket.old_count }}</td>
-                  <td>{{ "%.1f" | format(bucket.old_pct) }}%</td>
+                  <td>{{ bucket.new_count }} <span class="muted">({{ "%.1f" | format(bucket.new_pct) }}%)</span></td>
+                  <td>{{ bucket.new_cumulative }} <span class="muted">({{ "%.1f" | format(bucket.new_cumulative_pct) }}%)</span></td>
+                  <td>{{ bucket.old_count }} <span class="muted">({{ "%.1f" | format(bucket.old_pct) }}%)</span></td>
+                  <td>{{ bucket.old_cumulative }} <span class="muted">({{ "%.1f" | format(bucket.old_cumulative_pct) }}%)</span></td>
                   <td>{% if bucket.diff > 0 %}+{% endif %}{{ bucket.diff }}</td>
+                  <td>{% if bucket.cumulative_diff > 0 %}+{% endif %}{{ bucket.cumulative_diff }}</td>
                 </tr>
               {% endfor %}
             </tbody>
@@ -228,13 +258,17 @@
       <div class="metric"><span class="metric-value mono">{{ graph.median }}</span><span class="metric-label">Median rate</span></div>
     </div>
 
-    <div class="rate-bars" role="img" aria-label="{{ graph.metric_label }} distribution across {{ graph.buckets | length }} price band(s)">
+    <div class="rate-bars" role="img" aria-label="{{ graph.metric_label }} {% if view == 'cumulative' %}cumulative {% endif %}distribution across {{ graph.buckets | length }} price band(s)">
       {% for bucket in graph.buckets %}
+        {% set is_cum = view == 'cumulative' %}
+        {% set bar_val = bucket.cumulative_count if is_cum else bucket.count %}
+        {% set bar_pct = bucket.cumulative_pct if is_cum else bucket.pct %}
+        {% set bar_label = bucket.cumulative_label if is_cum else bucket.label %}
         <div class="rate-bar-row">
-          <span class="rate-bar-label mono">{{ bucket.label }}</span>
-          <progress class="rate-bar-progress" max="{{ max_bucket_count or 1 }}" value="{{ bucket.count }}"
-                    aria-label="{{ bucket.count }} prefixes in {{ bucket.label }}"></progress>
-          <span class="rate-bar-value"><strong>{{ bucket.count }}</strong><span class="muted">{{ "%.1f" | format(bucket.pct) }}%</span></span>
+          <span class="rate-bar-label mono" title="{{ bucket.label }}">{{ bar_label }}</span>
+          <progress class="rate-bar-progress" max="{{ max_bucket_count or 1 }}" value="{{ bar_val }}"
+                    aria-label="{{ bar_val }} {% if is_cum %}cumulative {% endif %}prefixes in {{ bucket.label }}"></progress>
+          <span class="rate-bar-value"><strong>{{ bar_val }}</strong><span class="muted">{{ "%.1f" | format(bar_pct) }}%</span></span>
         </div>
       {% endfor %}
     </div>
@@ -252,7 +286,7 @@
         <table class="data">
           <caption>{{ graph.metric_label }} price bands</caption>
           <thead>
-            <tr><th scope="col">Rate band</th><th scope="col">Prefixes</th><th scope="col">Share</th></tr>
+            <tr><th scope="col">Rate band</th><th scope="col">Band Prefixes</th><th scope="col">Band Share</th><th scope="col">Cumulative Prefixes</th><th scope="col">Cumulative Share</th></tr>
           </thead>
           <tbody>
             {% for bucket in graph.buckets %}
@@ -260,6 +294,8 @@
                 <td class="mono">{% if bucket.overflow %}{{ bucket.label }}{% else %}{{ bucket.low }} &ndash; {{ bucket.high }}{% if bucket.last %} (inclusive){% endif %}{% endif %}</td>
                 <td>{{ bucket.count }}</td>
                 <td>{{ "%.1f" | format(bucket.pct) }}%</td>
+                <td>{{ bucket.cumulative_count }} <span class="muted">({{ bucket.cumulative_label }})</span></td>
+                <td>{{ "%.1f" | format(bucket.cumulative_pct) }}%</td>
               </tr>
             {% endfor %}
           </tbody>

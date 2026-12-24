@@ -234,6 +234,8 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
     step_raw = str(request.query_params.get("step") or "auto").strip().lower()
     step_value = rate_graph.parse_step(step_raw)
     selected_step = str(step_value) if step_value is not None else "auto"
+    view_raw = str(request.query_params.get("view") or "band").strip().lower()
+    view = "cumulative" if view_raw == "cumulative" else "band"
     summary = context.get("diff_summary")
     uploaded_deck_name = (context.get("uploaded_deck_name")
                           or context["job"].get("requested_deck_name")
@@ -305,13 +307,21 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
                      "count": 0, "invalid": 0, "buckets": [],
                      "error": "no uploaded deck is available yet"}
 
-    max_count = max((
-        bucket.get("count", max(bucket.get("old_count", 0),
-                                bucket.get("new_count", 0)))
-        for bucket in graph.get("buckets", [])), default=0)
+    if view == "cumulative":
+        if comparison is not None:
+            max_count = max(int(graph.get("new", {}).get("count") or 0),
+                            int(graph.get("old", {}).get("count") or 0))
+        else:
+            max_count = int(graph.get("count") or 0)
+    else:
+        max_count = max((
+            bucket.get("count", max(bucket.get("old_count", 0),
+                                    bucket.get("new_count", 0)))
+            for bucket in graph.get("buckets", [])), default=0)
     context.update({
         "converted": converted, "selected": selected, "graph": graph,
         "comparison": comparison is not None, "compare_note": compare_note,
+        "view": view,
         "uploaded_deck_name": uploaded_deck_name,
         "active_deck_name": active_deck_name,
         "metric": metric, "metric_options": [
