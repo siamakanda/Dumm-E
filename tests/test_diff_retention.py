@@ -133,7 +133,7 @@ def test_diff_page_explains_that_detail_aged_out(monkeypatch):
     page = client.get(f"/jobs/{job_id}/review")
 
     assert page.status_code == 200
-    assert "Detailed per-prefix diff rows aged out" in page.text
+    assert "Detailed per-prefix comparison rows aged out" in page.text
     assert "Diff rows" not in page.text
     assert "Download CSV" not in page.text
     assert "1201200" not in page.text

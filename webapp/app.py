@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import secrets
+from decimal import Decimal, InvalidOperation
 import time
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from starlette.routing import Match
 from starlette.responses import RedirectResponse
 
 import config
+import prefixes
 import ui
 import web_log
 from webapp import security
@@ -206,6 +208,20 @@ def _utc_short_filter(value) -> str:
     return f"{moment.day:02d} {moment.strftime('%b %Y')} · {moment.strftime('%H:%M')}"
 
 
+def _signed_pct_filter(value) -> str:
+    if value is None or str(value).strip() == "":
+        return "—"
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return str(value)
+    if number == 0:
+        return "0.00%"
+    if number > 0:
+        return f"+{number:.2f}%"
+    return f"-{abs(number):.2f}%"
+
+
 def _bytesize_filter(value) -> str:
     try:
         number = float(value)
@@ -243,6 +259,8 @@ def create_app() -> FastAPI:
     templates.env.filters["short_datetime"] = _short_datetime_filter
     templates.env.filters["utc_short"] = _utc_short_filter
     templates.env.filters["bytesize"] = _bytesize_filter
+    templates.env.filters["prefix_parts"] = prefixes.split_prefix
+    templates.env.filters["signed_pct"] = _signed_pct_filter
     static_dir = BASE_DIR / "static"
     try:
         static_stamp = max(int((static_dir / name).stat().st_mtime)

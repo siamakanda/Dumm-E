@@ -22,13 +22,15 @@ import deck_ownership
 import directory
 import jobs
 import learning
+import preview
 from cleaner import read_clean
 from mapper import resolve_columns
 from webapp.deps import render
 
 DIFF_PAGE_SIZE = 100
-DIFF_CHANGES = (("all", "All"), ("new", "New"), ("removed", "Removed"),
-                ("increase", "Increase"), ("decrease", "Decrease"))
+DIFF_CHANGES = (("all", "All Results"), ("new", "New"), ("removed", "Removed"),
+                ("increase", "Rate Increased"), ("decrease", "Rate Decreased"),
+                ("unchanged", "No Rate Change"))
 EDITABLE_STATUSES = {"draft", "needs_input", "ready_for_review", "failed"}
 STEP_LABELS = ("Review Deck", "Activate")
 NOTICES = {
@@ -56,7 +58,7 @@ NOTICES = {
     "scheduled": "Activation scheduled.",
     "schedule_cancelled": "Schedule cancelled.",
     "rollback_requested": "Rollback requested — waiting for the worker.",
-    "diff_retry": "Diff retry requested — the worker will recompute it.",
+    "diff_retry": "Rate comparison retry requested — the worker will recompute it.",
     "retry_queued": "Retry queued.",
     "publish_retry_queued": "Retry publish queued — the worker will resume publishing without reconverting.",
     "activation_rescheduled": "Activation rescheduled.",
@@ -458,6 +460,35 @@ def _render_understood(request: Request, job_id: int, *, errors=None,
 REVIEW_DIFF_PAGE_SIZE = 12
 
 
+def _affected_row_tables(ctx: dict, job_id: int) -> dict:
+    """Read affected converted rows for finding row indexes (bounded inline table)."""
+    files = ctx.get("files") or []
+    converted = [f for f in files if f.get("role") == "converted"]
+    by_id = {int(f["id"]): f for f in converted if f.get("id") is not None}
+    fallback = converted[0] if len(converted) == 1 else None
+    tables: dict = {}
+    max_inline = 2000
+    for finding in ctx.get("findings") or []:
+        rows = finding.get("rows") or []
+        if not rows:
+            continue
+        target = by_id.get(finding.get("file_id")) or fallback
+        if not target:
+            continue
+        path = Path(str(target.get("path") or ""))
+        if not path.is_file():
+            continue
+        data = preview.read_selected_rows(path, rows, limit=max_inline)
+        if data["rows"]:
+            tables[int(finding["id"])] = {
+                "columns": data["columns"],
+                "rows": data["rows"],
+                "total": len(rows),
+                "truncated": len(rows) > max_inline,
+            }
+    return tables
+
+
 def _review_diff_context(request: Request, job_id: int, ctx: dict) -> None:
     """Add the compact review-screen diff table and coverage numbers."""
     summary = ctx.get("diff_summary")
@@ -471,10 +502,15 @@ def _review_diff_context(request: Request, job_id: int, ctx: dict) -> None:
     ctx["coverage"] = {
         "prefix_count": prefix_count,
         "active_prefix_count": active_count,
+        "difference": prefix_count - active_count,
         "pct": (100.0 * prefix_count / active_count) if active_count else None,
     }
+    ctx["diff_changes"] = DIFF_CHANGES
+    ctx["finding_tables"] = _affected_row_tables(ctx, job_id)
     ctx["review_change"] = "all"
     ctx["review_q"] = ""
+    ctx["review_npa"] = ""
+    ctx["review_nxx"] = ""
     ctx["review_rows"] = []
     ctx["review_total"] = 0
     ctx["review_page"] = 1
@@ -485,6 +521,8 @@ def _review_diff_context(request: Request, job_id: int, ctx: dict) -> None:
     if not summary or counts.get("unavailable"):
         return
     q = request.query_params.get("q", "").strip()
+    npa = "".join(ch for ch in str(request.query_params.get("npa") or "") if ch.isdigit())
+    nxx = "".join(ch for ch in str(request.query_params.get("nxx") or "") if ch.isdigit())
     change = request.query_params.get("change", "all").strip().lower()
     allowed_changes = {key for key, _ in DIFF_CHANGES}
     if change not in allowed_changes:
@@ -493,12 +531,14 @@ def _review_diff_context(request: Request, job_id: int, ctx: dict) -> None:
     page = int(raw_page) if raw_page.isdigit() and int(raw_page) > 0 else 1
     rows, total = jobs.query_diff_rows(
         job_id, change=None if change == "all" else change, q=q,
+        npa=npa or None, nxx=nxx or None,
         page=page, page_size=REVIEW_DIFF_PAGE_SIZE)
     pages = max(1, math.ceil(total / REVIEW_DIFF_PAGE_SIZE)) if total else 1
     if total and page > pages:
         page = pages
         rows, total = jobs.query_diff_rows(
             job_id, change=None if change == "all" else change, q=q,
+            npa=npa or None, nxx=nxx or None,
             page=page, page_size=REVIEW_DIFF_PAGE_SIZE)
 
     def _url(page_number: int) -> str:
@@ -507,6 +547,10 @@ def _review_diff_context(request: Request, job_id: int, ctx: dict) -> None:
             pairs.append(("change", change))
         if q:
             pairs.append(("q", q))
+        if npa:
+            pairs.append(("npa", npa))
+        if nxx:
+            pairs.append(("nxx", nxx))
         if page_number > 1:
             pairs.append(("page", str(page_number)))
         query = urlencode(pairs)
@@ -515,6 +559,8 @@ def _review_diff_context(request: Request, job_id: int, ctx: dict) -> None:
     ctx.update({
         "review_change": change,
         "review_q": q,
+        "review_npa": npa,
+        "review_nxx": nxx,
         "review_rows": rows,
         "review_total": total,
         "review_page": page,

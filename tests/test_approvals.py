@@ -60,7 +60,7 @@ def test_checklist_reports_every_blocker_in_order():
     assert len(blockers) == 6
     assert "Reprocess deck" in blockers[0]
     assert "validation errors" in blockers[1]
-    assert "Rate diff against the active deck is unavailable" in blockers[2]
+    assert "Rate comparison against the current deck is unavailable" in blockers[2]
     assert "billing cycle" in blockers[3]
     assert "valid trunk" in blockers[4]
     assert "no converted deck" in blockers[5]
@@ -72,7 +72,7 @@ def test_checklist_shows_diff_progress_while_the_diff_is_computing():
         diff_progress={"state": "running"})
 
     assert blockers == [
-        "Rate diff is still computing - approval will unlock when it finishes."]
+        "Rate comparison is still computing - approval will unlock when it finishes."]
 
 
 def test_checklist_treats_missing_summary_before_diff_progress_as_computing():
@@ -81,7 +81,7 @@ def test_checklist_treats_missing_summary_before_diff_progress_as_computing():
     blockers = approvals.checklist(job, [], None, trunk=TRUNK, diff_progress=None)
 
     assert blockers == [
-        "Rate diff is still computing - approval will unlock when it finishes."]
+        "Rate comparison is still computing - approval will unlock when it finishes."]
 
     failed = approvals.checklist(
         job, [], None, trunk=TRUNK, diff_progress={"state": "failed"})

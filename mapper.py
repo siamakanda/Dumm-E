@@ -49,16 +49,16 @@ def parse_effective_date(text: str) -> str:
     return format_carrier_date(text)
 
 def normalize_prefix(series: pd.Series, country_code: str = config.COUNTRY_CODE,
-                     bare_length: int = config.NPXX_LENGTH) -> pd.Series:
-    """Prepend the country code to bare NPANXX codes; leave every other prefix untouched.
+                     bare_length: int | None = None) -> pd.Series:
+    """Prepend the USA country code to every digit prefix that does not already have it.
 
-    A bare ``201555`` becomes ``1201555`` the way the switch expects. Prefixes that are
-    already long enough (or not digits) are returned unchanged so the validator can flag
-    anything genuinely odd instead of us silently rewriting it.
+    ``201555`` becomes ``1201555`` and any other digit string without the leading ``1`` gets
+    the same treatment. Non-digit values are left untouched so validation reports them.
     """
     text = series.astype("string").fillna("").str.strip()
-    bare = text.str.fullmatch(rf"[0-9]{{{bare_length}}}").fillna(False).astype(bool)
-    return text.mask(bare, country_code + text)
+    digit = text.str.fullmatch(r"[0-9]+").fillna(False).astype(bool)
+    has_cc = text.str.startswith(country_code).fillna(False).astype(bool)
+    return text.mask(digit & ~has_cc, country_code + text)
 
 
 def resolve_columns(

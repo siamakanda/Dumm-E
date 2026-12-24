@@ -317,20 +317,41 @@ def test_blocked_review_hides_approve_controls(client, tmp_path):
     assert 'id="approve"' not in html
 
 
-def test_review_summarizes_many_finding_rows_instead_of_raw_json(client, tmp_path):
+def test_review_shows_affected_rows_table_instead_of_raw_json(client, tmp_path):
     job_id = _make_job(tmp_path)
     jobs.replace_findings(job_id, [{
         "file_id": None, "severity": "warn", "code": "prefix_length",
-        "message": "56 prefixes are not 7-digit NPANXX",
-        "rows": list(range(56)),
+        "message": "2 prefixes do not match standard NPA/NXX",
+        "rows": [0, 1],
     }])
     _login(client)
 
     html = client.get(f"/jobs/{job_id}/review").text
 
-    assert "56 rows affected" in html
-    assert "first:" in html and "0, 1, 2, 3, 4" in html
-    assert "[0, 793, 1584" not in html
+    assert "2 Rows Affected" in html
+    assert "Affected Rows" in html and "Country Code" in html
+    assert ">NPA<" in html and ">NXX<" in html
+    assert "1" in html and "201" in html and "200" in html
+    assert "[0, 1]" not in html
+
+
+def test_review_shows_first_30_affected_rows_then_expands_all(client, tmp_path):
+    lines = ["Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date"]
+    for index in range(40):
+        lines.append(f"12012{index:02d},0.001,0.001,12,6,2027-01-01")
+    job_id = _make_job(tmp_path, "\n".join(lines) + "\n")
+    jobs.replace_findings(job_id, [{
+        "file_id": None, "severity": "warn", "code": "prefix_length",
+        "message": "40 prefixes need review", "rows": list(range(40)),
+    }])
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/review").text
+
+    assert "40 Rows Affected" in html
+    assert "Affected Rows" in html and "first 30 of 40" in html
+    assert "Show All 40 Affected Rows" in html
+    assert html.count('class="mono preview-row-number"') == 70
 
 
 def test_approve_requires_billing_cycle_confirmation(client, tmp_path):
@@ -351,7 +372,7 @@ def test_approve_blocked_when_diff_is_unavailable(client, tmp_path):
     _login(client)
 
     review = client.get(f"/jobs/{job_id}/review").text
-    assert "Rate diff against the active deck is unavailable" in review
+    assert "Rate comparison against the current deck is unavailable" in review
     assert 'name="deck_type"' not in review
     response = _approve(client, job_id)
     assert response.status_code == 400
@@ -366,8 +387,8 @@ def test_approve_blocked_when_diff_has_not_been_computed(client, tmp_path):
     response = _approve(client, job_id)
 
     assert response.status_code == 400
-    assert "Rate diff is still computing" in response.text
-    assert "Open Diff" not in response.text
+    assert "Rate comparison is still computing" in response.text
+    assert "Open Rate Comparison" not in response.text
 
 
 def test_approve_requires_delta_warning_acknowledgement(client, tmp_path):
@@ -506,8 +527,10 @@ def test_review_page_embeds_findings_and_compact_rate_diff(client, tmp_path):
 
     html = client.get(f"/jobs/{job_id}/review").text
 
-    assert "Validation findings" in html
-    assert "Rate diff" in html and "1201200" in html
+    assert "Validation Findings" in html
+    assert "Rate Comparison" in html
+    assert "120" in html and "200" in html  # prefix split into CC/NPA/NXX
+    assert "Current Inter Rate" in html and "New Inter Rate" in html and "% Change" in html
     assert "Approve deck" in html and "Approve &amp; Publish" in html
     assert 'class="review-layout has-side"' in html
     assert f'href="/jobs/{job_id}/review?change=new"' in html or 'name="change"' in html

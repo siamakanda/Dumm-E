@@ -34,11 +34,11 @@
   {% endif %}
   {% if diff_pending %}
     <p role="status" class="muted">
-      Rate diff computing{% if diff_progress and diff_progress.rows %}: {{ diff_progress.rows }}
-      active-deck row(s) read{% endif %} &mdash; opening Review Deck unlocks when it finishes.
+      Rate Comparison in progress{% if diff_progress and diff_progress.rows %}: {{ diff_progress.rows }}
+      current-deck row(s) read{% endif %} &mdash; opening Review Deck unlocks when it finishes.
       This page updates automatically.
     </p>
-    <progress aria-label="Rate diff in progress"></progress>
+    <progress aria-label="Rate Comparison in progress"></progress>
   {% endif %}
   {% if job.failure_reason %}
     <p role="alert" class="error">{{ job.failure_reason }}</p>

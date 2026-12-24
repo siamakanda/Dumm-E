@@ -64,10 +64,16 @@
   and the upload form shows a source badge plus dynamic First X/T-second helper text
   (migration `015_trunk_billing_cycle_source.sql`).
 - **Review diff race fix:** a ready job whose diff has not recorded progress yet now shows
-  "Rate diff is still computing" instead of a false unavailable blocker, polling carries an
+  "Rate comparison is still computing" instead of a false unavailable blocker, polling carries an
   explicit pending marker so completion refreshes the page, Open Diff appears only for genuinely
   unavailable diffs, and findings summarize affected row counts with first examples instead of
   dumping raw row JSON.
+- **Review comparison polish:** prefix normalization adds USA country code `1` when missing;
+  Review, Preview and affected-row tables split prefixes into Country Code / NPA / NXX;
+  Validation Findings cards show first 30 affected rows with an expandable full table and deck
+  coverage metrics; Rate Comparison uses Current/New terminology, drops noisy `Terms changed`
+  in favor of **No Rate Change**, shows signed **% Change**, and supports NPA, NXX and full
+  prefix search in Review and Preview (backend keys `npa`/`nxx` on diff rows).
 - **One-command deployment:** `deploy.sh --pull` now ignores untracked files, pulls as the repo
   owner, backs up SQLite, installs dependencies only when lock files changed, applies migrations
   as the service user, restarts and health-checks, rolls back code on failure, and adds a

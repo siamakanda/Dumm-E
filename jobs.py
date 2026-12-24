@@ -568,6 +568,7 @@ def get_diff_summary(job_id: int, *,
 
 
 def query_diff_rows(job_id: int, *, change: str | None = None, q: str | None = None,
+                    npa: str | None = None, nxx: str | None = None,
                     sort: str = "prefix", order: str = "asc", page: int = 1,
                     page_size: int = 100,
                     conn: sqlite3.Connection | None = None) -> tuple[list[dict], int]:
@@ -575,13 +576,28 @@ def query_diff_rows(job_id: int, *, change: str | None = None, q: str | None = N
     page_size = min(500, max(1, int(page_size or 100)))
     clauses = ["job_id = ?"]
     params: list = [job_id]
-    if change in _DIFF_CHANGES:
+    if change == "unchanged":
+        clauses.append("change IN ('unchanged', 'unchanged_rate_changed_terms')")
+    elif change in _DIFF_CHANGES:
         clauses.append("change = ?")
         params.append(change)
     text = str(q or "").strip()
-    if text:
+    digits_q = "".join(ch for ch in text if ch.isdigit())
+    if digits_q:
+        clauses.append("prefix LIKE ?")
+        params.append(f"%{digits_q}%")
+    elif text:
         clauses.append("prefix LIKE ?")
         params.append(f"%{text}%")
+    npa_digits = "".join(ch for ch in str(npa or "") if ch.isdigit())
+    if npa_digits:
+        clauses.append(
+            "substr(prefix, CASE WHEN substr(prefix, 1, 1) = '1' THEN 2 ELSE 1 END, 3) = ?")
+        params.append(npa_digits)
+    nxx_digits = "".join(ch for ch in str(nxx or "") if ch.isdigit())
+    if nxx_digits:
+        clauses.append("substr(prefix, -3) = ?")
+        params.append(nxx_digits)
     where = " WHERE " + " AND ".join(clauses)
     sort_col = "CAST(pct_inter AS REAL)" if sort == "pct" else "prefix"
     direction = "DESC" if str(order).lower() == "desc" else "ASC"

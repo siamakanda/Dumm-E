@@ -1757,3 +1757,41 @@ input[type="submit"].danger-solid:hover {
 @media (max-width: 760px) {
   .rollback-form-grid { grid-template-columns: 1fr; }
 }
+
+/* --- validation findings + rate comparison polish ---------------------- */
+
+.finding-summary-pills { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.findings-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 4px 0 14px; }
+.finding-list { display: grid; gap: 12px; margin-top: 4px; }
+.finding-card { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
+.finding-card.finding-error { border-color: var(--danger-border); }
+.finding-card.finding-warn { border-color: var(--warn-border); }
+.finding-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 12px 14px; background: var(--surface-soft); }
+.finding-card-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.finding-card-title .badge { flex: 0 0 auto; margin-top: 1px; }
+.finding-card-title > div { min-width: 0; }
+.finding-card-title strong { font-size: 12.5px; }
+.finding-card-title p { margin: 2px 0 0; font-size: 12px; line-height: 1.45; color: var(--text); }
+.finding-card-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 10px; flex: 0 0 auto; }
+.finding-rows-block { padding: 12px 14px 14px; border-top: 1px solid var(--border); }
+.finding-rows-caption { margin-bottom: 8px; color: var(--muted); font-size: 11px; font-weight: 650; }
+.finding-rows-wrap { margin: 0; max-height: 460px; overflow: auto; }
+.finding-rows-wrap table.data thead th { z-index: 2; }
+.finding-all-rows { margin: 10px 0 0; padding: 0; border-top: 0; }
+.finding-all-rows > summary { padding: 8px 0; color: var(--accent); }
+.finding-all-rows .finding-rows-wrap { margin-top: 4px; max-height: 560px; }
+.prefix-malformed { color: var(--danger); font-weight: 700; }
+.compact-field { flex: 0 0 auto; }
+.diff-toolbar .compact-field input { width: 82px; height: 36px; font-size: 12px; }
+.diff-toolbar .search-field { flex: 1 1 180px; }
+.change-pill.muted-pill { color: var(--muted); }
+@media (max-width: 860px) {
+  .findings-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .finding-card-head { flex-direction: column; gap: 8px; }
+  .finding-card-meta { justify-content: flex-start; }
+}
+@media (max-width: 640px) {
+  .findings-overview { grid-template-columns: 1fr; }
+  .compact-field { flex: 1 1 80px; }
+  .diff-toolbar .compact-field input { width: 100%; }
+}

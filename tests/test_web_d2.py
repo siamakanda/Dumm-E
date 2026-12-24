@@ -233,15 +233,15 @@ def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
 
     job_page = client.get(f"/jobs/{job_id}").text
     assert "Approval is not available yet" in job_page
-    assert "Rate diff is still computing" in job_page
+    assert "Rate comparison is still computing" in job_page
     review = client.get(f"/jobs/{job_id}/review").text
-    assert "Rate diff is still computing" in review
+    assert "Rate comparison is still computing" in review
     assert 'name="deck_type"' not in review
     assert client.get(f"/jobs/{job_id}/diff").status_code == 303
 
     working = client.get(f"/jobs/{job_id}/partial/status")
     assert working.status_code == 200
-    assert "Rate diff computing" in working.text
+    assert "Rate Comparison in progress" in working.text
     assert 'hx-trigger="every 5s [canPoll()]"' in working.text
 
     jobs.save_diff(job_id, {
@@ -270,8 +270,8 @@ def test_ready_job_polling_recovers_when_diff_was_not_yet_started(client, tmp_pa
     _login(client)
 
     page = client.get(f"/jobs/{job_id}/review").text
-    assert "Rate diff is still computing" in page
-    assert "Rate diff against the active deck is unavailable" not in page
+    assert "Rate comparison is still computing" in page
+    assert "Rate comparison against the current deck is unavailable" not in page
     assert "diff_pending=1" in page
 
     jobs.save_diff(job_id, {
@@ -656,6 +656,28 @@ def test_preview_file_selector_for_multiple_converted_files(client, tmp_path):
 
     scoped = client.get(f"/jobs/{job_id}/preview?file_id={second_id}")
     assert "1201300" in scoped.text
+
+
+def test_preview_filters_by_npa_nxx_and_full_prefix(client, tmp_path):
+    csv_text = (
+        "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+        "1201200,0.001,0.001,12,6,2027-01-01\n"
+        "1201299,0.002,0.002,12,6,2027-01-01\n"
+        "1301200,0.003,0.003,12,6,2027-01-01\n"
+    )
+    job_id = _make_job(tmp_path, csv_text, "split.csv")
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/preview").text
+    assert "Country Code" in page and ">NPA<" in page and ">NXX<" in page
+    assert ">201<" in page and ">299<" in page
+
+    by_npa = client.get(f"/jobs/{job_id}/preview?npa=201").text
+    assert 'title="1201200"' in by_npa and 'title="1301200"' not in by_npa
+    by_nxx = client.get(f"/jobs/{job_id}/preview?nxx=299").text
+    assert 'title="1201299"' in by_nxx and 'title="1201200"' not in by_nxx
+    by_full = client.get(f"/jobs/{job_id}/preview?q=1301200").text
+    assert 'title="1301200"' in by_full and 'title="1201200"' not in by_full
 
 
 def test_preview_before_conversion_says_so(client, tmp_path):

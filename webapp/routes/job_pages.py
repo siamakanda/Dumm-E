@@ -188,6 +188,10 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
     if selected is None and converted:
         selected = converted[0]
     page_size = preview.parse_page_size(request.query_params.get("page_size"))
+    preview_q = str(request.query_params.get("q") or "").strip()
+    preview_npa = "".join(ch for ch in str(request.query_params.get("npa") or "") if ch.isdigit())
+    preview_nxx = "".join(ch for ch in str(request.query_params.get("nxx") or "") if ch.isdigit())
+    filtered_preview = bool(preview_q or preview_npa or preview_nxx)
     page_raw = request.query_params.get("page", "1")
     page = int(page_raw) if page_raw.isdigit() and int(page_raw) > 0 else 1
     row_raw = request.query_params.get("row", "")
@@ -196,18 +200,24 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
         page = target_row // page_size + 1
     preview_data = None
     if selected and Path(selected["path"]).is_file():
-        hint = job.get("converted_row_count") if len(converted) == 1 else None
+        hint = (job.get("converted_row_count")
+                if len(converted) == 1 and not filtered_preview else None)
         preview_data = preview.read_page(selected["path"], page=page,
                                          page_size=page_size,
-                                         total_hint=hint)
+                                         total_hint=hint, q=preview_q,
+                                         npa=preview_npa, nxx=preview_nxx)
         if preview_data["pages"] and page > preview_data["pages"]:
             preview_data = preview.read_page(selected["path"],
                                              page=preview_data["pages"],
                                              page_size=page_size,
-                                             total_hint=hint)
+                                             total_hint=hint, q=preview_q,
+                                             npa=preview_npa, nxx=preview_nxx)
     context.update({
         "converted": converted, "selected": selected, "preview": preview_data,
         "page_size_options": preview.PAGE_SIZE_OPTIONS,
+        "preview_q": preview_q,
+        "preview_npa": preview_npa,
+        "preview_nxx": preview_nxx,
         "target_row": target_row,
         "file_names": {f["id"]: (f["original_name"] or Path(f["path"]).name)
                        for f in files},

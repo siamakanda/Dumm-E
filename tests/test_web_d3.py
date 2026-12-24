@@ -146,6 +146,35 @@ def test_review_diff_filters_search_and_paginates(client, tmp_path):
     assert "1201299" in searched.text and "1201200" not in searched.text
 
 
+def test_review_comparison_uses_split_prefix_search_and_professional_labels(client, tmp_path):
+    job_id = _with_diff(tmp_path)
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/review").text
+
+    assert "Rate Comparison" in html
+    assert "Current Deck:" in html and "New Deck:" in html
+    assert "Current Inter Rate" in html and "New Inter Rate" in html
+    assert "Rate Increased" in html and "Rate Decreased" in html
+    assert "No Rate Change" in html
+    assert '<th scope="col">Delta' not in html and "Live inter" not in html
+    assert "+100.00%" in html and "-50.00%" in html
+    assert "Terms changed" not in html
+
+    npa = client.get(f"/jobs/{job_id}/review?npa=201").text
+    assert 'title="1201200"' in npa and 'title="1201299"' in npa
+    assert 'title="1201200"' in npa and ">201<" in npa
+    nxx = client.get(f"/jobs/{job_id}/review?npa=201&nxx=299").text
+    assert 'title="1201299"' in nxx and 'title="1201200"' not in nxx
+    full = client.get(f"/jobs/{job_id}/review?q=1201299").text
+    assert 'title="1201299"' in full and 'title="1201200"' not in full
+
+    unchanged = client.get(f"/jobs/{job_id}/review?change=unchanged").text
+    assert "No Rate Change" in unchanged
+    # 1201202 has the same rate but different billing terms; it is still No Rate Change.
+    assert "202" in unchanged
+
+
 def test_review_diff_shows_unavailable_and_retry(client, tmp_path):
     job_id = _with_diff(tmp_path, error="portal down")
     _login(client)
@@ -153,7 +182,7 @@ def test_review_diff_shows_unavailable_and_retry(client, tmp_path):
     page = client.get(f"/jobs/{job_id}/review")
 
     assert page.status_code == 200
-    assert "Rate diff against the active deck is unavailable" in page.text
+    assert "Rate comparison against the current deck is unavailable" in page.text
     assert "Retry diff" in page.text
     assert "Approval is not available yet" in page.text
     assert 'name="deck_type"' not in page.text
