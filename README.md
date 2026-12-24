@@ -39,7 +39,8 @@ ruff check .
 `requirements.txt` contains direct runtime packages with exact pins for the supported Python
 versions. `requirements.lock` is the fully pinned production dependency closure for Python 3.14;
 refresh it whenever `requirements.txt` or the production Python version changes.
-`requirements-dev.txt` adds pytest, ruff and httpx for the offline test suite. The suite never
+`requirements-dev.txt` adds pytest, pytest-xdist, pytest-cov, ruff, mypy and httpx2 for the
+offline test suite. The suite never
 contacts the live portal; `tests/conftest.py` redirects persistent paths to a temporary directory.
 Dependabot checks pip and GitHub Actions updates weekly/monthly.
 
@@ -275,20 +276,28 @@ See [docs/portal-api.md](docs/portal-api.md) for portal contract notes and
 ## Tests
 
 ```bash
-python -m pytest -q
-ruff check .
+python -m pytest -q -n auto
+python -m ruff check .
+python -m mypy
+python scripts/check_lock.py
 ```
 
-The suite is offline: portal access is mocked, runtime paths are redirected to `tmp_path`, and
-tests cover conversion, validation, rate diffs, job workflow, publish/activation/rollback, portal
-contract health, notifications, backups, retention, multi-user auth/roles, security and UI routes.
+Add `--cov --cov-report=term` to pytest for a coverage report.
+
+`pytest-xdist` is in `requirements-dev.txt`; `-n auto` runs the suite across local CPUs
+(omit it for a single-process run). The suite is offline: portal access is mocked, runtime paths
+are redirected to `tmp_path`, and tests cover conversion, validation, rate diffs, job workflow,
+publish/activation/rollback, portal contract health, notifications, backups, retention,
+multi-user auth/roles, security and UI routes.
 
 ## Repository layout
 
 ```
 dumm_e.py, *.py      CLI, conversion, worker, persistence and web support modules
+cli_*.py             CLI maintenance commands, status checks and interactive control panel
+jsonl_log.py         shared structured JSONL log rotation, locking and reading
 webapp/              FastAPI routes, auth/security, Jinja templates, vendored HTMX/CSS/JS
-migrations/          numbered SQL migrations (001–014)
+migrations/          numbered SQL migrations (001–016)
 deploy/              hardened systemd units, nginx and logrotate examples
 docs/                screenshots and portal API notes
 tests/               offline pytest suite and carrier fixtures
