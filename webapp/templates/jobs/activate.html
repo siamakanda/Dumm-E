@@ -13,14 +13,6 @@
           <p>{{ discard_failed }} &mdash; the deck was kept. <a href="/jobs/{{ job.id }}/delete">Retry Discard Task</a>.</p>
         </div>
       </div>
-    {% elif discard_pending %}
-      <div role="status" class="callout info" id="discard-pending">
-        <span class="callout-icon" aria-hidden="true">↻</span>
-        <div>
-          <strong>Discard pending</strong>
-          <p>Discard requested &mdash; waiting for the worker to remove <strong>{{ uploaded_deck_name }}</strong> <span class="mono">#{{ job.switch_deck_id }}</span> and this task.</p>
-        </div>
-      </div>
     {% endif %}
     {% if job.status == 'approved' %}
       <section class="card" id="publish-progress">
@@ -77,7 +69,7 @@
         </section>
       {% endif %}
 
-      {% if job.status == 'uploaded' %}
+      {% if job.status == 'uploaded' and not discard_pending %}
         <section class="card" id="activation-choices">
           <div class="card-head">
             <div>
@@ -145,6 +137,8 @@
             </div>
           </form>
         </section>
+      {% elif job.status == 'uploaded' and discard_pending %}
+        {# Progress Status above reports the pending discard; hide activation controls. #}
       {% elif job.status == 'scheduled' or activation_failed %}
         {% include "jobs/_schedule.html" %}
       {% elif job.status == 'active' %}

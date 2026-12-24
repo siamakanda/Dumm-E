@@ -112,6 +112,50 @@
       </div>
     </div>
   {% endif %}
+  {% if discard_pending %}
+    <div class="status-hero" id="discard-pending">
+      <div class="status-hero-icon busy" aria-hidden="true"><span>↻</span></div>
+      <div class="status-hero-main">
+        <div class="status-hero-head">
+          <div>
+            <div class="eyebrow">Progress Status</div>
+            <h2>Discarding task</h2>
+          </div>
+          <div class="status-hero-badges">
+            <span class="pill activity-busy"><span class="dot-spin" aria-hidden="true"></span>Discarding</span>
+            {% if polling %}<span class="status-live"><span class="dot-spin" aria-hidden="true"></span>Auto-updating</span>{% endif %}
+          </div>
+        </div>
+        <p role="status" class="status-hero-copy">
+          Discard requested &mdash; waiting for the worker to remove
+          <strong>{{ uploaded_deck_name }}</strong>{% if job.switch_deck_id is not none %} <span class="mono">#{{ job.switch_deck_id }}</span>{% endif %}
+          from the switch and delete this task. This page updates automatically.
+        </p>
+        <progress class="status-progress" aria-label="Removing deck and discarding task"></progress>
+      </div>
+    </div>
+  {% endif %}
+  {% if rollback_pending %}
+    <div class="status-hero" id="rollback-pending">
+      <div class="status-hero-icon busy" aria-hidden="true"><span>↻</span></div>
+      <div class="status-hero-main">
+        <div class="status-hero-head">
+          <div>
+            <div class="eyebrow">Progress Status</div>
+            <h2>Rolling back deck</h2>
+          </div>
+          <div class="status-hero-badges">
+            <span class="pill activity-busy"><span class="dot-spin" aria-hidden="true"></span>Rolling back</span>
+            {% if polling %}<span class="status-live"><span class="dot-spin" aria-hidden="true"></span>Auto-updating</span>{% endif %}
+          </div>
+        </div>
+        <p role="status" class="status-hero-copy">
+          Waiting for the worker to restore the previous deck on {{ trunk.name if trunk else "the trunk" }}. This page updates automatically.
+        </p>
+        <progress class="status-progress" aria-label="Rolling back deck"></progress>
+      </div>
+    </div>
+  {% endif %}
   {% if job.failure_reason %}
     <p role="alert" class="error status-failure">{{ job.failure_reason }}</p>
   {% endif %}

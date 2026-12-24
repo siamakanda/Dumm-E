@@ -17,14 +17,6 @@
         <p>{{ discard_failed }} &mdash; the deck was kept. <a href="/jobs/{{ job.id }}/delete">Retry Discard Task</a>.</p>
       </div>
     </div>
-  {% elif discard_pending %}
-    <div role="status" class="callout info" id="discard-pending">
-      <span class="callout-icon" aria-hidden="true">↻</span>
-      <div>
-        <strong>Discard pending</strong>
-        <p>Discard requested &mdash; waiting for the worker to remove <strong>{{ uploaded_deck_name }}</strong> <span class="mono">#{{ job.switch_deck_id }}</span> and this task.</p>
-      </div>
-    </div>
   {% endif %}
   <section class="card" id="source-files">
     <div class="card-head">

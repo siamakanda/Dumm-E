@@ -382,6 +382,14 @@ def test_uploaded_task_shows_discard_action_and_queues_worker_command(client):
     assert "Discard requested" in pending_page
     assert "waiting for the worker" in pending_page
     assert 'id="discard-pending"' in pending_page
+    assert "<h2>Discarding task</h2>" in pending_page
+    assert 'id="job-status"' in pending_page
+    assert f'/jobs/{job_id}/partial/status?page_status=uploaded' in pending_page
+    assert "discard=1" in pending_page
+    assert 'hx-trigger="every 5s [canPoll()]"' in pending_page
+    assert 'id="activation-choices"' not in pending_page
+    assert "Activate Now" not in pending_page
+    assert "Schedule Activation" not in pending_page
     assert f'href="/jobs/{job_id}/delete"' not in pending_page
     partial = client.get(f"/jobs/{job_id}/partial/status?page_status=uploaded")
     assert partial.status_code == 200

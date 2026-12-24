@@ -84,6 +84,11 @@
   formatted throughout, Current/New rates align to matching precision, approval warnings show
   friendly titles, affected-row counts and finding links, and single-file source wording no longer
   mentions "separate converted files".
+- **Pending discard / rollback polling fix:** uploaded tasks with a pending discard command and
+  active tasks with a pending rollback now render the Progress Status polling card, show dedicated
+  Discarding task / Rolling back deck hero states, and automatically redirect or refresh when the
+  worker finishes. Activation controls are hidden while a discard is pending, and duplicate
+  inline discard notices were removed.
 - **Discard confirmation clarity:** the confirmation page now states the concrete deck outcome
   (Dumm-E-owned decks may be removed; non-owned decks stay on the switch), uses state-aware
   headings/leads, shows local time and a countdown for the current schedule, reassures that the

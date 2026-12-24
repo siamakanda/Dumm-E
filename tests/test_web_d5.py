@@ -489,6 +489,13 @@ def test_rollback_enqueues_exactly_one_command(client):
     assert 'action="/jobs/' + str(job_id) + '/rollback"' not in pending
     assert "View History" in pending
 
+    pending_activate = client.get(f"/jobs/{job_id}/activate").text
+    assert 'id="job-status"' in pending_activate
+    assert 'id="rollback-pending"' in pending_activate
+    assert "Rolling back deck" in pending_activate
+    assert f'/jobs/{job_id}/partial/status?page_status=active' in pending_activate
+    assert 'hx-trigger="every 5s [canPoll()]"' in pending_activate
+
     second = client.post(f"/jobs/{job_id}/rollback", data=body)
     assert second.status_code == 409
     assert "already requested" in second.text
