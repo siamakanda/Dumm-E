@@ -1,142 +1,168 @@
 {% extends "jobs/base.html" %}
 {% block tab_content %}
+{% set activate_step = job.status in ('approved', 'uploaded', 'scheduled', 'active', 'rolled_back') or (job.status == 'failed' and job.failure_stage in ('publish', 'activation')) %}
 <div class="card-sub-row">
-  <p class="muted small-note">Rate Deck Information utility &mdash; saving or reprocessing never approves or publishes the deck.</p>
-  <a class="button secondary compact" href="/jobs/{{ job.id }}/review">Back to Review Deck</a>
+  <p class="muted small-note">
+    {% if editable %}Upload utility &mdash; edits here never approve or publish the deck.
+    {% else %}Upload utility &mdash; read-only. Changes here never approve or publish the deck.{% endif %}
+  </p>
+  <a class="button secondary compact" href="/jobs/{{ job.id }}/{{ 'activate' if activate_step else 'review' }}">{{ "Back to Activate" if activate_step else "Back to Review Deck" }}</a>
 </div>
-<div class="task-two-col">
-  <div class="task-main-col">
-    <section class="card" id="source-files">
-      <div class="card-head">
-        <div>
-          <div class="eyebrow">Step 1 &middot; Upload Files</div>
-          <h2>Uploaded files</h2>
-          <p class="card-sub">These are the carrier files attached to this task. Merge setting: <strong>{{ "Merge into one converted deck" if job.merge_files else "Convert each file separately" }}</strong>.</p>
-        </div>
-        <span class="pill">{{ source_files | length }} file{{ "" if source_files | length == 1 else "s" }}</span>
+<div class="task-main-col">
+  {% if discard_failed %}
+    <div role="alert" class="callout error" id="discard-failed">
+      <span class="callout-icon" aria-hidden="true">✕</span>
+      <div>
+        <strong>Discard Failed</strong>
+        <p>{{ discard_failed }} &mdash; the deck was kept. <a href="/jobs/{{ job.id }}/delete">Retry Discard Task</a>.</p>
       </div>
-      {% if source_files %}
-        <ul class="side-file-list">
-          {% for item in source_files %}
-            <li class="side-file-row">
-              <span class="file-icon" aria-hidden="true">▤</span>
-              <span class="side-file-main">
-                <strong class="mono">{{ item.original_name }}</strong>
-                <span class="muted">{{ item.size_bytes | bytesize }}</span>
-              </span>
-              {% if editable and source_files | length > 1 %}
-                <form method="post" action="/jobs/{{ job.id }}/files/{{ item.id }}/remove"
-                      class="inline" data-confirm="Remove this source file from the task?">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                  <button type="submit" class="text-link danger-text">Remove file</button>
-                </form>
-              {% endif %}
-            </li>
-          {% endfor %}
-        </ul>
-      {% else %}
-        <p class="muted">No source files attached.</p>
-      {% endif %}
-    </section>
-
-    <section class="card" id="deck-inputs">
-      <div class="card-head">
-        <div>
-          <div class="eyebrow">Single input form</div>
-          <h2>Rate Deck Information</h2>
-          <p class="card-sub">These values were entered on Upload. Editing here updates the task only; it never approves or publishes the deck.</p>
-        </div>
-        {% if show_mapping %}<a class="text-link" href="/jobs/{{ job.id }}/mapping">Column Mapping</a>{% endif %}
+    </div>
+  {% elif discard_pending %}
+    <div role="status" class="callout info" id="discard-pending">
+      <span class="callout-icon" aria-hidden="true">↻</span>
+      <div>
+        <strong>Discard pending</strong>
+        <p>Discard requested &mdash; waiting for the worker to remove <strong>{{ uploaded_deck_name }}</strong> <span class="mono">#{{ job.switch_deck_id }}</span> and this task.</p>
       </div>
+    </div>
+  {% endif %}
+  <section class="card" id="source-files">
+    <div class="card-head">
+      <div>
+        <div class="eyebrow">Upload Utility &middot; Source Files</div>
+        <h2>Uploaded files</h2>
+        <p class="card-sub">
+          These are the carrier files attached to this task.
+          {% if source_files | length > 1 %}Merge setting: <strong>{{ "Merge into one converted deck" if job.merge_files else "Convert each file separately" }}</strong>.{% endif %}
+        </p>
+      </div>
+      <span class="pill">{{ source_files | length }} file{{ "" if source_files | length == 1 else "s" }}</span>
+    </div>
+    {% if source_files %}
+      <ul class="side-file-list">
+        {% for item in source_files %}
+          <li class="side-file-row">
+            <span class="file-icon" aria-hidden="true">▤</span>
+            <span class="side-file-main">
+              <strong class="mono">{{ item.original_name }}</strong>
+              <span class="muted">{{ item.size_bytes | bytesize }}</span>
+            </span>
+            {% if editable and source_files | length > 1 %}
+              <form method="post" action="/jobs/{{ job.id }}/files/{{ item.id }}/remove"
+                    class="inline" data-confirm="Remove this source file from the task?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="text-link danger-text">Remove file</button>
+              </form>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">No source files attached.</p>
+    {% endif %}
+  </section>
 
-      <dl class="facts task-input-summary">
-        <dt>Carrier Name</dt>
-        <dd>{{ trunk.carrier_name if trunk and trunk.carrier_name else "—" }}</dd>
-        <dt>Trunk Name</dt>
-        <dd>{% if trunk %}{{ trunk.name }}{% else %}{{ job.trunk_id or "—" }}{% endif %}</dd>
-        <dt>Effective date</dt>
-        <dd>
-          {{ job.effective_date or "Not provided" }}
-          {% if job.effective_date_source == 'filename_hint' %}<span class="source-badge">From filename</span>{% endif %}
-        </dd>
-        <dt>Billing Cycle</dt>
-        <dd>
-          {{ job.billing_cycle or "—" }}
-          {% if job.billing_cycle and not job.billing_cycle_confirmed %}<span class="muted">(not confirmed)</span>{% endif %}
-        </dd>
+  <section class="card" id="deck-inputs">
+    <div class="card-head">
+      <div>
+        <div class="eyebrow">Upload Utility &middot; Deck Inputs</div>
+        <h2>Rate Deck Information</h2>
+        <p class="card-sub">These values were entered for this task. Editing here updates the task only; it never approves or publishes the deck.</p>
+      </div>
+      {% if show_mapping %}<a class="text-link" href="/jobs/{{ job.id }}/mapping">Column Mapping</a>{% endif %}
+    </div>
+
+    <dl class="facts task-input-summary">
+      <dt>Carrier Name</dt>
+      <dd>{{ trunk.carrier_name if trunk and trunk.carrier_name else "—" }}</dd>
+      <dt>Trunk Name</dt>
+      <dd>{% if trunk %}{{ trunk.name }}{% else %}{{ job.trunk_id or "—" }}{% endif %}</dd>
+      <dt>Effective date</dt>
+      <dd>
+        {{ job.effective_date or "Not provided" }}
+        {% if job.effective_date_source == 'filename_hint' %}<span class="source-badge">From filename</span>{% endif %}
+      </dd>
+      <dt>Billing Cycle</dt>
+      <dd>
+        {{ job.billing_cycle or "—" }}
+        {% if job.billing_cycle and not job.billing_cycle_confirmed %}<span class="muted">(not confirmed)</span>{% endif %}
+      </dd>
+      {% if source_files | length > 1 %}
         <dt>Merge files</dt>
         <dd>{{ "Yes" if job.merge_files else "No" }}</dd>
-      </dl>
+      {% endif %}
+    </dl>
 
-      {% if editable %}
-        {% if job.status == 'ready_for_review' %}
-          <details class="edit-details" {% if errors %}open{% endif %}>
-            <summary>Edit</summary>
-            {% include "jobs/_edit_fields.html" %}
-          </details>
-        {% else %}
+    {% if editable %}
+      {% if job.status == 'ready_for_review' %}
+        <details class="edit-details" {% if errors %}open{% endif %}>
+          <summary>Edit</summary>
           {% include "jobs/_edit_fields.html" %}
+        </details>
+      {% else %}
+        {% include "jobs/_edit_fields.html" %}
+      {% endif %}
+    {% else %}
+      <p class="muted">
+        Fields are locked while the task is <strong>{{ job.status }}</strong>.
+        {% if job.status in ('received', 'approved', 'uploaded', 'scheduled', 'active', 'rolled_back') %}
+          Continue from <a href="/jobs/{{ job.id }}">the current step</a>.
         {% endif %}
-      {% else %}
-        <p class="muted">
-          Fields are locked while the task is <strong>{{ job.status }}</strong>.
-          {% if job.status in ('received', 'approved', 'uploaded', 'scheduled', 'active', 'rolled_back') %}
-            Continue from <a href="/jobs/{{ job.id }}">the current step</a>.
-          {% endif %}
-        </p>
-      {% endif %}
-    </section>
-
-    {% if job.status in ('draft', 'needs_input') or reprocess_needed %}
-    <section class="card action-card" id="start-processing">
-      <div>
-        <h2>{{ "Reprocess deck" if job.status == 'ready_for_review' else "Start processing" }}</h2>
-        <p class="muted">
-          Save any input changes first. Processing converts the deck once, validates it and
-          computes the rate diff against the live deck.
-        </p>
-      </div>
-      <form method="post" action="/jobs/{{ job.id }}/process" class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit">{{ "Reprocess deck" if job.status == 'ready_for_review' else "Start processing" }}</button>
-      </form>
-    </section>
+      </p>
     {% endif %}
+  </section>
 
-    {% if job.status == 'failed' %}
-      {% if job.failure_stage == 'publish' %}
-    <section class="card action-card" id="retry-publish-action">
-      <div>
-        <h2>Publishing failed</h2>
-        <p class="muted">The converted deck is still available. Retry from Activate without converting or approving again.</p>
-      </div>
-      <a class="button primary" href="/jobs/{{ job.id }}/activate">Open Activate</a>
-    </section>
-      {% elif job.failure_stage == 'activation' %}
-    <section class="card action-card" id="reschedule-action">
-      <div>
-        <h2>Activation failed</h2>
-        <p class="muted">The deck is uploaded and verified. Reschedule activation without reconverting.</p>
-      </div>
-      <a class="button primary" href="/jobs/{{ job.id }}/activate">Open Activate</a>
-    </section>
-      {% else %}
-    <section class="card action-card" id="retry-action">
-      <div>
-        <h2>Retry processing</h2>
-        <p class="muted">Retry starts processing again with the saved inputs.</p>
-      </div>
-      <form method="post" action="/jobs/{{ job.id }}/retry" class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit">Retry</button>
-      </form>
-    </section>
-      {% endif %}
+  {% if job.status in ('draft', 'needs_input') or reprocess_needed %}
+  <section class="card action-card" id="start-processing">
+    <div>
+      <h2>{{ "Reprocess deck" if job.status == 'ready_for_review' else "Start processing" }}</h2>
+      <p class="muted">
+        Save any input changes first. Processing converts the deck once, validates it and
+        computes the rate diff against the live deck.
+      </p>
+    </div>
+    <form method="post" action="/jobs/{{ job.id }}/process" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit">{{ "Reprocess deck" if job.status == 'ready_for_review' else "Start processing" }}</button>
+    </form>
+  </section>
+  {% endif %}
+
+  {% if job.status == 'failed' %}
+    {% if job.failure_stage == 'publish' %}
+  <section class="card action-card" id="retry-publish-action">
+    <div>
+      <h2>Publishing failed</h2>
+      <p class="muted">The converted deck is still available. Retry from Activate without converting or approving again.</p>
+    </div>
+    <a class="button primary" href="/jobs/{{ job.id }}/activate">Open Activate</a>
+  </section>
+    {% elif job.failure_stage == 'activation' %}
+  <section class="card action-card" id="reschedule-action">
+    <div>
+      <h2>Activation failed</h2>
+      <p class="muted">The deck is uploaded and verified. Reschedule activation without reconverting.</p>
+    </div>
+    <a class="button primary" href="/jobs/{{ job.id }}/activate">Open Activate</a>
+  </section>
+    {% else %}
+  <section class="card action-card" id="retry-action">
+    <div>
+      <h2>Retry processing</h2>
+      <p class="muted">Retry starts processing again with the saved inputs.</p>
+    </div>
+    <form method="post" action="/jobs/{{ job.id }}/retry" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit">Retry</button>
+    </form>
+  </section>
     {% endif %}
-  </div>
+  {% endif %}
 
-  <aside class="task-side-col">
-    {% include "jobs/_discard_card.html" %}
-  </aside>
+  {% if discardable %}
+    <div class="form-actions upload-utility-actions">
+      <a class="button danger-button form-actions-danger" href="/jobs/{{ job.id }}/delete">Discard Task</a>
+    </div>
+  {% endif %}
 </div>
 {% endblock %}

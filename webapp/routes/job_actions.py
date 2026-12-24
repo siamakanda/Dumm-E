@@ -26,7 +26,8 @@ from webapp.deps import csrf_protect, render
 from webapp.routes.job_context import (
     _extracted, _is_reprocess_needed, _job_or_404,
     _job_redirect, _mapping_context, _parse_mapping, _parse_schedule, _render_review,
-    _render_rollback_page, _render_schedule_page, _render_understood, _source_preview, EDITABLE_STATUSES,
+    _render_delete_page, _render_rollback_page, _render_schedule_page,
+    _render_understood, _source_preview, EDITABLE_STATUSES,
 )
 
 router = APIRouter()
@@ -212,7 +213,7 @@ def job_discard(request: Request, job_id: int,
             confirmed = str(confirm_discard or "").strip().lower() in (
                 "1", "on", "true", "yes")
             if not confirmed:
-                return _render_understood(
+                return _render_delete_page(
                     request, job_id,
                     errors=["Tick the confirmation box to discard this task."],
                     status_code=400)
@@ -229,7 +230,7 @@ def job_discard(request: Request, job_id: int,
         confirmed = str(confirm_discard or "").strip().lower() in (
             "1", "on", "true", "yes")
         if not confirmed:
-            return _render_understood(
+            return _render_delete_page(
                 request, job_id,
                 errors=[("Tick the confirmation box to discard this task." if is_discard
                          else "Tick the confirmation box to delete this task.")],

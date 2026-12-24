@@ -25,11 +25,7 @@
           <div class="status-facts">
             <div class="status-fact">
               <span class="diagnostic-label">Run at</span>
-              <span class="mono">{{ job_assignment.run_at }}</span>
-            </div>
-            <div class="status-fact">
-              <span class="diagnostic-label">Local time</span>
-              <span class="local-time-hint" data-local-utc="{{ job_assignment.run_at }}">&mdash;</span>
+              <span class="mono">{{ job_assignment.run_at }} <span class="local-time-hint" data-local-utc="{{ job_assignment.run_at }}"></span></span>
             </div>
             {% if job_assignment_relative %}
               <div class="status-fact">

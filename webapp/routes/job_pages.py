@@ -21,10 +21,10 @@ from mapper import to_template
 from webapp.deps import render
 
 from webapp.routes.job_context import (
-    _attachment_disposition, _context, _discard_command, _job_or_404,
+    _attachment_disposition, _context, _job_or_404,
     _mapping_context, _parse_mapping, _render_activate_page,
-    _render_review, _render_rollback_page, _render_understood,
-    _schedule_echo, _source_preview, _status_context,
+    _render_delete_page, _render_review, _render_rollback_page,
+    _render_understood, _schedule_echo, _source_preview, _status_context,
 )
 
 router = APIRouter()
@@ -109,26 +109,7 @@ def job_mapping(request: Request, job_id: int) -> HTMLResponse:
 
 @router.get("/jobs/{job_id}/delete", response_class=HTMLResponse)
 def job_delete_page(request: Request, job_id: int) -> HTMLResponse:
-    conn = db.connect()
-    try:
-        job = _job_or_404(job_id, conn)
-        files = jobs.list_files(job_id, conn=conn)
-        discard_pending = _discard_command(job_id, conn=conn)
-    finally:
-        conn.close()
-    status = job["status"]
-    if status in jobs.DELETABLE_STATUSES:
-        action_kind = "delete"
-    elif discard_pending:
-        action_kind = "pending"
-    elif status in jobs.DISCARDABLE_STATUSES:
-        action_kind = "discard"
-    else:
-        action_kind = "blocked"
-    return render(request, "jobs/delete.html", {
-        "job": job, "files": files, "action_kind": action_kind,
-        "deletable": action_kind in ("delete", "discard"),
-    })
+    return _render_delete_page(request, job_id)
 
 
 @router.get("/jobs/{job_id}/partial/mapping-preview", response_class=HTMLResponse)

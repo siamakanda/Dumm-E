@@ -370,6 +370,8 @@ def test_scheduled_status_panel_shows_run_time_countdown_and_auto_update(client)
     assert 'class="status-hero-icon"' in html
     assert "status-facts" in html
     assert "Run at" in html and "2027-06-01T12:30:00Z" in html
+    assert 'data-local-utc="2027-06-01T12:30:00Z"' in html
+    assert "Local time" not in html
     assert "Countdown" in html and "in " in html
     assert "Auto-updating" in html
     assert 'class="status-progress"' in html

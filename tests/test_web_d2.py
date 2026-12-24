@@ -110,7 +110,10 @@ def test_understood_shows_extracted_fields_with_provenance(client, tmp_path):
 
     assert page.status_code == 200
     assert "What I Understood" not in page.text
-    assert "Rate Deck Information" in page.text and "Single input form" in page.text
+    assert "Rate Deck Information" in page.text and "Upload Utility" in page.text
+    assert "Single input form" not in page.text
+    assert "Step 1" not in page.text
+    assert "Merge setting" not in page.text and "Merge files" not in page.text
     assert "BTCL Test Carrier" in page.text
     assert "BTCL TNT TRUNK" in page.text
     assert "2027-01-01" in page.text
@@ -303,6 +306,12 @@ def test_non_editable_job_hides_understood_and_mapping_forms(client):
     page = client.get(f"/jobs/{job_id}/upload").text
     assert "Fields are locked" in page
     assert f'action="/jobs/{job_id}/upload"' not in page
+    assert 'class="task-two-col"' not in page
+    assert 'class="task-side-col"' not in page
+    assert 'id="discard-task"' not in page
+    assert "Upload Utility" in page and "read-only" in page
+    assert "Back to Activate" in page and f'href="/jobs/{job_id}/activate"' in page
+    assert f'href="/jobs/{job_id}/delete">Discard Task</a>' in page
 
     mapping = client.get(f"/jobs/{job_id}/mapping").text
     assert "Mapping is locked" in mapping

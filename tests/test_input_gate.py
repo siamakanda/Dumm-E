@@ -204,6 +204,9 @@ def test_discard_draft_deletes_job_and_files_and_requires_confirmation(client, t
                                   data={"csrf_token": token})
     assert missing_confirm.status_code == 400
     assert "Tick the confirmation box" in missing_confirm.text
+    assert f"Delete Rate Activation Task #{job_id}" in missing_confirm.text
+    assert 'name="confirm_discard"' in missing_confirm.text
+    assert "Rate Deck Information utility" not in missing_confirm.text
     assert jobs.get_job(job_id) is not None
 
     discarded = client.post(f"/jobs/{job_id}/discard",
@@ -340,6 +343,9 @@ def test_uploaded_task_shows_discard_action_and_queues_worker_command(client):
     missing = client.post(f"/jobs/{job_id}/discard", data={"csrf_token": token})
     assert missing.status_code == 400
     assert "Tick the confirmation box" in missing.text
+    assert f"Discard Rate Activation Task #{job_id}" in missing.text
+    assert 'name="confirm_discard"' in missing.text
+    assert "Rate Deck Information utility" not in missing.text
 
     queued = client.post(f"/jobs/{job_id}/discard", data={
         "csrf_token": token, "confirm_discard": "1"})

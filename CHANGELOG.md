@@ -84,6 +84,12 @@
   formatted throughout, Current/New rates align to matching precision, approval warnings show
   friendly titles, affected-row counts and finding links, and single-file source wording no longer
   mentions "separate converted files".
+- **Upload utility and discard confirmation polish:** missing discard confirmation now re-renders
+  the delete/discard confirmation page with the error instead of the Upload utility. The Upload
+  utility is single-column and full width, drops "Step 1" workflow labeling, hides merge wording
+  for single-file tasks, links back to Activate for post-review states, shows discard pending or
+  failed notices inline and places Discard Task in a bottom action row. The status card now shows
+  local time inline after the UTC run time instead of a separate dash placeholder.
 - **Schedule editing and status card:** Scheduled Activation now shows the current schedule with
   **Cancel Schedule** and **Discard Task** actions plus an **Edit Schedule** disclosure that
   reveals the date/time editor on demand (errors and activation failures open it inline), and

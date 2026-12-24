@@ -475,6 +475,37 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
     }
 
 
+def _delete_context(job_id: int) -> dict:
+    conn = db.connect()
+    try:
+        job = _job_or_404(job_id, conn)
+        files = jobs.list_files(job_id, conn=conn)
+        discard_pending = _discard_command(job_id, conn=conn)
+    finally:
+        conn.close()
+    status = job["status"]
+    if status in jobs.DELETABLE_STATUSES:
+        action_kind = "delete"
+    elif discard_pending:
+        action_kind = "pending"
+    elif status in jobs.DISCARDABLE_STATUSES:
+        action_kind = "discard"
+    else:
+        action_kind = "blocked"
+    return {
+        "job": job, "files": files, "action_kind": action_kind,
+        "deletable": action_kind in ("delete", "discard"),
+        "errors": [],
+    }
+
+
+def _render_delete_page(request: Request, job_id: int, *, errors=None,
+                        status_code: int = 200) -> HTMLResponse:
+    ctx = _delete_context(job_id)
+    ctx["errors"] = errors or []
+    return render(request, "jobs/delete.html", ctx, status_code=status_code)
+
+
 def _render_understood(request: Request, job_id: int, *, errors=None,
                        values: dict | None = None, status_code: int = 200,
                        notice: str | None = None) -> HTMLResponse:

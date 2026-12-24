@@ -15,6 +15,11 @@
 
 <section class="card safety-dialog">
   <div class="safety-dialog-icon" aria-hidden="true">{{ "✕" if is_delete else "↺" }}</div>
+  {% if errors %}
+    <div role="alert" class="error">
+      <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+    </div>
+  {% endif %}
   <dl class="facts">
     <dt>Trunk</dt><dd>{{ job.trunk_id or "—" }}</dd>
     <dt>Effective date</dt><dd>{{ job.effective_date or "—" }}</dd>
