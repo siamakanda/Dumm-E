@@ -63,6 +63,11 @@
   active deck and cycle after activation/rollback, repairs legacy 6/6 values on worker startup,
   and the upload form shows a source badge plus dynamic First X/T-second helper text
   (migration `015_trunk_billing_cycle_source.sql`).
+- **Review diff race fix:** a ready job whose diff has not recorded progress yet now shows
+  "Rate diff is still computing" instead of a false unavailable blocker, polling carries an
+  explicit pending marker so completion refreshes the page, Open Diff appears only for genuinely
+  unavailable diffs, and findings summarize affected row counts with first examples instead of
+  dumping raw row JSON.
 - **Multi-user accounts:** SQLite `users` table (migration `014_users.sql`), legacy `.env` admin
   seeded only while the table is empty, Settings → Dashboard users card (add/edit username,
   display name and role, enable/disable, reset password, delete with confirmation), roles

@@ -63,7 +63,17 @@
             <li class="finding finding-{{ f.severity }}">
               <span class="badge severity-{{ 'error' if f.severity == 'error' else 'warn' }}">{{ 'error' if f.severity == 'error' else 'warn' }}</span>
               <strong>{{ f.code }}</strong>: {{ f.message }}
-              {% if f.row_refs_json %}<span class="muted finding-refs">{{ f.row_refs_json }}</span>{% endif %}
+              {% if f.rows %}
+                <span class="muted finding-refs">
+                  {{ f.rows | length }} row{{ "" if f.rows | length == 1 else "s" }} affected
+                  {% if f.rows | length <= 10 %}: <span class="mono">{{ f.rows | join(", ") }}</span>
+                  {% else %}&middot; first: <span class="mono">{{ f.rows[:5] | join(", ") }}</span> &hellip;
+                  {% endif %}
+                  {% if f.file_id %}
+                    <a class="text-link" href="/jobs/{{ job.id }}/preview?file_id={{ f.file_id }}&amp;row={{ f.rows[0] }}#preview-row-{{ f.rows[0] }}">Show Rows</a>
+                  {% endif %}
+                </span>
+              {% endif %}
             </li>
           {% endfor %}
         </ul>
@@ -90,7 +100,7 @@
             {% for blocker in approve_blockers %}
               <li>
                 {{ blocker }}
-                {% if blocker.startswith('Rate diff') %}
+                {% if 'unavailable' in blocker %}
                   <a href="#review-diff">Open Diff</a>
                 {% endif %}
                 {% if 'validation errors' in blocker %}

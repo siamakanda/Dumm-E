@@ -75,6 +75,19 @@ def test_checklist_shows_diff_progress_while_the_diff_is_computing():
         "Rate diff is still computing - approval will unlock when it finishes."]
 
 
+def test_checklist_treats_missing_summary_before_diff_progress_as_computing():
+    job = {**CLEAN_JOB, "status": "ready_for_review"}
+
+    blockers = approvals.checklist(job, [], None, trunk=TRUNK, diff_progress=None)
+
+    assert blockers == [
+        "Rate diff is still computing - approval will unlock when it finishes."]
+
+    failed = approvals.checklist(
+        job, [], None, trunk=TRUNK, diff_progress={"state": "failed"})
+    assert "unavailable" in failed[0]
+
+
 def test_checklist_requires_an_effective_date_when_a_trunk_is_chosen():
     job = {**CLEAN_JOB, "effective_date": None}
 

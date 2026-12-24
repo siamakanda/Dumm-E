@@ -560,7 +560,7 @@ def test_failed_review_hidden_approval_form_when_blocked(client, tmp_path):
 
     review = client.get(f"/jobs/{job_id}/review").text
     assert "Approval is not available" in review
-    assert "Rate diff against the active deck is unavailable" in review
+    assert "Rate diff is still computing" in review
     assert 'name="deck_type"' not in review
     assert 'id="approve"' not in review
 

@@ -393,10 +393,12 @@ def job_status_partial(request: Request, job_id: int) -> HTMLResponse:
     job = ctx["job"]
     previous_state = request.query_params.get("diff_state", "")
     page_status = request.query_params.get("page_status", "")
+    was_diff_pending = request.query_params.get("diff_pending") == "1"
     was_discard_poll = request.query_params.get("discard") == "1"
     status_changed = bool(page_status and page_status != job["status"])
-    diff_finished = (job["status"] == "ready_for_review" and not
-                     ctx["diff_pending"] and previous_state in ("queued", "running"))
+    diff_finished = (
+        job["status"] == "ready_for_review" and not ctx["diff_pending"]
+        and (was_diff_pending or previous_state in ("queued", "running")))
     if status_changed or diff_finished:
         ctx["oob_actions"] = True
     response = render(request, "jobs/_status.html", ctx)

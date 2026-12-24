@@ -317,6 +317,22 @@ def test_blocked_review_hides_approve_controls(client, tmp_path):
     assert 'id="approve"' not in html
 
 
+def test_review_summarizes_many_finding_rows_instead_of_raw_json(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    jobs.replace_findings(job_id, [{
+        "file_id": None, "severity": "warn", "code": "prefix_length",
+        "message": "56 prefixes are not 7-digit NPANXX",
+        "rows": list(range(56)),
+    }])
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/review").text
+
+    assert "56 rows affected" in html
+    assert "first:" in html and "0, 1, 2, 3, 4" in html
+    assert "[0, 793, 1584" not in html
+
+
 def test_approve_requires_billing_cycle_confirmation(client, tmp_path):
     job_id = _make_job(tmp_path, confirmed=0)
     _login(client)
@@ -350,7 +366,8 @@ def test_approve_blocked_when_diff_has_not_been_computed(client, tmp_path):
     response = _approve(client, job_id)
 
     assert response.status_code == 400
-    assert "Rate diff against the active deck is unavailable" in response.text
+    assert "Rate diff is still computing" in response.text
+    assert "Open Diff" not in response.text
 
 
 def test_approve_requires_delta_warning_acknowledgement(client, tmp_path):

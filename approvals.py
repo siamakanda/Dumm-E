@@ -41,7 +41,10 @@ def checklist(job: dict, findings: list[dict], diff_summary: dict | None, *,
         blockers.append("Fix the validation errors in Preview before approving.")
     if diff_summary is None or diff_summary["counts"].get("unavailable"):
         state = (diff_progress or {}).get("state")
-        if state in ("queued", "running"):
+        pending_new_diff = (
+            diff_summary is None and state != "failed"
+            and bool(job.get("converted_row_count")))
+        if state in ("queued", "running") or pending_new_diff:
             blockers.append(
                 "Rate diff is still computing - approval will unlock when it finishes.")
         else:

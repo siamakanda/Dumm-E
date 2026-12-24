@@ -264,6 +264,30 @@ def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
     assert "hx-trigger" not in stopped.text
 
 
+def test_ready_job_polling_recovers_when_diff_was_not_yet_started(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    jobs.clear_diff(job_id)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/review").text
+    assert "Rate diff is still computing" in page
+    assert "Rate diff against the active deck is unavailable" not in page
+    assert "diff_pending=1" in page
+
+    jobs.save_diff(job_id, {
+        "active_deck_id": 203,
+        "counts": {"prefix_count": 2, "active_prefix_count": 2, "new": 0,
+                   "removed": 0, "increase": 0, "decrease": 0, "unchanged": 2},
+        "avg_change_pct": None, "billing_terms_changed": 0,
+        "computed_at": "2026-12-15T10:05:00Z"}, [])
+    jobs.set_diff_progress(job_id, "computed", rows=2)
+    refreshed = client.get(
+        f"/jobs/{job_id}/partial/status?page_status=ready_for_review&diff_pending=1")
+    assert refreshed.status_code == 200
+    assert "taskContentChanged" in refreshed.headers.get("HX-Trigger", "")
+    assert "hx-trigger" not in refreshed.text
+
+
 def test_non_editable_job_hides_understood_and_mapping_forms(client):
     _seed_trunk()
     job_id = jobs.create_job(status="scheduled", trunk_id=87)
