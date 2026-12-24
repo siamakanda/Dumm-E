@@ -101,9 +101,10 @@ def test_old_database_migrates_the_job_id_column(tmp_path):
     connection = assignments.connect(target)
     try:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(assignments)")}
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        applied = connection.execute(
+            "SELECT 1 FROM schema_migrations WHERE version=16").fetchone()
     finally:
         connection.close()
 
     assert "job_id" in columns
-    assert version == assignments.SCHEMA_VERSION
+    assert applied is not None

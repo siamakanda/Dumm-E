@@ -8,7 +8,6 @@ import platform
 import shutil
 import socket
 import sqlite3
-from contextlib import contextmanager
 from pathlib import Path
 
 import config
@@ -17,21 +16,12 @@ import db
 HEARTBEAT_KEY = "worker_heartbeat"
 
 
-@contextmanager
-def _conn(conn: sqlite3.Connection | None):
-    owned = conn is None
-    active = conn or db.connect()
-    try:
-        yield active
-    finally:
-        if owned:
-            active.close()
 
 
 def write_heartbeat(now: str | None = None, *,
                     conn: sqlite3.Connection | None = None) -> str:
     stamp = now or db.now_utc()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         active.execute(
             "INSERT INTO settings(key, value) VALUES(?, ?)"
             " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -41,7 +31,7 @@ def write_heartbeat(now: str | None = None, *,
 
 
 def heartbeat(*, conn: sqlite3.Connection | None = None) -> str | None:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute("SELECT value FROM settings WHERE key=?",
                              (HEARTBEAT_KEY,)).fetchone()
         return str(row[0]) if row else None
@@ -66,7 +56,7 @@ def worker_state(now: str | None = None, *,
 def background_activity(now: str | None = None, *,
                         conn: sqlite3.Connection | None = None) -> dict:
     """Human-readable worker/background activity for the header activity pill."""
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         level, message, age = worker_state(now, conn=active)
         items: list[str] = []
         try:
@@ -120,7 +110,7 @@ def system_info(*, conn: sqlite3.Connection | None = None) -> dict:
     """Small read-only facts for the /system page: app diagnostics + host health."""
     from ui import APP_VERSION
 
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         pending = active.execute(
             "SELECT COUNT(*) FROM commands WHERE status='pending'").fetchone()[0]
         running = active.execute(

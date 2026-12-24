@@ -1,29 +1,18 @@
 """SQLite-backed queue of scheduled rate-deck assignments.
 
-Small on purpose: one table, short transactions, and WAL so the CLI and the scheduled worker can
-touch the database at the same time without corrupting it.
+Shares ``data/dumm_e.db`` with the dashboard store; the table and its upgrades live in
+``migrations/016_assignments.sql`` and are applied by ``db.connect``. Short transactions and WAL
+let the CLI and the scheduled worker touch the database at the same time without corrupting it.
 """
 from __future__ import annotations
 
 import datetime as dt
 import sqlite3
-import threading
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import config
-
-_INITIALIZED: set[tuple[str, int]] = set()
-_INIT_LOCK = threading.Lock()
-
-
-def _file_key(target: Path) -> tuple[str, int]:
-    try:
-        inode = target.stat().st_ino
-    except OSError:
-        inode = 0
-    return str(target.resolve()), inode
+import db
 
 PENDING = "pending"
 RUNNING = "running"
@@ -32,38 +21,10 @@ FAILED = "failed"
 CANCELLED = "cancelled"
 _UTC_FORMAT = config.UTC_FORMAT
 
-# Bumped whenever _migrate gains a step. Stored in PRAGMA user_version so a database is only
-# touched when it is actually behind - see _migrate for why that matters.
-SCHEMA_VERSION = 3
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS assignments (
-    id               INTEGER PRIMARY KEY AUTOINCREMENT,
-    job_id           INTEGER,
-    deck_id          INTEGER NOT NULL,
-    deck_name        TEXT,
-    trunk_id         INTEGER NOT NULL,
-    trunk_name       TEXT,
-    run_at           TEXT NOT NULL,
-    previous_deck_id INTEGER,
-    previous_captured INTEGER NOT NULL DEFAULT 0,
-    rolled_back_at   TEXT,
-    status           TEXT NOT NULL DEFAULT 'pending',
-    attempts         INTEGER NOT NULL DEFAULT 0,
-    last_error       TEXT,
-    next_attempt_at  TEXT,
-    created_at       TEXT NOT NULL,
-    updated_at       TEXT NOT NULL,
-    UNIQUE(deck_id, trunk_id, run_at)
-);
-CREATE INDEX IF NOT EXISTS idx_assignments_due ON assignments(status, run_at);
-CREATE INDEX IF NOT EXISTS idx_assignments_trunk ON assignments(status, trunk_id);
-"""
-
 
 def now_utc() -> str:
     """The current instant as the same ISO-8601 UTC text used for ``run_at``."""
-    return dt.datetime.now(dt.timezone.utc).strftime(_UTC_FORMAT)
+    return db.now_utc()
 
 
 def add_minutes(now: str, minutes: int) -> str:
@@ -72,68 +33,13 @@ def add_minutes(now: str, minutes: int) -> str:
     return moment.strftime(_UTC_FORMAT)
 
 
-@contextmanager
 def _session(conn: sqlite3.Connection | None = None):
-    owned = conn is None
-    active = conn or connect()
-    try:
-        yield active
-    finally:
-        if owned:
-            active.close()
+    return db.session(conn)
 
 
 def connect(path: str | Path | None = None) -> sqlite3.Connection:
-    """Open (and initialise) the queue database."""
-    target = Path(path) if path is not None else Path(config.ASSIGNMENTS_DB)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(target, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=30000")
-    key = _file_key(target)
-    if key not in _INITIALIZED:
-        with _INIT_LOCK:
-            if key not in _INITIALIZED:
-                mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
-                if str(mode).lower() != "wal":
-                    conn.execute("PRAGMA journal_mode=WAL")
-                conn.executescript(SCHEMA)
-                _migrate(conn)
-                _INITIALIZED.add(key)
-    return conn
-
-
-def _migrate(conn: sqlite3.Connection) -> None:
-    """Bring an older database up to the current schema (``PRAGMA user_version``).
-
-    Returns immediately when the database is already current. That early return is load-bearing:
-    writing ``user_version`` is a real transaction with an fsync, and ``connect()`` runs on every
-    queue read - including every control-panel repaint. An unconditional write cost 75 ms per
-    call against a 0.15 ms SELECT, so a migration that "changes" nothing still paid a disk sync
-    on every keypress.
-
-    ``previous_captured`` separates two states that look identical in ``previous_deck_id``:
-    "the trunk had no deck" (captured, value ``NULL``) and "we never looked" (all rows written
-    before this column existed). Rollback must tell them apart - one means clear the field,
-    the other means we have nothing to restore.
-    """
-    current = conn.execute("PRAGMA user_version").fetchone()[0]
-    if current >= SCHEMA_VERSION:
-        return
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(assignments)")}
-    if "next_attempt_at" not in columns:
-        conn.execute("ALTER TABLE assignments ADD COLUMN next_attempt_at TEXT")
-    if "previous_captured" not in columns:
-        conn.execute("ALTER TABLE assignments ADD COLUMN previous_captured"
-                     " INTEGER NOT NULL DEFAULT 0")
-        # A row that already carries a previous_deck_id was captured by the old worker.
-        conn.execute("UPDATE assignments SET previous_captured=1"
-                     " WHERE previous_deck_id IS NOT NULL")
-    if "rolled_back_at" not in columns:
-        conn.execute("ALTER TABLE assignments ADD COLUMN rolled_back_at TEXT")
-    if "job_id" not in columns:
-        conn.execute("ALTER TABLE assignments ADD COLUMN job_id INTEGER")
-    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    """Open the shared store; db.py creates/upgrades the assignments table (migration 016)."""
+    return db.connect(path)
 
 
 def schedule(

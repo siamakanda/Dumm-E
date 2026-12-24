@@ -7,16 +7,13 @@ page and by ``dumm_e.py --timing-report``. Recording never raises and can be dis
 from __future__ import annotations
 
 import contextlib
-import json
 import math
-import threading
 import time
 from pathlib import Path
 
 import config
 import db
-
-_LOCK = threading.Lock()
+import jsonl_log
 
 
 def enabled() -> bool:
@@ -31,13 +28,9 @@ def record(name: str, ms: float, *, scope: str = "app", **fields) -> dict | None
     for key, value in fields.items():
         if value is not None:
             entry[key] = value
-    path = Path(config.TIMING_LOG)
-    try:
-        with _LOCK:
-            _rotate_if_needed(path)
-            config.append_jsonl(path, entry)
-    except OSError:
-        pass
+    jsonl_log.append(
+        Path(config.TIMING_LOG), entry,
+        max_bytes=getattr(config, "TIMING_LOG_MAX_BYTES", 0))
     return entry
 
 
@@ -53,41 +46,13 @@ def timed(name: str, *, scope: str = "app", **fields):
         record(name, (time.perf_counter() - started) * 1000.0, scope=scope, **fields)
 
 
-def _rotate_if_needed(path: Path) -> None:
-    limit = int(getattr(config, "TIMING_LOG_MAX_BYTES", 0))
-    if limit <= 0:
-        return
-    try:
-        size = path.stat().st_size
-    except OSError:
-        return
-    if size < limit:
-        return
-    backup = path.with_name(path.name + ".1")
-    try:
-        backup.unlink(missing_ok=True)
-        path.rename(backup)
-    except OSError:
-        pass
-
-
 def read_records(*, limit: int = 5000, path: str | Path | None = None) -> list[dict]:
-    target = Path(path or config.TIMING_LOG)
-    if not target.is_file():
-        return []
-    try:
-        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
-    records: list[dict] = []
-    for line in lines[-max(1, int(limit)):]:
-        try:
-            item = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(item, dict) and "name" in item and "ms" in item:
-            records.append(item)
-    return records
+    parsed = [
+        item for item in jsonl_log.records(
+            Path(path or config.TIMING_LOG), rotations=1, include_rotated=False)
+        if "name" in item and "ms" in item
+    ]
+    return parsed[-max(1, int(limit)):]
 
 
 def summarize(*, limit: int = 5000, path: str | Path | None = None) -> list[dict]:

@@ -9,7 +9,6 @@ import datetime as dt
 import hashlib
 import json
 import sqlite3
-from contextlib import contextmanager
 from pathlib import Path
 
 import config
@@ -46,15 +45,6 @@ class JobTransitionError(ValueError):
     """A status change the state machine does not allow."""
 
 
-@contextmanager
-def _conn(conn: sqlite3.Connection | None):
-    owned = conn is None
-    active = conn or db.connect()
-    try:
-        yield active
-    finally:
-        if owned:
-            active.close()
 
 
 def create_job(
@@ -73,7 +63,7 @@ def create_job(
     if status not in STATUSES:
         raise JobTransitionError(f"unknown job status: {status!r}")
     stamp = db.now_utc()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         cur = active.execute(
             "INSERT INTO jobs (status, source, carrier_id, trunk_id, effective_date,"
             " effective_date_source, extracted_json, created_at, updated_at)"
@@ -92,7 +82,7 @@ def create_job(
 
 
 def get_job(job_id: int, *, conn: sqlite3.Connection | None = None) -> dict | None:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         return dict(row) if row else None
 
@@ -125,7 +115,7 @@ def reprocess_needed(job: dict, files: list[dict]) -> bool:
 
 def list_jobs(*, status: str | None = None,
               conn: sqlite3.Connection | None = None) -> list[dict]:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         if status is None:
             rows = active.execute("SELECT * FROM jobs ORDER BY id").fetchall()
         else:
@@ -138,7 +128,7 @@ def status_counts(*, conn: sqlite3.Connection | None = None,
                   include_archived: bool = False) -> dict[str, int]:
     """Return a mapping of every known status to its job count (zero-filled)."""
     counts = {status: 0 for status in STATUSES}
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         where = "" if include_archived else " WHERE archived_at IS NULL"
         rows = active.execute(
             "SELECT status, COUNT(*) AS n FROM jobs" + where + " GROUP BY status").fetchall()
@@ -168,7 +158,7 @@ def transition(
     if to_status not in STATUSES:
         raise JobTransitionError(f"unknown job status: {to_status!r}")
     stamp = db.now_utc()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         row = active.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         if row is None:
             raise LookupError(f"job {job_id} not found")
@@ -205,7 +195,7 @@ def delete_job_rows(job_id: int, *,
     Commands that referenced the job are detached (``job_id=NULL``) so worker command history
     survives; the caller removes unreferenced archive files and writes the admin audit entry.
     """
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         files = [dict(row) for row in active.execute(
             "SELECT * FROM job_files WHERE job_id=?", (job_id,)).fetchall()]
         active.execute("DELETE FROM job_validation_findings WHERE job_id=?", (job_id,))
@@ -232,7 +222,7 @@ def add_file(
     conn: sqlite3.Connection | None = None,
 ) -> int:
     stamp = db.now_utc()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         cur = active.execute(
             "INSERT INTO job_files"
             " (job_id, role, original_name, path, sha256, size_bytes, created_at)"
@@ -243,14 +233,14 @@ def add_file(
 
 
 def list_files(job_id: int, *, conn: sqlite3.Connection | None = None) -> list[dict]:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         rows = active.execute(
             "SELECT * FROM job_files WHERE job_id=? ORDER BY id", (job_id,)).fetchall()
         return [dict(row) for row in rows]
 
 
 def events_for(job_id: int, *, conn: sqlite3.Connection | None = None) -> list[dict]:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         rows = active.execute(
             "SELECT * FROM job_events WHERE job_id=? ORDER BY id", (job_id,)).fetchall()
         return [dict(row) for row in rows]
@@ -276,7 +266,7 @@ def update_job_fields(job_id: int, *, conn: sqlite3.Connection | None = None,
         updates["extracted_json"] = json.dumps(updates["extracted_json"])
     updates["updated_at"] = db.now_utc()
     columns = ", ".join(f"{name}=?" for name in updates)
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         cur = active.execute(f"UPDATE jobs SET {columns} WHERE id=?",
                              [*updates.values(), job_id])
         if cur.rowcount == 0:
@@ -290,7 +280,7 @@ def log_event(job_id: int, action: str, *, actor: str = "system",
               to_status: str | None = None,
               conn: sqlite3.Connection | None = None) -> int:
     """Append an audit row without changing the job status."""
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         cur = active.execute(
             "INSERT INTO job_events"
             " (job_id, ts, from_status, to_status, action, actor, details_json)"
@@ -304,7 +294,7 @@ def log_event(job_id: int, action: str, *, actor: str = "system",
 def replace_findings(job_id: int, findings: list[dict], *,
                      conn: sqlite3.Connection | None = None) -> None:
     """Replace every validation finding for a job (used on each reprocess)."""
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         active.execute("DELETE FROM job_validation_findings WHERE job_id=?", (job_id,))
         for finding in findings:
             active.execute(
@@ -325,7 +315,7 @@ def mark_warnings_acknowledged(job_id: int, finding_ids, *, actor: str,
         return 0
     stamp = now or db.now_utc()
     placeholders = ",".join("?" * len(ids))
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         cur = active.execute(
             f"UPDATE job_validation_findings SET acknowledged_by=?, acknowledged_at=?"
             f" WHERE job_id=? AND severity='warn' AND id IN ({placeholders})",
@@ -335,7 +325,7 @@ def mark_warnings_acknowledged(job_id: int, finding_ids, *, actor: str,
 
 def list_findings(job_id: int, *,
                   conn: sqlite3.Connection | None = None) -> list[dict]:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         rows = active.execute(
             "SELECT * FROM job_validation_findings WHERE job_id=? ORDER BY id",
             (job_id,)).fetchall()
@@ -354,7 +344,7 @@ def remove_files_by_role(job_id: int, role: str, *,
                          delete_on_disk: bool = False,
                          conn: sqlite3.Connection | None = None) -> int:
     """Delete a job's files for one role (e.g. regenerated converted files)."""
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         rows = active.execute(
             "SELECT id, path FROM job_files WHERE job_id=? AND role=?",
             (job_id, role)).fetchall()
@@ -384,7 +374,7 @@ def save_diff(job_id: int, summary: dict, rows: list[dict], *,
               conn: sqlite3.Connection | None = None) -> None:
     """Replace a job's diff rows and summary atomically."""
     stamp = summary.get("computed_at") or db.now_utc()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         active.execute("DELETE FROM job_diff_rows WHERE job_id=?", (job_id,))
         active.execute("DELETE FROM job_diff_summary WHERE job_id=?", (job_id,))
         active.execute("DELETE FROM settings WHERE key=?",
@@ -409,7 +399,7 @@ def save_diff(job_id: int, summary: dict, rows: list[dict], *,
 
 
 def clear_diff(job_id: int, *, conn: sqlite3.Connection | None = None) -> None:
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         active.execute("DELETE FROM job_diff_rows WHERE job_id=?", (job_id,))
         active.execute("DELETE FROM job_diff_summary WHERE job_id=?", (job_id,))
         active.execute("DELETE FROM settings WHERE key IN (?, ?)",
@@ -425,7 +415,7 @@ _TERMINAL_DIFF_STATUSES = ("active", "rolled_back")
 def get_diff_detail_pruned(job_id: int, *,
                            conn: sqlite3.Connection | None = None) -> str | None:
     """When a terminal job's per-prefix diff rows were aged out, or ``None``."""
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute(
             "SELECT value FROM settings WHERE key=?",
             (f"{_DIFF_DETAIL_PRUNED_PREFIX}{int(job_id)}",)).fetchone()
@@ -447,7 +437,7 @@ def prune_expired_diff_details(*, days: int | None = None, now: str | None = Non
     placeholders = ",".join("?" * len(_TERMINAL_DIFF_STATUSES))
     pruned_jobs: list[int] = []
     pruned_rows = 0
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         rows = active.execute(
             f"SELECT j.id FROM jobs j WHERE j.status IN ({placeholders})"
             " AND j.updated_at <= ?"
@@ -473,7 +463,7 @@ def set_diff_progress(job_id: int, state: str, *, rows: int | None = None,
     """Store a small UI progress record for the worker's background diff."""
     record = {"state": str(state), "rows": rows, "error": error,
               "updated_at": updated_at or db.now_utc()}
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         active.execute(
             "INSERT INTO settings(key, value) VALUES(?, ?)"
             " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -491,7 +481,7 @@ def set_job_progress(job_id: int, state: str, *, stage: str | None = None,
     """Store a small UI record for background upload conversion progress."""
     record = {"state": str(state), "stage": stage, "position": position,
               "total": total, "error": error, "updated_at": updated_at or db.now_utc()}
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         active.execute(
             "INSERT INTO settings(key, value) VALUES(?, ?)"
             " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -501,7 +491,7 @@ def set_job_progress(job_id: int, state: str, *, stage: str | None = None,
 
 def get_job_progress(job_id: int, *,
                      conn: sqlite3.Connection | None = None) -> dict | None:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute("SELECT value FROM settings WHERE key=?",
                              (f"{_JOB_PROGRESS_PREFIX}{int(job_id)}",)).fetchone()
     if row is None:
@@ -515,7 +505,7 @@ def get_job_progress(job_id: int, *,
 
 def clear_in_progress_marks(*, conn: sqlite3.Connection | None = None) -> int:
     """Remove queued/running job/diff progress records left by a stopped worker."""
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         rows = active.execute(
             "SELECT key, value FROM settings"
             " WHERE key LIKE 'job_progress:%' OR key LIKE 'diff_progress:%'").fetchall()
@@ -535,7 +525,7 @@ def clear_in_progress_marks(*, conn: sqlite3.Connection | None = None) -> int:
 
 def get_diff_progress(job_id: int, *,
                       conn: sqlite3.Connection | None = None) -> dict | None:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute("SELECT value FROM settings WHERE key=?",
                              (f"{_DIFF_PROGRESS_PREFIX}{int(job_id)}",)).fetchone()
     if row is None:
@@ -549,7 +539,7 @@ def get_diff_progress(job_id: int, *,
 
 def get_diff_summary(job_id: int, *,
                      conn: sqlite3.Connection | None = None) -> dict | None:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute("SELECT * FROM job_diff_summary WHERE job_id=?",
                              (job_id,)).fetchone()
     if row is None:
@@ -604,7 +594,7 @@ def query_diff_rows(job_id: int, *, change: str | None = None, q: str | None = N
     sort_col = "CAST(pct_inter AS REAL)" if sort == "pct" else "prefix"
     direction = "DESC" if str(order).lower() == "desc" else "ASC"
     order_by = f"{sort_col} IS NULL, {sort_col} {direction}, prefix ASC"
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         total = int(active.execute(
             "SELECT COUNT(*) FROM job_diff_rows" + where, params).fetchone()[0])
         rows = active.execute(
@@ -617,7 +607,7 @@ def query_diff_rows(job_id: int, *, change: str | None = None, q: str | None = N
 
 def list_diff_rows(job_id: int, *,
                    conn: sqlite3.Connection | None = None) -> list[dict]:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         rows = active.execute(
             "SELECT prefix, change, old_inter, new_inter, old_intra, new_intra,"
             " old_indet, new_indet, pct_inter FROM job_diff_rows"
@@ -641,7 +631,7 @@ def diff_rate_values(job_id: int, metric: str = "inter", *,
     """
     old_col, new_col = _DIFF_RATE_PAIRS.get(str(metric or "").lower(),
                                              _DIFF_RATE_PAIRS["inter"])
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         rows = active.execute(
             f"SELECT {old_col}, {new_col} FROM job_diff_rows"
             " WHERE job_id=? ORDER BY prefix", (job_id,)).fetchall()
@@ -675,7 +665,7 @@ def query_events(*, job_id: int | None = None, actor: str | None = None,
         clauses.append("ts < ?")
         params.append(str(ts_to))
     where = " WHERE " + " AND ".join(clauses)
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         total = int(active.execute(
             "SELECT COUNT(*) FROM job_events" + where, params).fetchone()[0])
         rows = active.execute(
@@ -728,7 +718,7 @@ def queue_jobs(*, statuses=None, trunk_id=None, q=None, page: int = 1,
     base_from = (" FROM jobs j"
                  " LEFT JOIN trunks t ON t.id = j.trunk_id"
                  " LEFT JOIN carriers c ON c.id = t.carrier_id")
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         total = int(active.execute(
             "SELECT COUNT(*)" + base_from + where, params).fetchone()[0])
         if sort == "oldest":

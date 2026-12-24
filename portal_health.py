@@ -9,7 +9,6 @@ from __future__ import annotations
 import datetime as dt
 import re
 import sqlite3
-from contextlib import contextmanager
 
 import requests
 
@@ -41,15 +40,6 @@ _OPERATION_PREFIX = "operation:"
 _NUMERIC_SEGMENT = re.compile(r"(?<=/)\d+(?=/|$)")
 
 
-@contextmanager
-def _conn(conn: sqlite3.Connection | None):
-    owned = conn is None
-    active = conn or db.connect()
-    try:
-        yield active
-    finally:
-        if owned:
-            active.close()
 
 
 def _parse(value) -> dt.datetime | None:
@@ -78,7 +68,7 @@ def _set_setting(active: sqlite3.Connection, key: str, value: str) -> None:
 
 
 def current_status(conn: sqlite3.Connection | None = None) -> str:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         try:
             return _get_setting(active, _SETTING_OVERALL) or UNKNOWN
         except sqlite3.OperationalError:
@@ -101,7 +91,7 @@ def is_due(now: str | None = None, conn: sqlite3.Connection | None = None) -> bo
     if not config.PORTAL_HEALTH_ENABLED:
         return False
     stamp = _now(now)
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         try:
             row = active.execute("SELECT MAX(last_checked_at) FROM portal_health").fetchone()
         except sqlite3.OperationalError:
@@ -126,7 +116,7 @@ def precheck_due(now: str | None = None, conn: sqlite3.Connection | None = None)
                      reverse=True)
     if not windows:
         return []
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         try:
             rows = active.execute(
                 "SELECT id, job_id, deck_id, deck_name, trunk_id, trunk_name, run_at"
@@ -187,7 +177,7 @@ def mark_prechecks(markers: list[dict], now: str | None = None,
         return 0
     stamp = _now(now)
     count = 0
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         for marker in markers:
             key = str(marker.get("key") or "")
             if not key:
@@ -256,7 +246,7 @@ def record_checks(checks: list[dict], *, now: str | None = None,
     """Persist check results, recompute overall state, return the evaluation."""
     stamp = _now(now)
     threshold = max(1, int(config.PORTAL_HEALTH_FAILURE_THRESHOLD))
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         previous = _get_setting(active, _SETTING_OVERALL) or UNKNOWN
         existing = {str(row["check_name"]): dict(row)
                     for row in active.execute("SELECT * FROM portal_health").fetchall()}
@@ -447,7 +437,7 @@ def clear_operation_failure(*, method: str | None = None, path: str | None = Non
         return None
     check_name = name or _operation_check_name(method, path, endpoint)
     stamp = _now(now)
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         deleted = active.execute(
             "DELETE FROM portal_health WHERE check_name=?", (check_name,)).rowcount
     if not deleted:
@@ -567,7 +557,7 @@ def _announce(evaluation: dict, *, now: str, conn: sqlite3.Connection | None) ->
     details: dict = {}
     level = "info"
     urgent = False
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         last_alert_status = _get_setting(active, _SETTING_LAST_ALERT_STATUS) or UNKNOWN
         last_seen = (_get_setting(active, _SETTING_LAST_SEEN_STATUS)
                      or last_alert_status)
@@ -628,7 +618,7 @@ def _announce(evaluation: dict, *, now: str, conn: sqlite3.Connection | None) ->
 
 def summary(conn: sqlite3.Connection | None = None) -> dict:
     """Current persisted health for the dashboard, /system page and ``--status``."""
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         try:
             status = _get_setting(active, _SETTING_OVERALL) or UNKNOWN
             rows = [dict(row) for row in active.execute(
