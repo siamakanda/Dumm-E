@@ -24,7 +24,7 @@ def _prompt_line(question: str, note: str = "") -> str:
     try:
         return input(f"{console.lead(question, note)} {console.dim('›')} ").strip()
     except EOFError:
-        raise MissingInput(f"{question} - no input available; pass the matching flag")
+        raise MissingInput(f"{question} - no input available; pass the matching flag") from None
 
 
 class InteractiveAsk:
@@ -371,6 +371,41 @@ def _window_size(total: int) -> int:
     return max(1, min(total, max(4, lines - 10)))
 
 
+def _normalized_notes(notes: Sequence[str] | None, options: Sequence[str]) -> list[str]:
+    """Pad or trim caller notes so there is exactly one note per option."""
+    values = list(notes) if notes else ["" for _ in options]
+    return (values + ["" for _ in options])[: len(options)]
+
+
+def _erase_lines(out, count: int) -> None:
+    """Move the cursor back over ``count`` drawn lines and clear each one."""
+    out.write(f"\033[{count}A")
+    for _ in range(count):
+        out.write("\r\033[2K\n")
+    out.write(f"\033[{count}A")
+
+
+def _move_selection(key: str, selected: int, count: int) -> int | None:
+    """New selected index for a navigation key, or ``None`` when the key is not navigation."""
+    if key in ("UP", "k"):
+        return max(0, selected - 1)
+    if key in ("DOWN", "j"):
+        return min(count - 1, selected + 1)
+    if key == "HOME":
+        return 0
+    if key == "END":
+        return count - 1
+    return None
+
+
+def _write_summary(out, question: str, text: str) -> None:
+    """Print the one-line answer that replaces the interactive selector."""
+    head = f"{console.accent(console.glyphs.prompt)} {console.bold(question)}"
+    room = shutil.get_terminal_size((80, 24)).columns - visible_len(head) - 6
+    out.write(f"\r{head} {console.dim('›')} {_clip_plain(text, max(10, room))}\n")
+    out.flush()
+
+
 def _select_with_keys(
     question: str,
     options: Sequence[str],
@@ -398,9 +433,8 @@ def _select_with_keys(
     unicode_ok = console.unicode_ok()
     g = console.glyphs
     key_hint = "↑/↓ Navigate" if unicode_ok else "up/down Navigate"
-    notes = list(notes) if notes else ["" for _ in options]
     # Never trust the caller's lengths: a short notes list used to crash the whole panel.
-    notes = (notes + ["" for _ in options])[: len(options)]
+    notes = _normalized_notes(notes, options)
     width = width or console.panel_width()
     # A boxed row spends four cells on border and padding; an unboxed one spends none.
     chrome = 4 if boxed else 0
@@ -467,12 +501,8 @@ def _select_with_keys(
         return lines
 
     def erase(count: int) -> None:
-        if not ansi:
-            return
-        out.write(f"\033[{count}A")
-        for _ in range(count):
-            out.write("\r\033[2K\n")
-        out.write(f"\033[{count}A")
+        if ansi:
+            _erase_lines(out, count)
 
     def show_help() -> None:
         """A transient overlay; it is wiped before the panel is redrawn, so the anchor holds."""
@@ -500,14 +530,9 @@ def _select_with_keys(
             key = get_key()
             if not (numbered and len(key) == 1 and key.isdigit()):
                 typed = ""
-            if key in ("UP", "k"):
-                selected = max(0, selected - 1)
-            elif key in ("DOWN", "j"):
-                selected = min(len(options) - 1, selected + 1)
-            elif key == "HOME":
-                selected = 0
-            elif key == "END":
-                selected = len(options) - 1
+            moved = _move_selection(key, selected, len(options))
+            if moved is not None:
+                selected = moved
             elif key in ("q", "Q") and quit_label:
                 selected = options.index(quit_label)
                 break
@@ -576,11 +601,9 @@ def _select_with_keys(
     if ansi:
         erase(drawn)
         if chosen != omit_summary_for:
-            head = f"{console.accent(g.prompt)} {console.bold(question)}"
-            # The summary is one physical line too: size the answer against what is left.
-            room = shutil.get_terminal_size((80, 24)).columns - visible_len(head) - 6
-            out.write(f"\r{head} {console.dim('›')} {_clip_plain(chosen, max(10, room))}\n")
-        out.flush()
+            _write_summary(out, question, chosen)
+        else:
+            out.flush()
     return chosen
 
 
@@ -603,8 +626,7 @@ def _select_many(
     ansi = _is_tty(out) and console.cursor_ok()
     g = console.glyphs
     on, off = ("☑", "☐") if console.unicode_ok() else ("[x]", "[ ]")
-    notes = list(notes) if notes else ["" for _ in options]
-    notes = (notes + ["" for _ in options])[: len(options)]
+    notes = _normalized_notes(notes, options)
     width = console.panel_width()
     inner = max(0, width - 4)
     window = _window_size(len(options))
@@ -643,12 +665,8 @@ def _select_many(
         return lines
 
     def erase(count_: int) -> None:
-        if not ansi:
-            return
-        out.write(f"\033[{count_}A")
-        for _ in range(count_):
-            out.write("\r\033[2K\n")
-        out.write(f"\033[{count_}A")
+        if ansi:
+            _erase_lines(out, count_)
 
     out.write("\n")
     for line in frame():
@@ -661,14 +679,9 @@ def _select_many(
     try:
         while True:
             key = get_key()
-            if key in ("UP", "k"):
-                selected = max(0, selected - 1)
-            elif key in ("DOWN", "j"):
-                selected = min(len(options) - 1, selected + 1)
-            elif key == "HOME":
-                selected = 0
-            elif key == "END":
-                selected = len(options) - 1
+            moved = _move_selection(key, selected, len(options))
+            if moved is not None:
+                selected = moved
             elif key == " ":
                 picked.symmetric_difference_update({selected})
             elif key in ("a", "A"):
@@ -707,11 +720,7 @@ def _select_many(
     chosen = [options[index] for index in sorted(picked)]
     if ansi:
         erase(drawn)
-        head = f"{console.accent(g.prompt)} {console.bold(question)}"
-        room = shutil.get_terminal_size((80, 24)).columns - visible_len(head) - 6
-        summary = ", ".join(chosen)
-        out.write(f"\r{head} {console.dim('›')} {_clip_plain(summary, max(10, room))}\n")
-        out.flush()
+        _write_summary(out, question, ", ".join(chosen))
     return chosen
 
 
@@ -726,7 +735,8 @@ def ask_many(ask, question: str, options: Sequence[str], *,
         return _select_many(question, options, notes=notes, preselected=preselected)
 
     console.section(question)
-    for number, (label, note) in enumerate(zip(options, list(notes or []) + [""] * len(options)),
+    for number, (label, note) in enumerate(zip(options, list(notes or []) + [""] * len(options),
+                                              strict=False),
                                            start=1):
         console.item(number, label, note)
     reply = str(ask("numbers to include, comma separated (blank for all)")).strip()

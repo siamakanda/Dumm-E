@@ -71,7 +71,7 @@ def date_from_filename(name: object) -> str | None:
         (r"(?<!\d)(\d{1,2})[-_.](\d{1,2})[-_.](20\d{2})(?!\d)", ("m", "d", "y")),
     ):
         for match in re.finditer(pattern, base):
-            parts = dict(zip(order, (int(group) for group in match.groups())))
+            parts = dict(zip(order, (int(group) for group in match.groups()), strict=True))
             try:
                 day = dt.date(parts["y"], parts["m"], parts["d"])
             except ValueError:
