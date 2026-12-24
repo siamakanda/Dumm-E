@@ -1011,6 +1011,7 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
 @media (max-width: 640px) {
   .status-hero { grid-template-columns: 1fr; gap: 10px; }
   .status-hero-icon { width: 32px; height: 32px; font-size: 16px; }
+  .schedule-danger-footer { align-items: flex-start; flex-direction: column; }
 }
 .next-task { padding: 14px 16px; }
 .next-task h2 { font-size: 14px; margin-bottom: 5px; }
@@ -1445,6 +1446,16 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
 .schedule-current-actions .schedule-cancel-form { margin-left: auto; }
 .schedule-cancel-note { margin: 0 0 12px; }
 .schedule-edit-panel { margin: 0 0 4px; }
+.schedule-danger-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.schedule-danger-footer p { margin: 0; }
 .schedule-edit-panel > summary {
   width: fit-content;
   list-style: none;

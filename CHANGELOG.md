@@ -90,6 +90,9 @@
   for single-file tasks, links back to Activate for post-review states, shows discard pending or
   failed notices inline and places Discard Task in a bottom action row. The status card now shows
   local time inline after the UTC run time instead of a separate dash placeholder.
+- **Scheduled Activation danger footer:** Discard Task moved below the Edit Schedule disclosure into
+  a separated danger footer with explanatory copy, keeping Cancel Schedule beside the current
+  schedule and Save Schedule inside the editor.
 - **Schedule editing and status card:** Scheduled Activation now shows the current schedule with
   **Cancel Schedule** and **Discard Task** actions plus an **Edit Schedule** disclosure that
   reveals the date/time editor on demand (errors and activation failures open it inline), and

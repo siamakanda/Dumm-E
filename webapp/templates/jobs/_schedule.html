@@ -24,22 +24,15 @@
     </div>
   {% endif %}
 
-  {% if job.status == 'scheduled' %}
+  {% if job.status == 'scheduled' and job_assignment and job_assignment.status == 'pending' %}
     <div class="schedule-current-actions">
-      {% if discardable %}
-        <a class="button danger-button form-actions-danger" href="/jobs/{{ job.id }}/delete">Discard Task</a>
-      {% endif %}
-      {% if job_assignment and job_assignment.status == 'pending' %}
-        <form method="post" action="/jobs/{{ job.id }}/schedule/cancel" class="inline schedule-cancel-form"
-              data-confirm="Cancel this scheduled activation?">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit" class="button secondary danger-button">Cancel Schedule</button>
-        </form>
-      {% endif %}
+      <form method="post" action="/jobs/{{ job.id }}/schedule/cancel" class="inline schedule-cancel-form"
+            data-confirm="Cancel this scheduled activation?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="button secondary danger-button">Cancel Schedule</button>
+      </form>
     </div>
-    {% if job_assignment and job_assignment.status == 'pending' %}
-      <p class="muted small-note schedule-cancel-note">Cancel Schedule leaves the verified deck uploaded so you can activate or schedule it later. Discard Task removes the deck from the switch and deletes the task.</p>
-    {% endif %}
+    <p class="muted small-note schedule-cancel-note">Cancel Schedule leaves the verified deck uploaded so you can activate or schedule it later.</p>
   {% endif %}
 
   {% if job.status == 'scheduled' and not errors %}
@@ -49,5 +42,12 @@
     </details>
   {% else %}
     {% include "jobs/_schedule_form.html" %}
+  {% endif %}
+
+  {% if discardable %}
+    <footer class="schedule-danger-footer">
+      <p class="muted small-note">Discard Task removes the deck from the switch and deletes this task.</p>
+      <a class="button danger-button" href="/jobs/{{ job.id }}/delete">Discard Task</a>
+    </footer>
   {% endif %}
 </section>

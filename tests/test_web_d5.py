@@ -355,8 +355,14 @@ def test_scheduled_activate_page_places_discard_with_schedule_actions(client):
     assert "29,544" in html and "29544" not in html
     assert '<details class="schedule-edit-panel">' in html
     assert "Edit Schedule" in html and "Save Schedule" in html
-    assert (f'<a class="button danger-button form-actions-danger" '
-            f'href="/jobs/{job_id}/delete">Discard Task</a>') in html
+    footer = html[html.index('<footer class="schedule-danger-footer">'):]
+    assert (f'<a class="button danger-button" '
+            f'href="/jobs/{job_id}/delete">Discard Task</a>') in footer
+    assert "Discard Task removes the deck from the switch and deletes this task." in footer
+    actions = html[html.index('<div class="schedule-current-actions">'):]
+    actions = actions[:actions.index("</div>")]
+    assert "Discard Task" not in actions
+    assert html.index("Edit Schedule") < html.index('class="schedule-danger-footer"')
 
 
 def test_scheduled_status_panel_shows_run_time_countdown_and_auto_update(client):
