@@ -84,6 +84,11 @@
   formatted throughout, Current/New rates align to matching precision, approval warnings show
   friendly titles, affected-row counts and finding links, and single-file source wording no longer
   mentions "separate converted files".
+- **Scheduled activation polish:** a job's own pending schedule no longer appears as
+  "Another Schedule Is Pending" or requires the replace checkbox; rescheduling the same job
+  replaces its own pending assignment while another job's schedule still requires confirmation.
+  Change Schedule now reports "Activation rescheduled", labels distinguish new date/time, rows
+  are comma-formatted, and helper copy separates Cancel Schedule from Discard Task.
 - **Activate discard placement:** removed the separate Discard Task sidebar card from Activate.
   Discard Task now sits at the bottom action row of the Ready To Activate and Scheduled
   Activation cards as a danger-styled link to the existing delete confirmation page, while

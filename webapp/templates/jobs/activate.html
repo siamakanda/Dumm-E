@@ -35,7 +35,7 @@
         <dl class="facts">
           <dt>Deck Name</dt><dd>{{ uploaded_deck_name }}</dd>
           <dt>Trunk</dt><dd>{{ trunk.name if trunk else job.trunk_id }}</dd>
-          <dt>Rows</dt><dd>{{ job.converted_row_count or 0 }}</dd>
+          <dt>Rows</dt><dd>{{ "{:,}".format(job.converted_row_count or 0) }}</dd>
           <dt>Next</dt><dd><strong>Activate Now</strong> or schedule a time once publish completes.</dd>
         </dl>
       </section>
@@ -72,7 +72,7 @@
           <dl class="facts">
             <dt>Deck ID</dt><dd class="mono">#{{ job.switch_deck_id }}</dd>
             <dt>Trunk</dt><dd>{{ trunk.name if trunk else job.trunk_id }}</dd>
-            <dt>Rows</dt><dd>{{ job.converted_row_count or "—" }}</dd>
+            <dt>Rows</dt><dd>{{ "{:,}".format(job.converted_row_count) if job.converted_row_count is not none else "—" }}</dd>
           </dl>
         </section>
       {% endif %}

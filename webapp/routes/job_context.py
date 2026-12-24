@@ -284,6 +284,10 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
                             if trunk_id is not None else [])
     except Exception:  # noqa: BLE001 - panel must render even if the queue is locked
         pending_on_trunk = []
+    pending_on_trunk = [
+        row for row in pending_on_trunk
+        if str(row.get("job_id") or "") != str(job_id)
+    ]
     try:
         own_assignments = [row for row in assignments.list_all()
                            if row.get("job_id") == job_id]

@@ -639,7 +639,8 @@ def job_schedule(request: Request, job_id: int, activate_date: str = Form(""),
                            from_status="scheduled", to_status="scheduled", conn=conn)
     finally:
         conn.close()
-    notice = "activation_rescheduled" if activation_failed else "scheduled"
+    notice = ("activation_rescheduled"
+              if activation_failed or job["status"] == "scheduled" else "scheduled")
     return _job_redirect(job_id, suffix="/activate", notice=notice)
 
 

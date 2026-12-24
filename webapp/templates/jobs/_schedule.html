@@ -28,6 +28,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="button secondary danger-button">Cancel Schedule</button>
       </form>
+      <p class="muted small-note schedule-cancel-note">Cancel Schedule leaves the verified deck uploaded so you can activate or schedule it later. Discard Task removes the deck from the switch and deletes the task.</p>
     {% endif %}
   {% endif %}
 
@@ -60,7 +61,7 @@
                placeholder="YYYY-MM-DD" required>
       </div>
       <div class="field-group">
-        <label for="activate_time">Time (UTC)</label>
+        <label for="activate_time">{{ "New Activation Time (UTC)" if job.status == 'scheduled' else "Time (UTC)" }}</label>
         <input id="activate_time" name="activate_time" value="{{ form_schedule_time }}"
                placeholder="HH:MM" required>
       </div>

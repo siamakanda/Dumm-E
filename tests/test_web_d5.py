@@ -185,6 +185,9 @@ def test_schedule_creates_pending_assignment_and_moves_job(client):
     assert 'data-confirm="Cancel this scheduled activation?"' in page
     assert "Change Schedule" in page
     assert "Scheduled Activation" in page
+    assert "Another Schedule Is Pending" not in page
+    assert 'name="replace_existing"' not in page
+    assert "Cancel Schedule leaves the verified deck uploaded" in page
 
 
 def test_schedule_rejects_past_soon_and_malformed_times(client):
@@ -257,13 +260,17 @@ def test_existing_pending_schedule_blocks_until_replace_is_ticked(client):
 def test_replacing_a_jobs_own_schedule_keeps_it_scheduled(client):
     job_id = _make_job("scheduled", run_at="2099-05-05T05:05:00Z")
     _login(client)
-    token = _token(client.get(f"/jobs/{job_id}").text)
+    page = client.get(f"/jobs/{job_id}").text
+    assert "Another Schedule Is Pending" not in page
+    assert 'name="replace_existing"' not in page
+    token = _token(page)
 
     response = client.post(f"/jobs/{job_id}/schedule", data={
-        "csrf_token": token, "activate_date": "2099-06-01", "activate_time": "12:30",
-        "replace_existing": "1"})
+        "csrf_token": token, "activate_date": "2099-06-01", "activate_time": "12:30"})
 
     assert response.status_code == 303
+    assert response.headers["location"] == (
+        f"/jobs/{job_id}/activate?notice=activation_rescheduled")
     rows = _pending()
     assert len(rows) == 1 and rows[0]["run_at"] == "2099-06-01T12:30:00Z"
     assert jobs.get_job(job_id)["status"] == "scheduled"
@@ -331,6 +338,7 @@ def test_uploaded_activate_page_places_discard_with_activation_actions(client):
 
 def test_scheduled_activate_page_places_discard_with_schedule_actions(client):
     job_id = _make_job("scheduled")
+    jobs.update_job_fields(job_id, converted_row_count=29544)
     _login(client)
 
     html = client.get(f"/jobs/{job_id}/activate").text
@@ -339,6 +347,11 @@ def test_scheduled_activate_page_places_discard_with_schedule_actions(client):
     assert 'class="task-side-col"' not in html
     assert 'id="discard-task"' not in html
     assert "Scheduled Activation" in html and "Cancel Schedule" in html
+    assert "Another Schedule Is Pending" not in html
+    assert 'name="replace_existing"' not in html
+    assert "New Activation Date (UTC)" in html and "New Activation Time (UTC)" in html
+    assert "Cancel Schedule leaves the verified deck uploaded" in html
+    assert "29,544" in html and "29544" not in html
     assert (f'<a class="button danger-button form-actions-danger" '
             f'href="/jobs/{job_id}/delete">Discard Task</a>') in html
 

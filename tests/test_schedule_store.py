@@ -46,6 +46,19 @@ def test_pending_on_trunk_blocks_without_replace(conn):
     assert len(rows) == 1 and rows[0]["id"] == first
 
 
+def test_rescheduling_the_same_job_replaces_its_own_pending_row(conn):
+    old_id, _ = _schedule_job(conn, job_id=1)
+
+    new_id, cancelled = _schedule_job(
+        conn, job_id=1, run_at="2027-06-02T12:30:00Z")
+
+    assert [row["id"] for row in cancelled] == [old_id]
+    assert assignments.get(old_id, conn=conn)["status"] == assignments.CANCELLED
+    new_row = assignments.get(new_id, conn=conn)
+    assert new_row["status"] == assignments.PENDING
+    assert new_row["job_id"] == 1 and new_row["run_at"] == "2027-06-02T12:30:00Z"
+
+
 def test_replace_cancels_the_old_and_creates_the_new(conn):
     old_id, _ = _schedule_job(conn, job_id=1)
 

@@ -216,9 +216,10 @@ def schedule_job(
 ) -> tuple[int, list[dict[str, Any]]]:
     """Schedule a job's deck; returns ``(assignment_id, cancelled_rows)``.
 
-    With ``replace=False`` any pending job on that trunk blocks the request. With ``replace=True``
-    pending rows on the trunk are cancelled and the new pending row created in one transaction. A
-    running assignment on the trunk always blocks replacement.
+    With ``replace=False`` another pending job on that trunk blocks the request, while this job's
+    own pending schedule is replaced. With ``replace=True`` every pending row on the trunk is
+    cancelled and the new pending row created in one transaction. A running assignment on the
+    trunk always blocks replacement.
     """
     stamp = now or now_utc()
     with _session(conn) as active, active:
@@ -227,15 +228,17 @@ def schedule_job(
             " ORDER BY run_at, id", (trunk_id, PENDING, RUNNING)).fetchall()
         if any(row["status"] == RUNNING for row in active_rows):
             raise ValueError(f"an assignment is already running on '{trunk_name}'")
-        pending_rows = [dict(row) for row in active_rows]
-        if pending_rows and not replace:
-            first = pending_rows[0]
+        pending_rows = [dict(row) for row in active_rows if row["status"] == PENDING]
+        own_pending = [row for row in pending_rows if row.get("job_id") == job_id]
+        other_pending = [row for row in pending_rows if row.get("job_id") != job_id]
+        if other_pending and not replace:
+            first = other_pending[0]
             label = f"job #{first['job_id']}" if first.get("job_id") else (first["deck_name"] or "?")
             raise ValueError(
                 f"a pending schedule already exists on '{trunk_name}' "
                 f"({label} at {first['run_at']}) - tick Replace existing schedule")
         cancelled: list[dict[str, Any]] = []
-        for row in pending_rows:
+        for row in (pending_rows if replace else own_pending):
             active.execute(
                 "UPDATE assignments SET status=?, updated_at=? WHERE id=? AND status=?",
                 (CANCELLED, stamp, row["id"], PENDING))
