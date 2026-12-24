@@ -68,6 +68,10 @@
   explicit pending marker so completion refreshes the page, Open Diff appears only for genuinely
   unavailable diffs, and findings summarize affected row counts with first examples instead of
   dumping raw row JSON.
+- **One-command deployment:** `deploy.sh --pull` now ignores untracked files, pulls as the repo
+  owner, backs up SQLite, installs dependencies only when lock files changed, applies migrations
+  as the service user, restarts and health-checks, rolls back code on failure, and adds a
+  read-only `--status` production report.
 - **Multi-user accounts:** SQLite `users` table (migration `014_users.sql`), legacy `.env` admin
   seeded only while the table is empty, Settings → Dashboard users card (add/edit username,
   display name and role, enable/disable, reset password, delete with confirmation), roles

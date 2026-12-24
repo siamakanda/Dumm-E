@@ -172,8 +172,22 @@ systemctl --user status dumm-e-worker.service
 
 `deploy/` contains hardened system units for the production VPS (`dumm-e-web.service`,
 `dumm-e-worker.service`, `dumm-e-backup.service` + timer) plus nginx and logrotate configuration.
-`./deploy.sh` restarts the services, waits for `/healthz` and runs `--status`;
-`./deploy.sh --install-units` renders the units and enables them as root.
+
+Production routine update (single command):
+
+```bash
+sudo /opt/dumm-e/deploy.sh --pull
+```
+
+It ignores untracked files, requires tracked files to be clean, pulls `main` as the service user,
+backs up the SQLite database, installs `requirements.lock` only when requirements changed, applies
+migrations as the service user, restarts both services, waits for `/healthz`, runs `--status`,
+and reverts the code revision and restarts the previous release if deployment fails. The
+pre-deploy database backup is kept for manual restore.
+
+Other modes: `./deploy.sh` deploys the current checkout, `./deploy.sh --status` prints a read-only
+production health report, `--test` runs the test suite before restarting, `--no-restart` skips the
+backup/migration/restart phase, and `--install-units` renders the units and enables them as root.
 
 Worker health has two layers:
 
