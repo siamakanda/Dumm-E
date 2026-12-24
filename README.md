@@ -93,7 +93,7 @@ Normal workflow:
    processing once. Later input edits require explicit Reprocess.
 2. **Review Deck** (`/jobs/{id}/review`) — validation findings, inline Rate Comparison with filters and
    pagination, warnings and **Approve & Publish**. Reference tabs are Rate Chart (uploaded deck
-   vs active-deck comparison when the diff is available, with Band Counts / Cumulative views),
+   vs active-deck comparison when the diff is available, with combined band-count bars and cumulative coverage lines),
    Preview, mapping (only when needed), Files and History.
 3. **Activate** (`/jobs/{id}/activate`) — publishing progress and verification after approval,
    Retry publish on failure, then **Activate now** or schedule a UTC date/time. Also shows the

@@ -10,6 +10,7 @@ not flatten the whole graph into one bucket.
 from __future__ import annotations
 
 import csv
+import math
 from bisect import bisect_left, bisect_right
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -317,3 +318,117 @@ def compute_file(path: str | Path, metric: str = DEFAULT_METRIC,
     result.update({"metric": metric_key, "metric_label": label, "invalid": invalid,
                    "error": None})
     return result
+
+
+def _axis_maximum(value: int) -> int:
+    if value <= 0:
+        return 1
+    magnitude = 10 ** int(math.floor(math.log10(value)))
+    for multiplier in (1, 1.2, 1.5, 2, 2.4, 2.5, 3, 4, 5, 6, 8, 10):
+        candidate = int(round(multiplier * magnitude))
+        if candidate >= value:
+            return candidate
+    return 10 * magnitude
+
+
+def combo_chart(buckets, *, total_new: int = 0, total_old: int = 0,
+                single: bool = False, width: int = 900, height: int = 340) -> dict:
+    """Server-side geometry for grouped band bars plus cumulative step lines."""
+    left, right, top, bottom = 64, 18, 22, 68
+    plot_width = width - left - right
+    plot_height = height - top - bottom
+    baseline = height - bottom
+    items = list(buckets or [])
+    axis_max = _axis_maximum(max(int(total_new or 0), int(total_old or 0), 1))
+    ticks = []
+    for fraction in (0.0, 0.25, 0.5, 0.75, 1.0):
+        y = round(baseline - plot_height * fraction, 2)
+        ticks.append({"y": y, "label": f"{int(round(axis_max * fraction)):,}"})
+    slot = plot_width / max(1, len(items))
+    if single:
+        bar_width = max(8.0, min(30.0, slot * 0.52))
+    else:
+        bar_width = max(4.0, min(22.0, slot * 0.29))
+    gap = 2.0
+    bars = []
+    new_points = []
+    old_points = []
+    new_path = [f"M {left:.2f} {baseline:.2f}"]
+    old_path = [f"M {left:.2f} {baseline:.2f}"]
+
+    for index, bucket in enumerate(items):
+        center = left + slot * (index + 0.5)
+        band_end = round(left + slot * (index + 1), 2)
+        if single:
+            new_count = int(bucket.get("new_count", bucket.get("count", 0)) or 0)
+            old_count = 0
+            new_cum = int(bucket.get("new_cumulative",
+                                     bucket.get("cumulative_count", 0)) or 0)
+            old_cum = 0
+            new_pct = float(bucket.get("new_pct", bucket.get("pct", 0.0)) or 0.0)
+            old_pct = 0.0
+            new_cum_pct = float(bucket.get("new_cumulative_pct",
+                                           bucket.get("cumulative_pct", 0.0)) or 0.0)
+            old_cum_pct = 0.0
+            new_x = round(center - bar_width / 2, 2)
+            old_x = round(center, 2)
+        else:
+            new_count = int(bucket.get("new_count", 0) or 0)
+            old_count = int(bucket.get("old_count", 0) or 0)
+            new_cum = int(bucket.get("new_cumulative", 0) or 0)
+            old_cum = int(bucket.get("old_cumulative", 0) or 0)
+            new_pct = float(bucket.get("new_pct", 0.0) or 0.0)
+            old_pct = float(bucket.get("old_pct", 0.0) or 0.0)
+            new_cum_pct = float(bucket.get("new_cumulative_pct", 0.0) or 0.0)
+            old_cum_pct = float(bucket.get("old_cumulative_pct", 0.0) or 0.0)
+            new_x = round(center - gap / 2 - bar_width, 2)
+            old_x = round(center + gap / 2, 2)
+        new_height = (round(plot_height * new_count / axis_max)
+                      if new_count else 0)
+        old_height = (round(plot_height * old_count / axis_max)
+                      if old_count else 0)
+        if new_count and new_height == 0:
+            new_height = 1
+        if old_count and old_height == 0:
+            old_height = 1
+        new_y = round(baseline - new_height, 2)
+        old_y = round(baseline - old_height, 2)
+        new_cum_y = round(baseline - plot_height * new_cum / axis_max, 2)
+        old_cum_y = round(baseline - plot_height * old_cum / axis_max, 2)
+        if new_cum and new_cum_y >= baseline:
+            new_cum_y = baseline - 1
+        if old_cum and old_cum_y >= baseline:
+            old_cum_y = baseline - 1
+        tick = f"≥{bucket.get('low', '')}" if bucket.get("overflow") else bucket.get("low", "")
+        band_label = (bucket.get("label") if bucket.get("overflow")
+                      else f"{bucket.get('low', '')} – {bucket.get('high', '')}"
+                      + (" (inclusive)" if bucket.get("last") else ""))
+        entry = {
+            **bucket,
+            "center": round(center, 2),
+            "new_x": new_x, "old_x": old_x,
+            "new_width": round(bar_width, 2), "old_width": round(bar_width, 2),
+            "new_y": new_y, "old_y": old_y,
+            "new_height": new_height, "old_height": old_height,
+            "new_count": new_count, "old_count": old_count,
+            "new_pct": new_pct, "old_pct": old_pct,
+            "new_cumulative": new_cum, "old_cumulative": old_cum,
+            "new_cumulative_pct": new_cum_pct, "old_cumulative_pct": old_cum_pct,
+            "tick": tick, "band_label": band_label,
+        }
+        bars.append(entry)
+        new_path.append(f"H {band_end:.2f} V {new_cum_y:.2f}")
+        new_points.append({**entry, "cx": band_end, "cy": new_cum_y})
+        if not single:
+            old_path.append(f"H {band_end:.2f} V {old_cum_y:.2f}")
+            old_points.append({**entry, "cx": band_end, "cy": old_cum_y})
+
+    return {
+        "width": width, "height": height, "left": left, "right": right,
+        "top": top, "bottom": bottom, "plot_width": plot_width,
+        "plot_height": plot_height, "baseline": baseline, "axis_max": axis_max,
+        "ticks": ticks, "bars": bars, "new_points": new_points,
+        "old_points": old_points,
+        "new_path": " ".join(new_path), "old_path": " ".join(old_path),
+        "single": single, "band_count": len(items),
+    }

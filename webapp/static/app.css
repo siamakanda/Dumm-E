@@ -1828,3 +1828,25 @@ table.data th.prefix-nxx, table.data td.prefix-nxx {
 .rate-compare-band { line-height: 1.25; }
 .rate-compare-band .cumulative-bound { display: block; }
 .rate-compare-band .band-range { display: block; font-size: 9.5px; white-space: nowrap; }
+
+/* --- combined histogram + cumulative rate chart -------------------------- */
+
+.rate-combo-figure { margin: 8px 0 14px; }
+.rate-combo-wrap { overflow-x: auto; padding: 4px 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.rate-combo-chart { width: 100%; min-width: 720px; height: auto; display: block; }
+.rate-combo-grid-line { stroke: var(--border); stroke-width: 1; }
+.rate-combo-baseline { stroke: var(--border-strong); stroke-width: 1.3; }
+.rate-combo-axis-label { fill: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px; }
+.rate-combo-axis-title { fill: var(--muted); font-size: 10.5px; font-weight: 600; }
+.rate-combo-bar { stroke-width: 0.9; }
+.rate-combo-bar.new { fill: #22b14c; fill-opacity: 0.82; stroke: #0e5c24; }
+.rate-combo-bar.old { fill: #fff200; fill-opacity: 0.9; stroke: #6b6200; }
+.rate-combo-line { fill: none; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.rate-combo-line.new { stroke: #0e7a2e; }
+.rate-combo-line.old { stroke: #8a7600; }
+.rate-combo-marker { stroke-width: 1.4; }
+.rate-combo-marker.new { fill: #22b14c; stroke: #0e5c24; }
+.rate-combo-marker.old { fill: #fff200; stroke: #6b6200; }
+.rate-combo-bar:hover { stroke-width: 2; }
+.rate-combo-marker:hover { stroke-width: 2.3; }
+.combo-chart-caption { margin-top: 6px; }

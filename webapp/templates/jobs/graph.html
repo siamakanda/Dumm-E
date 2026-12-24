@@ -7,19 +7,14 @@
       {% if comparison %}
         <h2>Rate Chart — {{ uploaded_deck_name }} vs {{ active_deck_name }}</h2>
         <p class="card-sub">
-          {% if view == 'cumulative' %}
-            Cumulative prefixes below each price-band boundary —
-          {% else %}
-            Prefix counts by price band —
-          {% endif %}
+          Prefix distribution and cumulative coverage by price band —
           {{ uploaded_deck_name }} compared with
           {{ active_deck_name }} on {{ trunk.name if trunk else (job.trunk_id or "this trunk") }}.
         </p>
       {% else %}
         <h2>Rate Chart — {{ uploaded_deck_name }}</h2>
         <p class="card-sub">
-          {% if view == 'cumulative' %}Cumulative prefixes below each price-band boundary{% else %}Prefix counts by price band{% endif %}
-          for the uploaded deck
+          Prefix distribution and cumulative coverage by price band for the uploaded deck
           {% if selected %}&mdash; <span class="mono">{{ selected.original_name or selected.path }}</span>{% endif %}.
         </p>
       {% endif %}
@@ -31,18 +26,11 @@
     <nav class="chips" aria-label="Rate column">
       {% for opt in metric_options %}
         <a class="chip {% if opt.key == metric %}selected{% endif %}"
-           href="/jobs/{{ job.id }}/graph?metric={{ opt.key }}{% if selected_step != 'auto' %}&amp;step={{ selected_step }}{% endif %}{% if view != 'band' %}&amp;view={{ view }}{% endif %}{% if not comparison and selected %}&amp;file_id={{ selected.id }}{% endif %}">{{ opt.label }}</a>
+           href="/jobs/{{ job.id }}/graph?metric={{ opt.key }}{% if selected_step != 'auto' %}&amp;step={{ selected_step }}{% endif %}{% if not comparison and selected %}&amp;file_id={{ selected.id }}{% endif %}">{{ opt.label }}</a>
       {% endfor %}
-    </nav>
-    <nav class="chips rate-graph-view" aria-label="Chart counting view">
-      <a class="chip {% if view == 'band' %}selected{% endif %}"
-         href="/jobs/{{ job.id }}/graph?metric={{ metric }}{% if selected_step != 'auto' %}&amp;step={{ selected_step }}{% endif %}{% if not comparison and selected %}&amp;file_id={{ selected.id }}{% endif %}">Band Counts</a>
-      <a class="chip {% if view == 'cumulative' %}selected{% endif %}"
-         href="/jobs/{{ job.id }}/graph?metric={{ metric }}{% if selected_step != 'auto' %}&amp;step={{ selected_step }}{% endif %}&amp;view=cumulative{% if not comparison and selected %}&amp;file_id={{ selected.id }}{% endif %}">Cumulative</a>
     </nav>
     <form method="get" action="/jobs/{{ job.id }}/graph" class="inline rate-graph-file-form auto-submit">
       <input type="hidden" name="metric" value="{{ metric }}">
-      {% if view != 'band' %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
       {% if not comparison and selected %}<input type="hidden" name="file_id" value="{{ selected.id }}">{% endif %}
       <label class="select-field" for="graph-step">
         <span class="sr-only">Band width</span>
@@ -58,7 +46,6 @@
       <form method="get" action="/jobs/{{ job.id }}/graph" class="inline rate-graph-file-form auto-submit">
         <input type="hidden" name="metric" value="{{ metric }}">
         <input type="hidden" name="step" value="{{ selected_step }}">
-        {% if view != 'band' %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
         <label class="select-field" for="graph-file">
           <span class="sr-only">Converted file</span>
           <select id="graph-file" name="file_id" aria-label="Converted file">
@@ -140,71 +127,79 @@
         </table>
       </div>
 
-      <div class="rate-compare-bars" role="group"
-           aria-label="{{ graph.metric_label }} rate chart by price band: Uploaded Deck {{ uploaded_deck_name }} and Active Deck {{ active_deck_name }}">
-        <div class="rate-compare-row-head" aria-hidden="true">
-          <span>Rate Band</span>
-          <span>Uploaded Deck &middot; Active Deck</span>
-          <span class="rate-compare-delta-head">{% if view == 'cumulative' %}Cumulative Uploaded &minus; Active{% else %}Uploaded &minus; Active{% endif %}</span>
-        </div>
-        {% for bucket in graph.buckets %}
-          {% set band_label = bucket.label if bucket.overflow else bucket.low ~ " – " ~ bucket.high ~ (" (inclusive)" if bucket.last else "") %}
-          {% set is_cum = view == 'cumulative' %}
-          {% set new_val = bucket.new_cumulative if is_cum else bucket.new_count %}
-          {% set old_val = bucket.old_cumulative if is_cum else bucket.old_count %}
-          {% set new_pct = bucket.new_cumulative_pct if is_cum else bucket.new_pct %}
-          {% set old_pct = bucket.old_cumulative_pct if is_cum else bucket.old_pct %}
-          {% set diff_val = bucket.cumulative_diff if is_cum else bucket.diff %}
-          <div class="rate-compare-row">
-            <div class="rate-compare-band mono">
-              {% if is_cum %}
-                <span class="cumulative-bound">{{ bucket.cumulative_label }}</span>
-                <span class="band-range muted">{{ band_label }}</span>
-              {% else %}{{ band_label }}{% endif %}
-            </div>
-            <div class="rate-compare-series">
-              <div class="rate-compare-bar-line">
-                <span class="rate-compare-series-label new">Uploaded</span>
-                <progress class="rate-compare-progress new"
-                          max="{{ max_bucket_count or 1 }}"
-                          value="{{ new_val }}"
-                          aria-label="Uploaded Deck {{ uploaded_deck_name }}: {{ new_val }} {% if is_cum %}cumulative {% endif %}prefixes in {{ bucket.label }} ({{ "%.1f" | format(new_pct) }}%)"></progress>
-                <span class="rate-compare-count"><strong>{{ new_val }}</strong><span class="muted">{{ "%.1f" | format(new_pct) }}%</span></span>
-              </div>
-              <div class="rate-compare-bar-line">
-                <span class="rate-compare-series-label old">Active</span>
-                <progress class="rate-compare-progress old"
-                          max="{{ max_bucket_count or 1 }}"
-                          value="{{ old_val }}"
-                          aria-label="Active Deck {{ active_deck_name }}: {{ old_val }} {% if is_cum %}cumulative {% endif %}prefixes in {{ bucket.label }} ({{ "%.1f" | format(old_pct) }}%)"></progress>
-                <span class="rate-compare-count"><strong>{{ old_val }}</strong><span class="muted">{{ "%.1f" | format(old_pct) }}%</span></span>
-              </div>
-            </div>
-            <div class="rate-compare-delta-cell">
-              {% if diff_val > 0 %}
-                <span class="rate-compare-delta up" aria-label="Uploaded Deck has {{ diff_val }} more {% if is_cum %}cumulative {% endif %}prefixes through this band">+{{ diff_val }}</span>
-              {% elif diff_val < 0 %}
-                <span class="rate-compare-delta down" aria-label="Active Deck has {{ -diff_val }} more {% if is_cum %}cumulative {% endif %}prefixes through this band">&minus;{{ -diff_val }}</span>
-              {% else %}
-                <span class="rate-compare-delta zero" aria-label="No cumulative difference through this band">0</span>
+      <figure class="rate-combo-figure">
+        <div class="rate-combo-wrap">
+          <svg class="rate-combo-chart"
+               viewBox="0 0 {{ chart.width }} {{ chart.height }}"
+               role="img"
+               aria-label="{{ graph.metric_label }} rate chart: grouped bars show prefixes in each price band and step lines show cumulative prefixes below each band boundary for {{ uploaded_deck_name }} and {{ active_deck_name }}">
+            <g aria-hidden="true">
+              {% for tick in chart.ticks %}
+                <line class="rate-combo-grid-line"
+                      x1="{{ chart.left }}" x2="{{ chart.width - chart.right }}"
+                      y1="{{ tick.y }}" y2="{{ tick.y }}"></line>
+                <text class="rate-combo-axis-label" x="{{ chart.left - 8 }}"
+                      y="{{ tick.y + 4 }}" text-anchor="end">{{ tick.label }}</text>
+              {% endfor %}
+              <text class="rate-combo-axis-title" x="{{ chart.left - 8 }}"
+                    y="{{ chart.top - 6 }}" text-anchor="end">Prefixes</text>
+              <line class="rate-combo-baseline"
+                    x1="{{ chart.left }}" x2="{{ chart.width - chart.right }}"
+                    y1="{{ chart.baseline }}" y2="{{ chart.baseline }}"></line>
+              {% for bar in chart.bars %}
+                <text class="rate-combo-axis-label" x="{{ bar.center }}"
+                      y="{{ chart.baseline + 17 }}" text-anchor="middle">{{ bar.tick }}</text>
+              {% endfor %}
+              <text class="rate-combo-axis-title"
+                    x="{{ chart.left + chart.plot_width / 2 }}"
+                    y="{{ chart.height - 8 }}" text-anchor="middle">Rate Band</text>
+            </g>
+            <g class="rate-combo-bars">
+              {% for bar in chart.bars %}
+                <rect class="rate-combo-bar new"
+                      x="{{ bar.new_x }}" y="{{ bar.new_y }}"
+                      width="{{ bar.new_width }}" height="{{ bar.new_height }}" rx="2">
+                  <title>Uploaded Deck band {{ bar.band_label }}: {{ "{:,}".format(bar.new_count) }} prefixes ({{ "%.1f" | format(bar.new_pct) }}%)</title>
+                </rect>
+                {% if not chart.single %}
+                  <rect class="rate-combo-bar old"
+                        x="{{ bar.old_x }}" y="{{ bar.old_y }}"
+                        width="{{ bar.old_width }}" height="{{ bar.old_height }}" rx="2">
+                    <title>Active Deck band {{ bar.band_label }}: {{ "{:,}".format(bar.old_count) }} prefixes ({{ "%.1f" | format(bar.old_pct) }}%)</title>
+                  </rect>
+                {% endif %}
+              {% endfor %}
+            </g>
+            <g class="rate-combo-lines">
+              <path class="rate-combo-line new" d="{{ chart.new_path }}"></path>
+              {% if not chart.single %}
+                <path class="rate-combo-line old" d="{{ chart.old_path }}"></path>
               {% endif %}
-            </div>
-          </div>
-        {% endfor %}
-      </div>
-
-      <p class="settings-meta rate-compare-scale-note">
-        {% if view == 'cumulative' %}
-          Both series share one cumulative count scale from the lowest band downward; the right column shows cumulative Uploaded Deck &minus; Active Deck.
-        {% else %}
-          Both series share one count scale. The right column shows Uploaded Deck &minus; Active Deck for each band.
-        {% endif %}
-      </p>
+              {% for point in chart.new_points %}
+                <circle class="rate-combo-marker new" cx="{{ point.cx }}" cy="{{ point.cy }}" r="3.2">
+                  <title>Uploaded Deck cumulative {{ point.cumulative_label }}: {{ "{:,}".format(point.new_cumulative) }} prefixes ({{ "%.1f" | format(point.new_cumulative_pct) }}%)</title>
+                </circle>
+              {% endfor %}
+              {% if not chart.single %}
+                {% for point in chart.old_points %}
+                  <circle class="rate-combo-marker old" cx="{{ point.cx }}" cy="{{ point.cy }}" r="3.2">
+                    <title>Active Deck cumulative {{ point.cumulative_label }}: {{ "{:,}".format(point.old_cumulative) }} prefixes ({{ "%.1f" | format(point.old_cumulative_pct) }}%)</title>
+                  </circle>
+                {% endfor %}
+              {% endif %}
+            </g>
+          </svg>
+        </div>
+        <figcaption class="settings-meta combo-chart-caption">
+          Bars show prefixes in each rate band; step lines show cumulative prefixes below each band boundary.
+          Hover bars or markers for exact counts, or use the table below.
+        </figcaption>
+      </figure>
 
       <p class="settings-meta">
         {% if graph.all_equal %}All plotted rates are the same value.
         {% else %}Band width: {{ graph.step }}.{% endif %}
-        {% if graph.truncated %}The final bar groups {{ graph.overflow_count }} rate(s) at or above its lower boundary
+        {% if graph.truncated %}The final band groups {{ graph.overflow_count }} rate(s) at or above its lower boundary
         (Uploaded Deck {{ graph.overflow_new }}, Active Deck {{ graph.overflow_old }});
         the summary covers the full decks.{% else %}The last band includes its upper boundary.{% endif %}
         {% if graph.old.invalid or graph.new.invalid %}
@@ -258,25 +253,62 @@
       <div class="metric"><span class="metric-value mono">{{ graph.median }}</span><span class="metric-label">Median rate</span></div>
     </div>
 
-    <div class="rate-bars" role="img" aria-label="{{ graph.metric_label }} {% if view == 'cumulative' %}cumulative {% endif %}distribution across {{ graph.buckets | length }} price band(s)">
-      {% for bucket in graph.buckets %}
-        {% set is_cum = view == 'cumulative' %}
-        {% set bar_val = bucket.cumulative_count if is_cum else bucket.count %}
-        {% set bar_pct = bucket.cumulative_pct if is_cum else bucket.pct %}
-        {% set bar_label = bucket.cumulative_label if is_cum else bucket.label %}
-        <div class="rate-bar-row">
-          <span class="rate-bar-label mono" title="{{ bucket.label }}">{{ bar_label }}</span>
-          <progress class="rate-bar-progress" max="{{ max_bucket_count or 1 }}" value="{{ bar_val }}"
-                    aria-label="{{ bar_val }} {% if is_cum %}cumulative {% endif %}prefixes in {{ bucket.label }}"></progress>
-          <span class="rate-bar-value"><strong>{{ bar_val }}</strong><span class="muted">{{ "%.1f" | format(bar_pct) }}%</span></span>
-        </div>
-      {% endfor %}
-    </div>
+    <figure class="rate-combo-figure">
+      <div class="rate-combo-wrap">
+        <svg class="rate-combo-chart"
+             viewBox="0 0 {{ chart.width }} {{ chart.height }}"
+             role="img"
+             aria-label="{{ graph.metric_label }} rate chart: grouped bars show prefixes in each price band and the step line shows cumulative prefixes below each band boundary for {{ uploaded_deck_name }}">
+          <g aria-hidden="true">
+            {% for tick in chart.ticks %}
+              <line class="rate-combo-grid-line"
+                    x1="{{ chart.left }}" x2="{{ chart.width - chart.right }}"
+                    y1="{{ tick.y }}" y2="{{ tick.y }}"></line>
+              <text class="rate-combo-axis-label" x="{{ chart.left - 8 }}"
+                    y="{{ tick.y + 4 }}" text-anchor="end">{{ tick.label }}</text>
+            {% endfor %}
+            <text class="rate-combo-axis-title" x="{{ chart.left - 8 }}"
+                  y="{{ chart.top - 6 }}" text-anchor="end">Prefixes</text>
+            <line class="rate-combo-baseline"
+                  x1="{{ chart.left }}" x2="{{ chart.width - chart.right }}"
+                  y1="{{ chart.baseline }}" y2="{{ chart.baseline }}"></line>
+            {% for bar in chart.bars %}
+              <text class="rate-combo-axis-label" x="{{ bar.center }}"
+                    y="{{ chart.baseline + 17 }}" text-anchor="middle">{{ bar.tick }}</text>
+            {% endfor %}
+            <text class="rate-combo-axis-title"
+                  x="{{ chart.left + chart.plot_width / 2 }}"
+                  y="{{ chart.height - 8 }}" text-anchor="middle">Rate Band</text>
+          </g>
+          <g class="rate-combo-bars">
+            {% for bar in chart.bars %}
+              <rect class="rate-combo-bar new"
+                    x="{{ bar.new_x }}" y="{{ bar.new_y }}"
+                    width="{{ bar.new_width }}" height="{{ bar.new_height }}" rx="2">
+                <title>Uploaded Deck band {{ bar.band_label }}: {{ "{:,}".format(bar.new_count) }} prefixes ({{ "%.1f" | format(bar.new_pct) }}%)</title>
+              </rect>
+            {% endfor %}
+          </g>
+          <g class="rate-combo-lines">
+            <path class="rate-combo-line new" d="{{ chart.new_path }}"></path>
+            {% for point in chart.new_points %}
+              <circle class="rate-combo-marker new" cx="{{ point.cx }}" cy="{{ point.cy }}" r="3.2">
+                <title>Uploaded Deck cumulative {{ point.cumulative_label }}: {{ "{:,}".format(point.new_cumulative) }} prefixes ({{ "%.1f" | format(point.new_cumulative_pct) }}%)</title>
+              </circle>
+            {% endfor %}
+          </g>
+        </svg>
+      </div>
+      <figcaption class="settings-meta combo-chart-caption">
+        Bars show prefixes in each rate band; the step line shows cumulative prefixes below each band boundary.
+        Hover bars or markers for exact counts, or use the table below.
+      </figcaption>
+    </figure>
 
     <p class="settings-meta">
       {% if graph.all_equal %}All plotted rates are the same value.
       {% else %}Band width: {{ graph.step }}.{% endif %}
-      {% if graph.truncated %}The final bar groups {{ graph.overflow_count }} rate(s) at or above its lower boundary; the lowest/highest summary covers the full deck.{% else %}The last band includes its upper boundary.{% endif %}
+      {% if graph.truncated %}The final band groups {{ graph.overflow_count }} rate(s) at or above its lower boundary; the lowest/highest summary covers the full deck.{% else %}The last band includes its upper boundary.{% endif %}
       {% if graph.invalid %} {{ graph.invalid }} invalid or blank row(s) were not plotted.{% endif %}
     </p>
 
