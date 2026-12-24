@@ -570,7 +570,8 @@ def test_dedicated_task_pages_are_separate(client, tmp_path):
     _login(client)
     review = client.get(f"/jobs/{job_id}/review").text
     assert 'action="/jobs/' + str(job_id) + '/approve"' in review
-    assert 'name="deck_type"' in review
+    assert 'name="deck_type"' not in review
+    assert "Approve &amp; Start Publishing" in review
     preview = client.get(f"/jobs/{job_id}/preview").text
     assert 'name="deck_type"' not in preview
     publish = client.get(f"/jobs/{job_id}/publish")

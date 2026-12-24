@@ -92,7 +92,7 @@ Normal workflow:
 1. **Upload a Deck** — choose trunk, optional billing cycle and effective date; upload starts
    processing once. Later input edits require explicit Reprocess.
 2. **Review Deck** (`/jobs/{id}/review`) — validation findings, inline Rate Comparison with filters and
-   pagination, warnings and **Approve & Publish**. Reference tabs are Rate Chart (uploaded deck
+   pagination, warnings and **Approve & Start Publishing**. Reference tabs are Rate Chart (uploaded deck
    vs active-deck comparison when the diff is available, with combined band-count bars and cumulative coverage lines),
    Preview, mapping (only when needed), Files and History.
 3. **Activate** (`/jobs/{id}/activate`) — publishing progress and verification after approval,
@@ -124,7 +124,9 @@ prefix,destination,inter_rate,intra_rate,indeterminate_rate,connect_fee,init_dur
 Validation errors block upload: header mismatch, missing columns, empty deck, bad/duplicate prefix,
 bad/empty/non-numeric rate, invalid init/increment, connect fee or grace time, formula injection,
 and unparseable effective date. Warnings (non-NANPA-looking prefix, missing/partial/past date,
-high rate, Full-vs-Delta) are shown and must be acknowledged interactively.
+high rate, low deck coverage) are shown and must be acknowledged interactively before approval;
+approving always publishes the deck as a full replacement and queues creation, upload and
+verification on the switch. Activation is chosen on the Activate step.
 
 ## CLI
 

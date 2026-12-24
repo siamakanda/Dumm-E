@@ -189,15 +189,15 @@ def test_review_approves_publish_only_and_activate_owns_scheduling(client, tmp_p
     job_id = _ready_job(tmp_path)
     _login(client)
     html = client.get(f"/jobs/{job_id}/review").text
-    assert 'name="deck_type"' in html
+    assert 'name="deck_type"' not in html
     assert 'name="activation"' not in html
     assert 'name="activate_date"' not in html
     assert 'name="activate_time"' not in html
-    assert "Approve &amp; Publish" in html
+    assert "Approve &amp; Start Publishing" in html
     assert "Approved" not in html
 
     response = client.post(f"/jobs/{job_id}/approve", data={
-        "csrf_token": _token(html), "deck_type": "full"})
+        "csrf_token": _token(html)})
     assert response.status_code == 303
     assert response.headers["location"] == f"/jobs/{job_id}?notice=approved"
     job = jobs.get_job(job_id)
@@ -232,17 +232,17 @@ def test_approve_scheduled_validates_time_and_replacement(client, tmp_path):
     token = _token(client.get(f"/jobs/{job_id}/review").text)
 
     past = client.post(f"/jobs/{job_id}/approve", data={
-        "csrf_token": token, "deck_type": "full", "activation": "scheduled",
+        "csrf_token": token, "activation": "scheduled",
         "activate_date": "2020-01-01", "activate_time": "00:00"})
     assert past.status_code == 400 and "at least 2 minutes" in past.text
 
     conflict = client.post(f"/jobs/{job_id}/approve", data={
-        "csrf_token": token, "deck_type": "full", "activation": "scheduled",
+        "csrf_token": token, "activation": "scheduled",
         "activate_date": "2099-06-01", "activate_time": "12:30"})
     assert conflict.status_code == 400 and "Replace existing schedule" in conflict.text
 
     replaced = client.post(f"/jobs/{job_id}/approve", data={
-        "csrf_token": token, "deck_type": "full", "activation": "scheduled",
+        "csrf_token": token, "activation": "scheduled",
         "activate_date": "2099-06-01", "activate_time": "12:30",
         "replace_existing": "1"})
     assert replaced.status_code == 303
@@ -364,7 +364,8 @@ def test_job_root_opens_the_current_actionable_step(client, tmp_path):
 
     review = client.get(f"/jobs/{job_id}")
     assert review.status_code == 200
-    assert 'name="deck_type"' in review.text
+    assert 'name="deck_type"' not in review.text
+    assert "Approve &amp; Start Publishing" in review.text
     assert "Rate Deck Information" in review.text
     assert f'href="/jobs/{job_id}/upload"' in review.text
     assert 'name="next" value="review"' not in review.text

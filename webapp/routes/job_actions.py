@@ -342,7 +342,6 @@ def job_file_remove(request: Request, job_id: int, file_id: int) -> HTMLResponse
 @router.post("/jobs/{job_id}/approve", response_class=HTMLResponse,
              dependencies=[Depends(csrf_protect)])
 async def job_approve(request: Request, job_id: int,
-                      deck_type: str = Form(""),
                       activation: str = Form(""),
                       activate_date: str = Form(""),
                       activate_time: str = Form(""),
@@ -367,9 +366,7 @@ async def job_approve(request: Request, job_id: int,
         errors = approvals.checklist(
             job, findings, diff_summary, trunk=trunk, diff_progress=diff_progress,
             reprocess_needed=reprocess_needed)
-        choice = str(deck_type or "").strip()
-        if choice not in ("full", "delta"):
-            errors.insert(0, "Choose a deck type (full replacement or delta).")
+        choice = "full"
         warnings = [f for f in findings if f["severity"] == "warn"]
         acknowledged = [
             int(f["id"]) for f in warnings
@@ -385,7 +382,7 @@ async def job_approve(request: Request, job_id: int,
         delta_ack = str(form.get("ack_delta_full") or "").strip().lower() in (
             "1", "on", "true", "yes")
         if delta_warning and not delta_ack:
-            errors.append("Acknowledge the Full-vs-Delta warning before approving.")
+            errors.append("Acknowledge the low-coverage warning before approving.")
         raw_mode = str(activation or "").strip().lower()
         if raw_mode in ("immediate", "now", "activate_now", "activate_immediately"):
             activation_mode = "immediate"
@@ -447,7 +444,7 @@ async def job_approve(request: Request, job_id: int,
         if errors:
             return _render_review(
                 request, job_id, errors=errors, status_code=400,
-                values={"deck_type": choice, "acknowledged": acknowledged,
+                values={"acknowledged": acknowledged,
                         "delta_ack": delta_ack, "activation_mode": activation_mode,
                         "activate_date": activate_date, "activate_time": activate_time,
                         "replace_existing": replace})

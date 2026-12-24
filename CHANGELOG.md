@@ -84,6 +84,13 @@
   formatted throughout, Current/New rates align to matching precision, approval warnings show
   friendly titles, affected-row counts and finding links, and single-file source wording no longer
   mentions "separate converted files".
+- **Review approval placement and logic:** the Approve deck card now sits full-width at the bottom
+  of Review Deck instead of a sticky sidebar, with a two-column desktop interior (warnings and
+  low-coverage acknowledgement beside billing confirmation, summary and actions). Removed the
+  unimplemented Delta deck-type choice so approvals always record a full replacement; warning and
+  low-coverage checkboxes are required; low-coverage copy explains that prefixes absent from the
+  deck will not be included; billing/LRN wording is factual and deduplicated; and the action is
+  labeled **Approve & Start Publishing** with accurate asynchronous-publishing copy.
 - **Rate Chart combined distribution + cumulative chart:** one SVG chart fuses grouped per-band
   bars with **New Deck** / **Current Deck** cumulative coverage on the same prefix-count scale;
   New Deck uses a solid green cumulative line and Current Deck a dashed gold line with hollow

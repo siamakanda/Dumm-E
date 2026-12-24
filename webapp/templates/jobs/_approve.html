@@ -1,6 +1,6 @@
 <section class="card approve-card" id="approve">
   <h2>Approve deck <span class="sr-only">&mdash; Review Deck</span></h2>
-  <p class="muted">Confirm what will be published to the switch portal. Activation is chosen on the next steps.</p>
+  <p class="muted">Confirm the deck to publish. Approving queues deck creation, upload and verification on the switch; activation is chosen on the next step.</p>
   {% if approve_blockers %}
     <div role="alert" class="error">
       <p>Approval is blocked:</p>
@@ -17,59 +17,54 @@
   {% endif %}
   <form method="post" action="/jobs/{{ job.id }}/approve" class="stack approve-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <fieldset class="choice deck-type">
-      <legend>Deck type</legend>
-      <label class="radio-row">
-        <input type="radio" name="deck_type" value="full"
-               {% if selected_deck_type == 'full' %}checked{% endif %}>
-        <span><strong>Full replacement</strong></span>
-      </label>
-      <label class="radio-row">
-        <input type="radio" name="deck_type" value="delta"
-               {% if selected_deck_type == 'delta' %}checked{% endif %}>
-        <span><strong>Delta (partial changes)</strong><small>Only updates the prefixes in this deck.</small></span>
-      </label>
-    </fieldset>
-    {% if warnings %}
-      <fieldset class="choice warning-ack">
-        <legend>Warnings to acknowledge</legend>
-        {% for w in warnings %}
-          <div class="warning-check-row">
-            <label class="check warning-check" for="ack-{{ w.id }}">
-              <input id="ack-{{ w.id }}" type="checkbox" name="ack_{{ w.id }}" value="1"
-                     {% if w.id in acknowledged_warning_ids %}checked{% endif %}>
-              <span class="warning-check-body">
-                <span class="warning-check-title">
-                  <span class="badge severity-warn">warn</span>
-                  <strong>{{ w.code | finding_title }}</strong>
-                  {% if w.rows %}
-                    <span class="pill warn">{{ "{:,}".format(w.rows | length) }} Row{{ "" if w.rows | length == 1 else "s" }} Affected</span>
-                  {% endif %}
-                </span>
-                <span class="warning-check-message">{{ w.message }}</span>
-              </span>
-            </label>
-            <a class="text-link warning-check-link" href="/jobs/{{ job.id }}/review#finding-{{ w.id }}">View finding</a>
-          </div>
-        {% endfor %}
-      </fieldset>
-    {% endif %}
-    {% if delta_ack_required %}
-      <fieldset class="choice delta-ack">
-        <legend>Full-vs-Delta</legend>
-        <label class="check warning-check">
-          <input type="checkbox" name="ack_delta_full" value="1"
-                 {% if delta_ack %}checked{% endif %}>
-          <span>I reviewed the low-coverage warning. This deck covers only {{ "%.0f" | format(delta_ack_required.ratio * 100) }}% of the current deck's {{ delta_ack_required.active_prefix_count }} prefixes &mdash; approve as a full replacement anyway.</span>
-        </label>
-      </fieldset>
-    {% endif %}
-    <p class="confirm-line"><span class="inline-check" aria-hidden="true">✓</span> Confirm {{ job.billing_cycle or "billing cycle" }} billing · LRN billing on.</p>
-    <p class="approve-summary">Create deck <strong>{{ deck_name or "—" }}</strong> for trunk <strong>{{ trunk.name if trunk else "—" }}</strong> with {{ "{:,}".format(job.converted_row_count or 0) }} rows, LRN billing ON.</p>
-    <div class="approve-actions">
-      <button type="submit" class="button primary wide"
-              {% if approve_blockers %}disabled{% endif %}>Approve &amp; Publish</button>
-      <p class="helper-text">Approval publishes and verifies the deck. After publication, continue to <strong>Activate</strong> to activate now or schedule a time.</p>
+    <div class="approve-grid{% if warnings or delta_ack_required %} has-options{% endif %}">
+      {% if warnings or delta_ack_required %}
+        <div class="approve-options">
+          {% if warnings %}
+            <fieldset class="choice warning-ack">
+              <legend>Warnings to acknowledge</legend>
+              {% for w in warnings %}
+                <div class="warning-check-row">
+                  <label class="check warning-check" for="ack-{{ w.id }}">
+                    <input id="ack-{{ w.id }}" type="checkbox" name="ack_{{ w.id }}" value="1" required
+                           {% if w.id in acknowledged_warning_ids %}checked{% endif %}>
+                    <span class="warning-check-body">
+                      <span class="warning-check-title">
+                        <span class="badge severity-warn">warn</span>
+                        <strong>{{ w.code | finding_title }}</strong>
+                        {% if w.rows %}
+                          <span class="pill warn">{{ "{:,}".format(w.rows | length) }} Row{{ "" if w.rows | length == 1 else "s" }} Affected</span>
+                        {% endif %}
+                      </span>
+                      <span class="warning-check-message">{{ w.message }}</span>
+                    </span>
+                  </label>
+                  <a class="text-link warning-check-link" href="/jobs/{{ job.id }}/review#finding-{{ w.id }}">View finding</a>
+                </div>
+              {% endfor %}
+            </fieldset>
+          {% endif %}
+          {% if delta_ack_required %}
+            <fieldset class="choice delta-ack">
+              <legend>Low coverage</legend>
+              <label class="check warning-check">
+                <input type="checkbox" name="ack_delta_full" value="1" required
+                       {% if delta_ack %}checked{% endif %}>
+                <span>I understand this deck covers only {{ "%.0f" | format(delta_ack_required.ratio * 100) }}% of the current deck's {{ "{:,}".format(delta_ack_required.active_prefix_count) }} live prefixes ({{ "{:,}".format(delta_ack_required.prefix_count) }} here). Prefixes not in this deck will not be included in the new deck.</span>
+              </label>
+            </fieldset>
+          {% endif %}
+        </div>
+      {% endif %}
+      <div class="approve-confirm">
+        <p class="confirm-line"><span class="inline-check" aria-hidden="true">✓</span> Billing cycle {{ job.billing_cycle or "—" }} &middot; LRN billing ON.</p>
+        <p class="approve-summary">Create deck <strong>{{ deck_name or "—" }}</strong> for trunk <strong>{{ trunk.name if trunk else "—" }}</strong> with {{ "{:,}".format(job.converted_row_count or 0) }} rows.</p>
+        <div class="approve-actions">
+          <button type="submit" class="button primary wide"
+                  {% if approve_blockers %}disabled{% endif %}>Approve &amp; Start Publishing</button>
+          <p class="helper-text">Approving queues deck creation, upload and verification on the switch. Once verified, continue to <strong>Activate</strong> to activate now or schedule a time.</p>
+        </div>
+      </div>
     </div>
   </form>
   <details class="reject-box">

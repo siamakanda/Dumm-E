@@ -18,7 +18,7 @@
     {% endif %}
   </section>
 {% else %}
-<div class="review-layout{% if show_approve %} has-side{% endif %}">
+<div class="review-layout">
   <div class="review-main">
     <section class="card review-summary-card" id="review-details">
       <div class="card-head">
@@ -169,8 +169,8 @@
       <div role="alert" class="callout warning review-delta-callout">
         <span class="callout-icon" aria-hidden="true">⚠</span>
         <div>
-          <strong>Delta may be replacing a full deck</strong>
-          <p>This deck covers only {{ "%.0f" | format(delta_warning.ratio * 100) }}% of the current deck's {{ delta_warning.active_prefix_count }} live prefixes ({{ delta_warning.prefix_count }} here). Choose Delta to retain unmatched rates.</p>
+          <strong>Low deck coverage</strong>
+          <p>This deck covers only {{ "%.0f" | format(delta_warning.ratio * 100) }}% of the current deck's {{ "{:,}".format(delta_warning.active_prefix_count) }} live prefixes ({{ "{:,}".format(delta_warning.prefix_count) }} here). Prefixes not in this deck will not be included in the new deck.</p>
         </div>
       </div>
     {% endif %}
@@ -290,9 +290,7 @@
   </div>
 
   {% if show_approve %}
-    <aside class="review-side">
-      {% include "jobs/_approve.html" %}
-    </aside>
+    {% include "jobs/_approve.html" %}
   {% endif %}
 </div>
 {% endif %}
