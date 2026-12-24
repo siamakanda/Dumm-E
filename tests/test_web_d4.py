@@ -150,6 +150,45 @@ def test_approve_panel_renders_on_review_page(client, tmp_path):
     assert f'href="/jobs/{job_id}/review" aria-current="page"' in shell
 
 
+def test_approve_warning_card_is_friendly_and_links_to_finding(client, tmp_path):
+    job_id = _make_job(tmp_path, WARN_CSV)
+    finding = next(f for f in jobs.list_findings(job_id)
+                   if f["severity"] == "warn")
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/review").text
+
+    assert f'id="ack-{finding["id"]}"' in html
+    assert f'name="ack_{finding["id"]}"' in html
+    assert "Warnings to acknowledge" in html
+    assert "Prefix length" in html
+    assert "1 Row Affected" in html
+    assert f'href="/jobs/{job_id}/review#finding-{finding["id"]}"' in html
+    assert "View finding" in html
+    assert "warn prefix_length:" not in html
+
+
+def test_review_single_file_omits_separate_converted_files_phrase(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/review").text
+
+    assert "1 file" in html
+    assert "separate converted files" not in html
+
+
+def test_approve_summary_formats_large_row_counts(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    jobs.update_job_fields(job_id, converted_row_count=29544)
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/review").text
+
+    assert "29,544 rows, LRN billing ON" in html
+    assert "29544 rows" not in html
+
+
 def test_approve_panel_hidden_when_not_ready(client):
     directory.sync_trunks(_DirPortal(), now="2026-12-15T10:00:00Z")
     job_id = jobs.create_job(status="approved", trunk_id=87)

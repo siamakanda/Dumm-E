@@ -578,6 +578,8 @@ def query_diff_rows(job_id: int, *, change: str | None = None, q: str | None = N
     params: list = [job_id]
     if change == "unchanged":
         clauses.append("change IN ('unchanged', 'unchanged_rate_changed_terms')")
+    elif change == "changed":
+        clauses.append("change NOT IN ('unchanged', 'unchanged_rate_changed_terms')")
     elif change in _DIFF_CHANGES:
         clauses.append("change = ?")
         params.append(change)

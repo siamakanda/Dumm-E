@@ -1,0 +1,61 @@
+{% from "_macros.html" import prefix_cells %}
+<div class="table-wrap review-diff-table">
+  <table class="data">
+    <caption class="sr-only">Prefix rate comparison</caption>
+    <thead>
+      <tr>
+        <th scope="col" class="prefix-cc">Country Code</th>
+        <th scope="col" class="prefix-npa">NPA</th>
+        <th scope="col" class="prefix-nxx">NXX</th>
+        <th scope="col">Result</th>
+        <th scope="col" class="rate-col">Current Inter Rate</th>
+        <th scope="col" class="rate-col">New Inter Rate</th>
+        <th scope="col" class="rate-col">% Change</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in review_rows %}
+        <tr class="row-{{ row.change }}">
+          {{ prefix_cells(row.prefix) }}
+          <td>
+            {% if row.change == 'increase' %}<span class="change-pill up">Rate Increased</span>
+            {% elif row.change == 'decrease' %}<span class="change-pill down">Rate Decreased</span>
+            {% elif row.change == 'new' %}<span class="change-pill new">New</span>
+            {% elif row.change == 'removed' %}<span class="change-pill removed">Removed</span>
+            {% elif row.change in ('unchanged', 'unchanged_rate_changed_terms') %}<span class="change-pill muted-pill">No Rate Change</span>
+            {% else %}<span class="change-pill">{{ row.change }}</span>{% endif %}
+          </td>
+          <td class="mono rate-col">{{ row.old_inter | rate_display }}</td>
+          <td class="mono rate-col">{{ row.new_inter | rate_display }}</td>
+          <td class="mono rate-col{% if row.change in ('unchanged', 'unchanged_rate_changed_terms') %} muted{% endif %}">{{ row.pct_inter | signed_pct }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="muted">No comparison rows match.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<div class="table-footer diff-footer">
+  <span class="table-count">{{ "{:,}".format(review_total) }} comparison{{ "" if review_total == 1 else "s" }} &middot; Page {{ "{:,}".format(review_page) }} of {{ "{:,}".format(review_pages) }}</span>
+  <div class="diff-footer-actions">
+    <nav class="pager" aria-label="Rate comparison pagination">
+      {% if review_first_href %}<a class="button-link" href="{{ review_first_href }}">First</a>{% else %}<span class="button-link is-disabled" aria-disabled="true">First</span>{% endif %}
+      {% if review_prev_href %}<a class="button-link" href="{{ review_prev_href }}">Previous</a>{% else %}<span class="button-link is-disabled" aria-disabled="true">Previous</span>{% endif %}
+      <span class="page-pill" aria-current="page">Page {{ "{:,}".format(review_page) }} of {{ "{:,}".format(review_pages) }}</span>
+      {% if review_next_href %}<a class="button-link" href="{{ review_next_href }}">Next</a>{% else %}<span class="button-link is-disabled" aria-disabled="true">Next</span>{% endif %}
+      {% if review_last_href %}<a class="button-link" href="{{ review_last_href }}">Last</a>{% else %}<span class="button-link is-disabled" aria-disabled="true">Last</span>{% endif %}
+      {% if review_q or review_npa or review_nxx or review_change != 'all' %}<a class="text-link" href="{{ review_clear_href }}">Clear Filters</a>{% endif %}
+    </nav>
+    {% if review_pages > 1 %}
+      <form method="get" action="/jobs/{{ job.id }}/review#review-diff" class="diff-page-jump">
+        {% if review_change != 'all' %}<input type="hidden" name="change" value="{{ review_change }}">{% endif %}
+        {% if review_q %}<input type="hidden" name="q" value="{{ review_q }}">{% endif %}
+        {% if review_npa %}<input type="hidden" name="npa" value="{{ review_npa }}">{% endif %}
+        {% if review_nxx %}<input type="hidden" name="nxx" value="{{ review_nxx }}">{% endif %}
+        <label class="sr-only" for="review-page-input">Go to page</label>
+        <input id="review-page-input" name="page" type="number" min="1" max="{{ review_pages }}" value="{{ review_page }}" inputmode="numeric">
+        <button type="submit" class="button secondary compact">Go</button>
+      </form>
+    {% endif %}
+  </div>
+</div>

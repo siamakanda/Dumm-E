@@ -28,7 +28,8 @@ from mapper import resolve_columns
 from webapp.deps import render
 
 DIFF_PAGE_SIZE = 100
-DIFF_CHANGES = (("all", "All Results"), ("new", "New"), ("removed", "Removed"),
+DIFF_CHANGES = (("all", "All Results"), ("changed", "Changes Only"),
+                ("new", "New"), ("removed", "Removed"),
                 ("increase", "Rate Increased"), ("decrease", "Rate Decreased"),
                 ("unchanged", "No Rate Change"))
 EDITABLE_STATUSES = {"draft", "needs_input", "ready_for_review", "failed"}
@@ -507,6 +508,13 @@ def _review_diff_context(request: Request, job_id: int, ctx: dict) -> None:
     }
     ctx["diff_changes"] = DIFF_CHANGES
     ctx["finding_tables"] = _affected_row_tables(ctx, job_id)
+    ctx["review_has_rate_changes"] = any(
+        int(counts.get(key) or 0) > 0
+        for key in ("new", "removed", "increase", "decrease"))
+    ctx["review_no_rate_changes"] = bool(
+        summary and not counts.get("unavailable")
+        and not ctx["review_has_rate_changes"]
+        and int(counts.get("unchanged") or 0) > 0)
     ctx["review_change"] = "all"
     ctx["review_q"] = ""
     ctx["review_npa"] = ""
@@ -515,9 +523,11 @@ def _review_diff_context(request: Request, job_id: int, ctx: dict) -> None:
     ctx["review_total"] = 0
     ctx["review_page"] = 1
     ctx["review_pages"] = 1
+    ctx["review_first_href"] = None
     ctx["review_prev_href"] = None
     ctx["review_next_href"] = None
-    ctx["review_clear_href"] = f"/jobs/{job_id}/review"
+    ctx["review_last_href"] = None
+    ctx["review_clear_href"] = f"/jobs/{job_id}/review#review-diff"
     if not summary or counts.get("unavailable"):
         return
     q = request.query_params.get("q", "").strip()
@@ -541,7 +551,7 @@ def _review_diff_context(request: Request, job_id: int, ctx: dict) -> None:
             npa=npa or None, nxx=nxx or None,
             page=page, page_size=REVIEW_DIFF_PAGE_SIZE)
 
-    def _url(page_number: int) -> str:
+    def _url(page_number: int, *, anchor: bool = True) -> str:
         pairs: list[tuple[str, str]] = []
         if change != "all":
             pairs.append(("change", change))
@@ -554,7 +564,8 @@ def _review_diff_context(request: Request, job_id: int, ctx: dict) -> None:
         if page_number > 1:
             pairs.append(("page", str(page_number)))
         query = urlencode(pairs)
-        return f"/jobs/{job_id}/review" + (f"?{query}" if query else "")
+        target = f"/jobs/{job_id}/review" + (f"?{query}" if query else "")
+        return target + ("#review-diff" if anchor else "")
 
     ctx.update({
         "review_change": change,
@@ -565,9 +576,11 @@ def _review_diff_context(request: Request, job_id: int, ctx: dict) -> None:
         "review_total": total,
         "review_page": page,
         "review_pages": pages,
+        "review_first_href": _url(1) if page > 1 else None,
         "review_prev_href": _url(page - 1) if page > 1 else None,
         "review_next_href": _url(page + 1) if page < pages else None,
-        "review_clear_href": _url(1),
+        "review_last_href": _url(pages) if page < pages else None,
+        "review_clear_href": _url(1, anchor=False),
     })
 
 

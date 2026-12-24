@@ -34,11 +34,23 @@
       <fieldset class="choice warning-ack">
         <legend>Warnings to acknowledge</legend>
         {% for w in warnings %}
-          <label class="check warning-check">
-            <input type="checkbox" name="ack_{{ w.id }}" value="1"
-                   {% if w.id in acknowledged_warning_ids %}checked{% endif %}>
-            <span><span class="badge severity-warn">warn</span> <strong>{{ w.code }}</strong>: {{ w.message }}</span>
-          </label>
+          <div class="warning-check-row">
+            <label class="check warning-check" for="ack-{{ w.id }}">
+              <input id="ack-{{ w.id }}" type="checkbox" name="ack_{{ w.id }}" value="1"
+                     {% if w.id in acknowledged_warning_ids %}checked{% endif %}>
+              <span class="warning-check-body">
+                <span class="warning-check-title">
+                  <span class="badge severity-warn">warn</span>
+                  <strong>{{ w.code | finding_title }}</strong>
+                  {% if w.rows %}
+                    <span class="pill warn">{{ "{:,}".format(w.rows | length) }} Row{{ "" if w.rows | length == 1 else "s" }} Affected</span>
+                  {% endif %}
+                </span>
+                <span class="warning-check-message">{{ w.message }}</span>
+              </span>
+            </label>
+            <a class="text-link warning-check-link" href="/jobs/{{ job.id }}/review#finding-{{ w.id }}">View finding</a>
+          </div>
         {% endfor %}
       </fieldset>
     {% endif %}
@@ -53,7 +65,7 @@
       </fieldset>
     {% endif %}
     <p class="confirm-line"><span class="inline-check" aria-hidden="true">✓</span> Confirm {{ job.billing_cycle or "billing cycle" }} billing · LRN billing on.</p>
-    <p class="approve-summary">Create deck <strong>{{ deck_name or "—" }}</strong> for trunk <strong>{{ trunk.name if trunk else "—" }}</strong> with {{ job.converted_row_count or 0 }} rows, LRN billing ON.</p>
+    <p class="approve-summary">Create deck <strong>{{ deck_name or "—" }}</strong> for trunk <strong>{{ trunk.name if trunk else "—" }}</strong> with {{ "{:,}".format(job.converted_row_count or 0) }} rows, LRN billing ON.</p>
     <div class="approve-actions">
       <button type="submit" class="button primary wide"
               {% if approve_blockers %}disabled{% endif %}>Approve &amp; Publish</button>

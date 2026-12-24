@@ -222,6 +222,38 @@ def _signed_pct_filter(value) -> str:
     return f"-{abs(number):.2f}%"
 
 
+def _rate_display_filter(value) -> str:
+    """Render a rate with at least six decimals so Current/New columns line up."""
+    if value is None or str(value).strip() == "":
+        return "—"
+    text = str(value).strip()
+    try:
+        number = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return text
+    if not number.is_finite():
+        return text
+    exponent = number.as_tuple().exponent
+    places = max(6, -exponent if isinstance(exponent, int) and exponent < 0 else 0)
+    return f"{number:.{places}f}"
+
+
+_FINDING_TITLES = {
+    "prefix_length": "Prefix length",
+    "high_rate": "High rate",
+    "missing_effective_date": "Missing effective date",
+    "partial_effective_date": "Partial effective date",
+    "past_effective_date": "Past effective date",
+}
+
+
+def _finding_title_filter(code) -> str:
+    text = str(code or "").strip()
+    if text in _FINDING_TITLES:
+        return _FINDING_TITLES[text]
+    return text.replace("_", " ").capitalize() if text else "Finding"
+
+
 def _bytesize_filter(value) -> str:
     try:
         number = float(value)
@@ -261,6 +293,8 @@ def create_app() -> FastAPI:
     templates.env.filters["bytesize"] = _bytesize_filter
     templates.env.filters["prefix_parts"] = prefixes.split_prefix
     templates.env.filters["signed_pct"] = _signed_pct_filter
+    templates.env.filters["rate_display"] = _rate_display_filter
+    templates.env.filters["finding_title"] = _finding_title_filter
     static_dir = BASE_DIR / "static"
     try:
         static_stamp = max(int((static_dir / name).stat().st_mtime)

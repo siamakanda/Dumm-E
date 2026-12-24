@@ -78,6 +78,12 @@
   in favor of **No Rate Change**, shows signed **% Change**, and supports NPA, NXX and full
   prefix search in Review and Preview (backend keys `npa`/`nxx` on diff rows); prefix columns
   are visually compact and grouped so `Country Code NPA NXX` reads like one full prefix.
+- **Review Deck polish:** zero-change comparisons show a "No per-prefix rate changes" callout and
+  collapse all unchanged rows behind a disclosure; the Comparison Result filter adds
+  **Changes Only**, paging adds First/Last and go-to-page with `#review-diff` anchors, counts are
+  formatted throughout, Current/New rates align to matching precision, approval warnings show
+  friendly titles, affected-row counts and finding links, and single-file source wording no longer
+  mentions "separate converted files".
 - **Rate Chart combined distribution + cumulative chart:** one SVG chart fuses grouped per-band
   bars with **New Deck** / **Current Deck** cumulative coverage on the same prefix-count scale;
   New Deck uses a solid green cumulative line and Current Deck a dashed gold line with hollow
