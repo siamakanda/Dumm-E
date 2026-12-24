@@ -21,11 +21,12 @@ from mapper import to_template
 from webapp.deps import render
 
 from webapp.routes.job_context import (
-    _attachment_disposition, _context, _job_or_404,
-    _mapping_context, _parse_mapping, _render_activate_page,
+    _attachment_disposition, _context, _render_activate_page,
     _render_delete_page, _render_review, _render_rollback_page,
-    _render_understood, _schedule_echo, _source_preview, _status_context,
+    _render_understood,
 )
+from webapp.routes.job_mapping import _mapping_context, _parse_mapping, _source_preview
+from webapp.routes.job_status import _job_or_404, _schedule_echo, _status_context
 
 router = APIRouter()
 

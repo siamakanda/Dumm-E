@@ -205,7 +205,8 @@ def test_skip_link_nav_state_color_scheme_and_responsive_css(client):
     assert 'href="/dashboard" aria-current="page"' in dashboard_html
 
     root = pathlib.Path(__file__).parent.parent
-    css = (root / "webapp/static/app.css").read_text(encoding="utf-8")
+    css_dir = root / "webapp/static/css"
+    css = "\n".join(path.read_text(encoding="utf-8") for path in sorted(css_dir.glob("*.css")))
     assert ".skip-link" in css
     assert "select:focus-visible" in css
     assert "@media (max-width: 640px)" in css

@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 import admin_audit
 import web_log
 from webapp import security
-from webapp.deps import csrf_protect, render
+from webapp.deps import actor as current_actor, csrf_protect, notice_for, render, require_admin
 
 router = APIRouter()
 
@@ -21,25 +21,12 @@ _NOTICES = {
 }
 
 
-def _require_admin(request: Request) -> None:
-    if request.session.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Admin role required")
-
-
-def _actor(request: Request) -> str:
-    return request.session.get("user") or "operator"
-
-
 def _roles() -> list[tuple[str, str]]:
     return [(role, security.ROLE_LABELS.get(role, role)) for role in security.ROLES]
 
 
-def _notice(request: Request) -> str | None:
-    return _NOTICES.get(str(request.query_params.get("notice") or ""))
-
-
 def _render_users(request: Request, *, notice: str | None = None) -> HTMLResponse:
-    notice = notice or _notice(request)
+    notice = notice or notice_for(request, _NOTICES)
     context: dict = {"users": security.list_users(), "roles": _roles()}
     if notice:
         context["notice"] = notice
@@ -77,7 +64,7 @@ def _render_user_detail(request: Request, target: dict, *, errors: list[str] | N
             "role": target["role"],
         },
     }
-    notice = _notice(request)
+    notice = notice_for(request, _NOTICES)
     if notice:
         context["notice"] = notice
     return render(request, "settings/user_detail.html", context, status_code=status_code)
@@ -86,19 +73,19 @@ def _render_user_detail(request: Request, target: dict, *, errors: list[str] | N
 # ---- pages -----------------------------------------------------------------
 
 @router.get("/settings/users", response_class=HTMLResponse,
-            dependencies=[Depends(_require_admin)])
+            dependencies=[Depends(require_admin)])
 def users_list(request: Request) -> HTMLResponse:
     return _render_users(request)
 
 
 @router.get("/settings/users/new", response_class=HTMLResponse,
-            dependencies=[Depends(_require_admin)])
+            dependencies=[Depends(require_admin)])
 def user_new_page(request: Request) -> HTMLResponse:
     return _render_user_new(request)
 
 
 @router.get("/settings/users/{user_id}", response_class=HTMLResponse,
-            dependencies=[Depends(_require_admin)])
+            dependencies=[Depends(require_admin)])
 def user_detail_page(request: Request, user_id: int) -> HTMLResponse:
     return _render_user_detail(request, _user_or_404(user_id))
 
@@ -106,11 +93,11 @@ def user_detail_page(request: Request, user_id: int) -> HTMLResponse:
 # ---- mutations -------------------------------------------------------------
 
 @router.post("/settings/users", response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def user_create(request: Request, username: str = Form(""),
                 display_name: str = Form(""), role: str = Form("operator"),
                 password: str = Form(""), confirm_password: str = Form("")) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     values = {"username": str(username or "").strip(),
               "display_name": str(display_name or "").strip(),
               "role": str(role or "operator").strip().lower()}
@@ -134,10 +121,10 @@ def user_create(request: Request, username: str = Form(""),
 
 
 @router.post("/settings/users/{user_id}", response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def user_update(request: Request, user_id: int, username: str = Form(""),
                 display_name: str = Form(""), role: str = Form("")) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     target = _user_or_404(user_id)
     values = {"username": str(username or "").strip(),
               "display_name": str(display_name or "").strip(),
@@ -159,9 +146,9 @@ def user_update(request: Request, user_id: int, username: str = Form(""),
 
 
 @router.post("/settings/users/{user_id}/toggle", response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def user_toggle(request: Request, user_id: int) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     target = _user_or_404(user_id)
     try:
         updated = security.toggle_user(
@@ -179,11 +166,11 @@ def user_toggle(request: Request, user_id: int) -> HTMLResponse:
 
 
 @router.post("/settings/users/{user_id}/password", response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def user_password_reset(request: Request, user_id: int,
                         new_password: str = Form(""),
                         confirm_password: str = Form("")) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     target = _user_or_404(user_id)
     try:
         updated = security.reset_user_password(
@@ -202,9 +189,9 @@ def user_password_reset(request: Request, user_id: int,
 
 
 @router.post("/settings/users/{user_id}/delete", response_class=HTMLResponse,
-             dependencies=[Depends(csrf_protect), Depends(_require_admin)])
+             dependencies=[Depends(csrf_protect), Depends(require_admin)])
 def user_delete(request: Request, user_id: int, confirm: str = Form("")) -> HTMLResponse:
-    actor = _actor(request)
+    actor = current_actor(request)
     target = _user_or_404(user_id)
     if str(confirm or "").strip().lower() not in ("1", "on", "true", "yes"):
         return _render_user_detail(

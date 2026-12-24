@@ -399,10 +399,11 @@ def test_breadcrumb_lists_every_workflow_step_with_always_visible_pages(client, 
         assert label in review
     assert ">Full diff<" not in review
     assert ">Mapping<" not in review  # normal known-layout tasks hide the mapping editor
-    css = (config.ROOT / "webapp/static/app.css").read_text(encoding="utf-8")
+    css_dir = config.ROOT / "webapp/static/css"
+    css = "\n".join(path.read_text(encoding="utf-8") for path in sorted(css_dir.glob("*.css")))
     assert ".breadcrumb ol" in css and "flex-direction: row" in css
     assert "flex-wrap: nowrap" in css and "white-space: nowrap" in css
-    assert "/static/app.css?v=" in html and "/static/app.js?v=" in html
+    assert "/static/css/base.css?v=" in html and "/static/app.js?v=" in html
 
 
 def test_ready_job_page_order_collapses_edit_form_and_puts_facts_last(client, tmp_path):

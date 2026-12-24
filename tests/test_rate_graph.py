@@ -319,7 +319,8 @@ def test_graph_compares_uploaded_deck_with_active_deck(client, tmp_path):
     assert "dashed gold line = Current Deck cumulative" in html
     assert "New Deck cumulative Below 0.0025: 2 prefixes (66.7%)" in html
     assert "Current Deck cumulative Below 0.0025: 1 prefixes (33.3%)" in html
-    css = (pathlib.Path(__file__).parent.parent / "webapp/static/app.css").read_text(encoding="utf-8")
+    css_dir = pathlib.Path(__file__).parent.parent / "webapp/static/css"
+    css = "\n".join(path.read_text(encoding="utf-8") for path in sorted(css_dir.glob("*.css")))
     assert "stroke-dasharray: 7 5" in css
     assert ".rate-combo-marker.old { fill: none;" in css
     assert "Show as table" in html

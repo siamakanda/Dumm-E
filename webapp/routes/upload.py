@@ -13,13 +13,12 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 import config
-import dates
 import db
 import directory
 import jobs
 import uploads
-from domain import parse_billing_cycle
 from webapp.deps import csrf_protect, render
+from webapp.upload_plan import plan_upload_submission
 
 router = APIRouter()
 
@@ -129,59 +128,25 @@ def upload_submit(
     merge_files: str = Form(""),
     confirm_duplicate: str = Form(""),
     upload_token: str = Form(""),
-    files: list[UploadFile] | None = File(default=None),
+    files: list[UploadFile] | None = File(default=None),  # noqa: B008 - FastAPI form marker
 ) -> HTMLResponse:
     user = request.session.get("user") or "operator"
-    errors: list[str] = []
     chosen_trunk = (directory.get_trunk(int(trunk_id))
                     if str(trunk_id).isdigit() else None)
-    if chosen_trunk is None:
-        errors.append("Choose a trunk from the list.")
     root = _pending_root()
     selected = [item for item in (files or []) if item and item.filename]
     token = str(upload_token or "").strip()
     pending = _load_pending(root, token) if token and not selected else None
-    if not selected and pending is None:
-        if token:
-            errors.append("Upload confirmation expired — choose the files again.")
-        else:
-            errors.append("Choose at least one CSV, XLSX or ZIP file.")
-    date_text = str(effective_date or "").strip()
-    date_source = ("filename_hint"
-                   if str(effective_date_source or "").strip().lower()
-                   in ("filename", "filename_hint") else "operator")
-    if not date_text and (selected or pending):
-        # Fallback when the browser did not prefill: derive a filename hint server-side too.
-        names = ([item.filename for item in selected] if selected
-                 else [item.original_name for item in pending[1]])
-        for name in names:
-            hint = dates.date_from_filename(name)
-            if hint:
-                date_text = hint
-                date_source = "filename_hint"
-                break
-    date_value = None
-    if date_text:
-        try:
-            date_value = dates.to_iso(date_text)
-        except ValueError:
-            errors.append("effective date must be a valid date (e.g. 2026-11-14)")
-    else:
-        date_source = "operator"
-    cycle_text = str(billing_cycle or "").strip()
-    if cycle_text:
-        try:
-            parse_billing_cycle(cycle_text)
-        except ValueError:
-            errors.append("billing cycle must look like 12/6")
-    merge_flag = str(merge_files or "").strip().lower() in ("1", "on", "true", "yes")
-    confirmed = 1 if cycle_text else 0
-    form_values = {
-        "trunk_id": trunk_id, "effective_date": date_text,
-        "effective_date_source": date_source if date_value else "",
-        "billing_cycle": billing_cycle, "confirm_billing_cycle": bool(confirmed),
-        "merge_files": merge_flag,
-    }
+    plan = plan_upload_submission(
+        has_trunk=chosen_trunk is not None,
+        selected_names=[item.filename for item in selected],
+        pending_files=([s.original_name for s in pending[1]]
+                       if pending is not None else None),
+        token=token, trunk_id=trunk_id, effective_date=effective_date,
+        effective_date_source=effective_date_source, billing_cycle=billing_cycle,
+        merge_files=merge_files, confirm_duplicate=confirm_duplicate)
+    errors = plan["errors"]
+    form_values = plan["form_values"]
     if errors:
         if pending is not None:
             return render(request, "upload/form.html",
@@ -221,10 +186,8 @@ def upload_submit(
                               _form_context(request, errors=errors, **form_values),
                               status_code=400)
 
-        confirmed_dup = str(confirm_duplicate or "").strip().lower() in (
-            "1", "on", "true", "yes")
         duplicates = uploads.find_duplicates([s.sha256 for s in staged])
-        if duplicates and not confirmed_dup:
+        if duplicates and not plan["confirmed_dup"]:
             dup_files = [
                 {"name": s.original_name, "job_id": duplicates[s.sha256]}
                 for s in staged if s.sha256 in duplicates]
@@ -241,9 +204,11 @@ def upload_submit(
         try:
             job_id = _create_upload_job(
                 int(trunk_id), committed, actor=user, trunk_name=chosen_trunk["name"],
-                effective_date=date_value, effective_date_source=date_source,
-                billing_cycle=cycle_text or None,
-                billing_cycle_confirmed=bool(confirmed), merge_files=merge_flag)
+                effective_date=plan["date_value"],
+                effective_date_source=plan["date_source"],
+                billing_cycle=plan["cycle_text"] or None,
+                billing_cycle_confirmed=bool(plan["confirmed"]),
+                merge_files=plan["merge_flag"])
         except Exception:
             # Do not leave archive orphans behind when the job row could not be written.
             uploads.remove_unreferenced([path for _staged, path in committed])

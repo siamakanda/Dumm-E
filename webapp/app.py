@@ -41,6 +41,8 @@ from webapp.routes import users as user_routes
 
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_PATHS = {"/login", "/healthz", "/health"}
+# Account routes an operator may call even if a future read-only role is added.
+SELF_SERVICE_PATHS = frozenset({"/logout", "/settings/account", "/system/password"})
 SESSION_MAX_AGE = 12 * 3600
 
 
@@ -80,8 +82,9 @@ class AuthMiddleware(BaseHTTPMiddleware):
         request.session["display_name"] = user["display_name"]
         if (user["role"] not in security.WRITE_ROLES
                 and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
-                and path not in ("/logout", "/settings/account", "/system/password")):
-            return JSONResponse({"detail": "Read-only viewer account"}, status_code=403)
+                and path not in SELF_SERVICE_PATHS):
+            return JSONResponse({"detail": "This account cannot modify the dashboard"},
+                                status_code=403)
         return await call_next(request)
 
 
@@ -283,6 +286,7 @@ def _session_secret() -> str:
 
 
 def create_app() -> FastAPI:
+    config.ensure_directories()
     app = FastAPI(title="Dumm-E Dashboard", docs_url=None, redoc_url=None,
                   openapi_url=None)
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -297,8 +301,9 @@ def create_app() -> FastAPI:
     templates.env.filters["finding_title"] = _finding_title_filter
     static_dir = BASE_DIR / "static"
     try:
-        static_stamp = max(int((static_dir / name).stat().st_mtime)
-                           for name in ("app.css", "app.js", "htmx.min.js"))
+        static_files = [static_dir / "app.js", static_dir / "htmx.min.js",
+                        *sorted((static_dir / "css").glob("*.css"))]
+        static_stamp = max(int(path.stat().st_mtime) for path in static_files)
         asset_version = f"{ui.APP_VERSION}-{static_stamp}"
     except OSError:
         asset_version = ui.APP_VERSION

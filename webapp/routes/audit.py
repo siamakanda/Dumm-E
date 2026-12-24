@@ -16,7 +16,7 @@ import csvsafe
 import dates
 import jobs
 import web_log
-from webapp.deps import render
+from webapp.deps import parse_page, render
 
 router = APIRouter()
 AUDIT_PAGE_SIZE = 100
@@ -42,11 +42,6 @@ def _date_bounds(params) -> tuple[str | None, str | None, list[str]]:
     if ts_from and ts_to and ts_from >= ts_to:
         errors.append("To must not be before From.")
     return ts_from, ts_to, errors
-
-
-def _parse_page(params) -> int:
-    raw = params.get("page", "1")
-    return int(raw) if raw.isdigit() and int(raw) > 0 else 1
 
 
 def _admin_filtered(params, *, ts_from=None, ts_to=None) -> list[dict]:
@@ -122,7 +117,7 @@ def audit_page(request: Request) -> HTMLResponse:
     q = params.get("q", "").strip()
     date_from = params.get("date_from", "").strip()
     date_to = params.get("date_to", "").strip()
-    page = _parse_page(params)
+    page = parse_page(params)
     ts_from, ts_to, errors = _date_bounds(params)
     rows: list[dict] = []
     total = 0
