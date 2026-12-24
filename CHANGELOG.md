@@ -43,11 +43,12 @@
   uploaded deck only with a note when no active deck exists, the diff is pending/failed, or diff
   detail aged out. Rates are streamed from the converted CSV (or diff rows) with Decimal parsing;
   no chart library or pandas load is added.
-- **Preview polish:** summary cards, full finding cards with affected-row tables, formatted
-  counts, downloadable converted CSV, 1-based row numbering, sticky converted-rows table with
-  default 30 rows per page (30/50/100 selector, server cap 100), First/Last and go-to-page
-  navigation with `#preview-rows` anchors, filter-aware empty states, preserved page size on
-  finding jumps, and accessible highlighted target rows.
+- **Preview polish:** summary cards, compact finding summaries with affected-row counts,
+  first-row samples, jump-to-row links and Review deep links (full affected-row tables stay in
+  Review Deck), formatted counts, downloadable converted CSV, 1-based row numbering, sticky
+  converted-rows table with default 30 rows per page (30/50/100 selector, server cap 100),
+  First/Last and go-to-page navigation with `#preview-rows` anchors, filter-aware empty states,
+  preserved page size on finding jumps, and accessible highlighted target rows.
 - **Activate polish:** title-case state cards and actions, full-width layout when no discard
   sidebar is present, deck names in pending-schedule warnings/live/discard cards, clearer
   immediate-vs-scheduled activation copy, grouped current-schedule panel with relative time and

@@ -558,8 +558,12 @@ def test_preview_shows_summary_findings_and_rows(client, tmp_path):
     assert "Conversion preview" in page.text
     assert "duplicate_prefix" in page.text
     assert "2 Rows Affected" in page.text
-    assert "Affected Rows" in page.text and "Country Code" in page.text
+    assert "Affected Rows" not in page.text
+    assert "Show All" not in page.text
     assert "Jump to row 1" in page.text
+    assert "View in Review" in page.text
+    assert f'href="/jobs/{job_id}/review#finding-' in page.text
+    assert "First affected rows:" in page.text
     assert f"/jobs/{job_id}/preview?file_id=" in page.text and "row=0" in page.text
     assert "Rows per page" in page.text and "30 rows" in page.text
     assert "Showing rows 1&ndash;" in page.text

@@ -21,8 +21,8 @@ from mapper import to_template
 from webapp.deps import render
 
 from webapp.routes.job_context import (
-    _affected_row_tables, _attachment_disposition, _context, _discard_command,
-    _job_or_404, _mapping_context, _parse_mapping, _render_activate_page,
+    _attachment_disposition, _context, _discard_command, _job_or_404,
+    _mapping_context, _parse_mapping, _render_activate_page,
     _render_review, _render_rollback_page, _render_understood,
     _schedule_echo, _source_preview, _status_context,
 )
@@ -223,7 +223,6 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
         "preview_npa": preview_npa,
         "preview_nxx": preview_nxx,
         "preview_filtered": preview_filtered,
-        "finding_tables": _affected_row_tables(context, job_id),
         "target_row": target_row,
         "target_visible": target_visible,
         "file_names": {f["id"]: (f["original_name"] or Path(f["path"]).name)
