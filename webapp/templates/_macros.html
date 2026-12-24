@@ -62,3 +62,20 @@
 </nav>
 {% endif %}
 {%- endmacro %}
+
+{% macro prefix_headers() -%}
+<th scope="col" class="prefix-cc">Country Code</th><th scope="col" class="prefix-npa">NPA</th><th scope="col" class="prefix-nxx">NXX</th>
+{%- endmacro %}
+
+{% macro prefix_cells(prefix) -%}
+{% set parts = prefix | prefix_parts %}
+<td class="mono prefix-cc">{{ parts.country_code or "—" }}</td>
+<td class="mono prefix-npa">{{ parts.npa or "—" }}</td>
+<td class="mono prefix-nxx{% if not parts.valid %} prefix-malformed{% endif %}" title="{{ prefix }}">{{ parts.nxx or "—" }}</td>
+{%- endmacro %}
+
+{% macro rate_row_cells(cells, columns) -%}
+{% for cell in cells %}
+{% if columns[loop.index0] == "prefix" %}{{ prefix_cells(cell) }}{% else %}<td class="mono">{{ cell }}</td>{% endif %}
+{% endfor %}
+{%- endmacro %}

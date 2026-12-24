@@ -1,5 +1,5 @@
 -- Dashboard store (DASHBOARD_PLAN / PROJECT_PLAN adapted to the flat repo).
--- Shares data/dumm_e.db with assignments.py, which keeps its own PRAGMA user_version.
+-- Shares data/dumm_e.db with the assignment queue (see 016_assignments.sql).
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS settings (

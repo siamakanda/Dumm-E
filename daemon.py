@@ -701,6 +701,7 @@ def _healthcheck_loop(url: str, interval: float, timeout: int,
 def run_forever(*, interval: int | None = None, portal_factory=Portal,
                 stop=None, now_fn=None) -> int:
     """Tick until ``stop`` is set (default: SIGTERM/SIGINT). Logs only activity and errors."""
+    config.ensure_directories()
     seconds = config.WORKER_TICK_SECONDS if interval is None else interval
     lock = WorkerLock(config.WORKER_LOCK)
     if not lock.acquire():

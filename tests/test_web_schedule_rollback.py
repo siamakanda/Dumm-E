@@ -183,8 +183,12 @@ def test_schedule_creates_pending_assignment_and_moves_job(client):
     assert "Current Schedule:" in page and "2099-06-01T12:30:00Z" in page
     assert "Cancel Schedule" in page
     assert 'data-confirm="Cancel this scheduled activation?"' in page
-    assert "Change Schedule" in page
+    assert '<details class="schedule-edit-panel">' in page
+    assert "Edit Schedule" in page and "Save Schedule" in page
     assert "Scheduled Activation" in page
+    assert "Another Schedule Is Pending" not in page
+    assert 'name="replace_existing"' not in page
+    assert "Cancel Schedule leaves the verified deck uploaded" in page
 
 
 def test_schedule_rejects_past_soon_and_malformed_times(client):
@@ -257,13 +261,17 @@ def test_existing_pending_schedule_blocks_until_replace_is_ticked(client):
 def test_replacing_a_jobs_own_schedule_keeps_it_scheduled(client):
     job_id = _make_job("scheduled", run_at="2099-05-05T05:05:00Z")
     _login(client)
-    token = _token(client.get(f"/jobs/{job_id}").text)
+    page = client.get(f"/jobs/{job_id}").text
+    assert "Another Schedule Is Pending" not in page
+    assert 'name="replace_existing"' not in page
+    token = _token(page)
 
     response = client.post(f"/jobs/{job_id}/schedule", data={
-        "csrf_token": token, "activate_date": "2099-06-01", "activate_time": "12:30",
-        "replace_existing": "1"})
+        "csrf_token": token, "activate_date": "2099-06-01", "activate_time": "12:30"})
 
     assert response.status_code == 303
+    assert response.headers["location"] == (
+        f"/jobs/{job_id}/activate?notice=activation_rescheduled")
     rows = _pending()
     assert len(rows) == 1 and rows[0]["run_at"] == "2099-06-01T12:30:00Z"
     assert jobs.get_job(job_id)["status"] == "scheduled"
@@ -309,19 +317,91 @@ def test_cancel_rejects_non_pending_and_wrong_status(client):
 
 # --- rollback ---------------------------------------------------------------
 
-def test_uploaded_activate_page_keeps_discard_sidebar(client):
+def test_uploaded_activate_page_places_discard_with_activation_actions(client):
     job_id = _make_job("uploaded")
     _login(client)
 
     html = client.get(f"/jobs/{job_id}/activate").text
 
-    assert 'class="task-two-col"' in html
-    assert 'class="task-two-col no-side"' not in html
-    assert 'id="discard-task"' in html
+    assert 'class="task-two-col no-side"' in html
+    assert 'class="task-side-col"' not in html
+    assert 'id="discard-task"' not in html
     assert "Ready To Activate" in html
     assert "Activate Now" in html and "Schedule Activation" in html
     assert "Schedule For Later" in html
     assert "Deck ID" in html and "#412" in html
+    assert (f'<a class="button danger-button form-actions-danger" '
+            f'href="/jobs/{job_id}/delete">Discard Task</a>') in html
+    actions = html[html.index('form-actions-danger'):]
+    actions = actions[:actions.index("</div>")]
+    assert actions.index("Discard Task") < actions.index("Activate Now") < actions.index("Schedule Activation")
+
+
+def test_scheduled_activate_page_places_discard_with_schedule_actions(client):
+    job_id = _make_job("scheduled")
+    jobs.update_job_fields(job_id, converted_row_count=29544)
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/activate").text
+
+    assert 'class="task-two-col no-side"' in html
+    assert 'class="task-side-col"' not in html
+    assert 'id="discard-task"' not in html
+    assert "Scheduled Activation" in html and "Cancel Schedule" in html
+    assert "Another Schedule Is Pending" not in html
+    assert 'name="replace_existing"' not in html
+    assert "New Activation Date (UTC)" in html and "New Activation Time (UTC)" in html
+    assert "Cancel Schedule leaves the verified deck uploaded" in html
+    assert "29,544" in html and "29544" not in html
+    assert '<details class="schedule-edit-panel">' in html
+    assert "Edit Schedule" in html and "Save Schedule" in html
+    footer = html[html.index('<footer class="schedule-danger-footer">'):]
+    assert (f'<a class="button danger-button" '
+            f'href="/jobs/{job_id}/delete">Discard Task</a>') in footer
+    assert "Discard Task removes the deck from the switch and deletes this task." in footer
+    actions = html[html.index('<div class="schedule-current-actions">'):]
+    actions = actions[:actions.index("</div>")]
+    assert "Discard Task" not in actions
+    assert html.index("Edit Schedule") < html.index('class="schedule-danger-footer"')
+
+
+def test_scheduled_status_panel_shows_run_time_countdown_and_auto_update(client):
+    job_id = _make_job("scheduled", run_at="2027-06-01T12:30:00Z")
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/activate").text
+
+    assert "Progress Status" in html
+    assert "Activation scheduled" in html
+    assert 'class="status-hero-icon"' in html
+    assert "status-facts" in html
+    assert "Run at" in html and "2027-06-01T12:30:00Z" in html
+    assert 'data-local-utc="2027-06-01T12:30:00Z"' in html
+    assert "Local time" not in html
+    assert "Countdown" in html and "in " in html
+    assert "Auto-updating" in html
+    assert 'class="status-progress"' in html
+
+    partial = client.get(f"/jobs/{job_id}/partial/status").text
+    assert 'id="job-status"' in partial
+    assert "Activation scheduled" in partial
+    assert "Run at" in partial and "2027-06-01T12:30:00Z" in partial
+    assert "Auto-updating" in partial
+
+
+def test_scheduled_schedule_error_opens_editor_inline(client):
+    job_id = _make_job("scheduled", run_at="2099-05-05T05:05:00Z")
+    _login(client)
+    page = client.get(f"/jobs/{job_id}").text
+    response = client.post(f"/jobs/{job_id}/schedule", data={
+        "csrf_token": _token(page), "activate_date": "2020-01-01",
+        "activate_time": "00:00"})
+
+    assert response.status_code == 400
+    assert "at least 2 minutes" in response.text
+    assert '<details class="schedule-edit-panel">' not in response.text
+    assert 'value="2020-01-01"' in response.text
+    assert "Save Schedule" in response.text
 
 
 def test_active_activate_page_uses_full_width_and_deck_names(client):
@@ -408,6 +488,13 @@ def test_rollback_enqueues_exactly_one_command(client):
     assert "Rollback Requested" in pending and "Rollback requested" in pending
     assert 'action="/jobs/' + str(job_id) + '/rollback"' not in pending
     assert "View History" in pending
+
+    pending_activate = client.get(f"/jobs/{job_id}/activate").text
+    assert 'id="job-status"' in pending_activate
+    assert 'id="rollback-pending"' in pending_activate
+    assert "Rolling back deck" in pending_activate
+    assert f'/jobs/{job_id}/partial/status?page_status=active' in pending_activate
+    assert 'hx-trigger="every 5s [canPoll()]"' in pending_activate
 
     second = client.post(f"/jobs/{job_id}/rollback", data=body)
     assert second.status_code == 409

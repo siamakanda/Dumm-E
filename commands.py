@@ -8,7 +8,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sqlite3
-from contextlib import contextmanager
 
 import config
 import db
@@ -20,15 +19,6 @@ FAILED = "failed"
 _FINISHED = (DONE, FAILED)
 
 
-@contextmanager
-def _conn(conn: sqlite3.Connection | None):
-    owned = conn is None
-    active = conn or db.connect()
-    try:
-        yield active
-    finally:
-        if owned:
-            active.close()
 
 
 def enqueue(
@@ -41,7 +31,7 @@ def enqueue(
     now: str | None = None,
 ) -> int:
     stamp = now or db.now_utc()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         cur = active.execute(
             "INSERT INTO commands"
             " (kind, job_id, payload_json, status, requested_by, requested_at)"
@@ -53,14 +43,14 @@ def enqueue(
 
 
 def get(cmd_id: int, *, conn: sqlite3.Connection | None = None) -> dict | None:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         row = active.execute("SELECT * FROM commands WHERE id=?", (cmd_id,)).fetchone()
         return dict(row) if row else None
 
 
 def list_all(*, status: str | None = None,
              conn: sqlite3.Connection | None = None) -> list[dict]:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         if status is None:
             rows = active.execute("SELECT * FROM commands ORDER BY id").fetchall()
         else:
@@ -71,7 +61,7 @@ def list_all(*, status: str | None = None,
 
 def active_for_job(job_id: int, *, kind: str | None = None,
                    conn: sqlite3.Connection | None = None) -> list[dict]:
-    with _conn(conn) as active:
+    with db.session(conn) as active:
         if kind is None:
             rows = active.execute(
                 "SELECT * FROM commands WHERE job_id=? AND status IN (?, ?) ORDER BY id",
@@ -88,7 +78,7 @@ def claim_next(now: str | None = None, *,
                conn: sqlite3.Connection | None = None) -> dict | None:
     """Atomically take the oldest pending command, or return ``None``."""
     stamp = now or db.now_utc()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         row = active.execute(
             "SELECT id FROM commands WHERE status=? ORDER BY id LIMIT 1",
             (PENDING,),
@@ -117,7 +107,7 @@ def finish(
     if status not in _FINISHED:
         raise ValueError(f"finish status must be done or failed (got {status!r})")
     stamp = now or db.now_utc()
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         cur = active.execute(
             "UPDATE commands SET status=?, finished_at=?, result_json=? WHERE id=?",
             (status, stamp, json.dumps(result) if result is not None else None, cmd_id),
@@ -136,7 +126,7 @@ def reclaim_stale(
         dt.datetime.strptime(now, config.UTC_FORMAT)
         - dt.timedelta(minutes=stale_after_minutes)
     ).strftime(config.UTC_FORMAT)
-    with _conn(conn) as active, active:
+    with db.session(conn) as active, active:
         cur = active.execute(
             "UPDATE commands SET status=?, started_at=NULL"
             " WHERE status=? AND started_at IS NOT NULL AND started_at<=?",

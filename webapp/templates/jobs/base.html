@@ -79,7 +79,7 @@
     </div>
   {% endif %}
 
-  {% if conversion_pending or diff_pending or job.status in ('approved', 'scheduled') %}
+  {% if conversion_pending or diff_pending or discard_pending or rollback_pending or job.status in ('approved', 'scheduled') %}
     {% include "jobs/_status.html" %}
   {% endif %}
 

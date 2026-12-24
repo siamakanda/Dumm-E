@@ -247,10 +247,10 @@ def _resolve_effective_date(frames: list[pd.DataFrame], effective_date, ask) -> 
                     f"--effective-date is {chosen}; use {chosen}? (y/N)",
                     default=False,
                 )
-            except MissingInput:
+            except MissingInput as exc:
                 raise ValueError(
                     f"the file's effective date ({', '.join(differing)}) differs from "
-                    f"--effective-date {chosen}; confirm interactively or remove the flag")
+                    f"--effective-date {chosen}; confirm interactively or remove the flag") from exc
             if not confirmed:
                 raise ValueError(
                     f"aborted: --effective-date {chosen} was not confirmed against "

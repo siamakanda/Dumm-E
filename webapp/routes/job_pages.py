@@ -21,11 +21,12 @@ from mapper import to_template
 from webapp.deps import render
 
 from webapp.routes.job_context import (
-    _attachment_disposition, _context, _discard_command, _job_or_404,
-    _mapping_context, _parse_mapping, _render_activate_page,
-    _render_review, _render_rollback_page, _render_understood,
-    _schedule_echo, _source_preview, _status_context,
+    _attachment_disposition, _context, _render_activate_page,
+    _render_delete_page, _render_review, _render_rollback_page,
+    _render_understood,
 )
+from webapp.routes.job_mapping import _mapping_context, _parse_mapping, _source_preview
+from webapp.routes.job_status import _job_or_404, _schedule_echo, _status_context
 
 router = APIRouter()
 
@@ -109,26 +110,7 @@ def job_mapping(request: Request, job_id: int) -> HTMLResponse:
 
 @router.get("/jobs/{job_id}/delete", response_class=HTMLResponse)
 def job_delete_page(request: Request, job_id: int) -> HTMLResponse:
-    conn = db.connect()
-    try:
-        job = _job_or_404(job_id, conn)
-        files = jobs.list_files(job_id, conn=conn)
-        discard_pending = _discard_command(job_id, conn=conn)
-    finally:
-        conn.close()
-    status = job["status"]
-    if status in jobs.DELETABLE_STATUSES:
-        action_kind = "delete"
-    elif discard_pending:
-        action_kind = "pending"
-    elif status in jobs.DISCARDABLE_STATUSES:
-        action_kind = "discard"
-    else:
-        action_kind = "blocked"
-    return render(request, "jobs/delete.html", {
-        "job": job, "files": files, "action_kind": action_kind,
-        "deletable": action_kind in ("delete", "discard"),
-    })
+    return _render_delete_page(request, job_id)
 
 
 @router.get("/jobs/{job_id}/partial/mapping-preview", response_class=HTMLResponse)
@@ -188,6 +170,10 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
     if selected is None and converted:
         selected = converted[0]
     page_size = preview.parse_page_size(request.query_params.get("page_size"))
+    preview_q = str(request.query_params.get("q") or "").strip()
+    preview_npa = "".join(ch for ch in str(request.query_params.get("npa") or "") if ch.isdigit())
+    preview_nxx = "".join(ch for ch in str(request.query_params.get("nxx") or "") if ch.isdigit())
+    preview_filtered = bool(preview_q or preview_npa or preview_nxx)
     page_raw = request.query_params.get("page", "1")
     page = int(page_raw) if page_raw.isdigit() and int(page_raw) > 0 else 1
     row_raw = request.query_params.get("row", "")
@@ -196,19 +182,31 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
         page = target_row // page_size + 1
     preview_data = None
     if selected and Path(selected["path"]).is_file():
-        hint = job.get("converted_row_count") if len(converted) == 1 else None
+        hint = (job.get("converted_row_count")
+                if len(converted) == 1 and not preview_filtered else None)
         preview_data = preview.read_page(selected["path"], page=page,
                                          page_size=page_size,
-                                         total_hint=hint)
+                                         total_hint=hint, q=preview_q,
+                                         npa=preview_npa, nxx=preview_nxx)
         if preview_data["pages"] and page > preview_data["pages"]:
             preview_data = preview.read_page(selected["path"],
                                              page=preview_data["pages"],
                                              page_size=page_size,
-                                             total_hint=hint)
+                                             total_hint=hint, q=preview_q,
+                                             npa=preview_npa, nxx=preview_nxx)
+    target_visible = False
+    if target_row is not None and preview_data:
+        start = preview_data["start"]
+        target_visible = start <= target_row < start + len(preview_data["rows"])
     context.update({
         "converted": converted, "selected": selected, "preview": preview_data,
         "page_size_options": preview.PAGE_SIZE_OPTIONS,
+        "preview_q": preview_q,
+        "preview_npa": preview_npa,
+        "preview_nxx": preview_nxx,
+        "preview_filtered": preview_filtered,
         "target_row": target_row,
+        "target_visible": target_visible,
         "file_names": {f["id"]: (f["original_name"] or Path(f["path"]).name)
                        for f in files},
     })
@@ -228,21 +226,21 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
     uploaded_deck_name = (context.get("uploaded_deck_name")
                           or context["job"].get("requested_deck_name")
                           or context.get("deck_name")
-                          or f"Uploaded Deck #{job_id}")
+                          or f"New Deck #{job_id}")
     trunk_name = (context["trunk"]["name"] if context.get("trunk")
                   else context["job"].get("trunk_id") or "this trunk")
     active_deck_id = summary.get("active_deck_id") if summary else None
     active_deck_name = None
     if active_deck_id is not None:
         active_deck_name = (deck_ownership.name_for(active_deck_id)
-                            or f"Active Deck #{active_deck_id}")
+                            or f"Current Deck #{active_deck_id}")
     comparison = None
     compare_note = None
     selected = None
 
     if context.get("diff_detail_pruned_at"):
         compare_note = (
-            "Per-prefix diff detail aged out, so the active deck comparison is not available; "
+            "Per-prefix diff detail aged out, so the current deck comparison is not available; "
             f"showing {uploaded_deck_name} only.")
     elif summary is None:
         if context.get("diff_pending"):
@@ -251,15 +249,15 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
                 f"completes. Showing {uploaded_deck_name} only for now.")
         elif (context.get("diff_progress") or {}).get("state") == "failed":
             compare_note = (
-                "The active deck diff could not be computed; "
+                "The current deck comparison could not be computed; "
                 f"showing {uploaded_deck_name} only.")
         else:
             compare_note = (
-                "No active deck diff is available yet; "
+                "No current deck comparison is available yet; "
                 f"showing {uploaded_deck_name} only.")
     elif active_deck_id is None:
         compare_note = (
-            f"No active deck is assigned to {trunk_name} (or its rates are unavailable), so "
+            f"No current deck is assigned to {trunk_name} (or its rates are unavailable), so "
             "there is nothing to compare against; "
             f"showing {uploaded_deck_name} only.")
     else:
@@ -274,7 +272,7 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
             })
         else:
             compare_note = (
-                "The active deck diff has no per-prefix rows; "
+                "The current deck comparison has no per-prefix rows; "
                 f"showing {uploaded_deck_name} only.")
 
     if comparison is not None:
@@ -289,26 +287,30 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
         elif selected is not None:
             graph = {"metric": metric, "metric_label": metric_label,
                      "count": 0, "invalid": 0, "buckets": [],
-                     "error": "uploaded deck file is missing on disk"}
+                     "error": "new deck file is missing on disk"}
         else:
             graph = {"metric": metric, "metric_label": metric_label,
                      "count": 0, "invalid": 0, "buckets": [],
-                     "error": "no uploaded deck is available yet"}
+                     "error": "no new deck is available yet"}
 
-    max_count = max((
-        bucket.get("count", max(bucket.get("old_count", 0),
-                                bucket.get("new_count", 0)))
-        for bucket in graph.get("buckets", [])), default=0)
+    buckets = graph.get("buckets", [])
+    if comparison is not None:
+        combo = rate_graph.combo_chart(
+            buckets, total_new=int(graph.get("new", {}).get("count") or 0),
+            total_old=int(graph.get("old", {}).get("count") or 0))
+    else:
+        combo = rate_graph.combo_chart(
+            buckets, total_new=int(graph.get("count") or 0), single=True)
     context.update({
         "converted": converted, "selected": selected, "graph": graph,
         "comparison": comparison is not None, "compare_note": compare_note,
+        "chart": combo,
         "uploaded_deck_name": uploaded_deck_name,
         "active_deck_name": active_deck_name,
         "metric": metric, "metric_options": [
             {"key": key, "label": label} for key, (_column, label) in
             rate_graph.METRIC_COLUMNS.items()],
         "selected_step": selected_step, "step_options": rate_graph.STEP_OPTIONS,
-        "max_bucket_count": max_count,
     })
     return render(request, "jobs/graph.html", context)
 

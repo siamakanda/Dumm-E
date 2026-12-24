@@ -7,13 +7,14 @@
       {% if comparison %}
         <h2>Rate Chart — {{ uploaded_deck_name }} vs {{ active_deck_name }}</h2>
         <p class="card-sub">
-          Prefix counts by price band — {{ uploaded_deck_name }} compared with
+          Prefix distribution and cumulative coverage by price band —
+          {{ uploaded_deck_name }} compared with
           {{ active_deck_name }} on {{ trunk.name if trunk else (job.trunk_id or "this trunk") }}.
         </p>
       {% else %}
         <h2>Rate Chart — {{ uploaded_deck_name }}</h2>
         <p class="card-sub">
-          Prefix counts by price band for the uploaded deck
+          Prefix distribution and cumulative coverage by price band for the new deck
           {% if selected %}&mdash; <span class="mono">{{ selected.original_name or selected.path }}</span>{% endif %}.
         </p>
       {% endif %}
@@ -72,22 +73,22 @@
     </div>
   {% elif comparison %}
     {% if not graph.new.count and not graph.old.count %}
-      <p class="muted">No numeric rates were found in the uploaded deck or active deck.</p>
+      <p class="muted">No numeric rates were found in the new deck or current deck.</p>
       {% if graph.old.invalid or graph.new.invalid %}
         <p class="settings-meta">
-          Invalid or blank rows skipped: Uploaded Deck {{ graph.new.invalid }},
-          Active Deck {{ graph.old.invalid }}.
+          Invalid or blank rows skipped: New Deck {{ graph.new.invalid }},
+          Current Deck {{ graph.old.invalid }}.
         </p>
       {% endif %}
     {% else %}
       <div class="rate-compare-legend" aria-label="Legend">
         <span class="rate-compare-legend-item">
           <span class="rate-compare-swatch new" aria-hidden="true"></span>
-          <strong>Uploaded Deck</strong> — {{ uploaded_deck_name }}
+          <strong>New Deck</strong> — {{ uploaded_deck_name }}
         </span>
         <span class="rate-compare-legend-item">
           <span class="rate-compare-swatch old" aria-hidden="true"></span>
-          <strong>Active Deck</strong> — {{ active_deck_name }}
+          <strong>Current Deck</strong> — {{ active_deck_name }}
         </span>
       </div>
 
@@ -97,8 +98,8 @@
           <thead>
             <tr>
               <th scope="col">Summary</th>
-              <th scope="col">Uploaded Deck</th>
-              <th scope="col">Active Deck</th>
+              <th scope="col">New Deck</th>
+              <th scope="col">Current Deck</th>
             </tr>
           </thead>
           <tbody>
@@ -126,61 +127,84 @@
         </table>
       </div>
 
-      <div class="rate-compare-bars" role="group"
-           aria-label="{{ graph.metric_label }} rate chart by price band: Uploaded Deck {{ uploaded_deck_name }} and Active Deck {{ active_deck_name }}">
-        <div class="rate-compare-row-head" aria-hidden="true">
-          <span>Rate Band</span>
-          <span>Uploaded Deck &middot; Active Deck</span>
-          <span class="rate-compare-delta-head">Uploaded &minus; Active</span>
-        </div>
-        {% for bucket in graph.buckets %}
-          <div class="rate-compare-row">
-            <div class="rate-compare-band mono">
-              {% if bucket.overflow %}{{ bucket.label }}{% else %}{{ bucket.low }} &ndash; {{ bucket.high }}{% if bucket.last %} (inclusive){% endif %}{% endif %}
-            </div>
-            <div class="rate-compare-series">
-              <div class="rate-compare-bar-line">
-                <span class="rate-compare-series-label new">Uploaded</span>
-                <progress class="rate-compare-progress new"
-                          max="{{ max_bucket_count or 1 }}"
-                          value="{{ bucket.new_count }}"
-                          aria-label="Uploaded Deck {{ uploaded_deck_name }}: {{ bucket.new_count }} prefixes in {{ bucket.label }} ({{ "%.1f" | format(bucket.new_pct) }}%)"></progress>
-                <span class="rate-compare-count"><strong>{{ bucket.new_count }}</strong><span class="muted">{{ "%.1f" | format(bucket.new_pct) }}%</span></span>
-              </div>
-              <div class="rate-compare-bar-line">
-                <span class="rate-compare-series-label old">Active</span>
-                <progress class="rate-compare-progress old"
-                          max="{{ max_bucket_count or 1 }}"
-                          value="{{ bucket.old_count }}"
-                          aria-label="Active Deck {{ active_deck_name }}: {{ bucket.old_count }} prefixes in {{ bucket.label }} ({{ "%.1f" | format(bucket.old_pct) }}%)"></progress>
-                <span class="rate-compare-count"><strong>{{ bucket.old_count }}</strong><span class="muted">{{ "%.1f" | format(bucket.old_pct) }}%</span></span>
-              </div>
-            </div>
-            <div class="rate-compare-delta-cell">
-              {% if bucket.diff > 0 %}
-                <span class="rate-compare-delta up" aria-label="Uploaded Deck has {{ bucket.diff }} more prefixes in this band">+{{ bucket.diff }}</span>
-              {% elif bucket.diff < 0 %}
-                <span class="rate-compare-delta down" aria-label="Active Deck has {{ -bucket.diff }} more prefixes in this band">&minus;{{ -bucket.diff }}</span>
-              {% else %}
-                <span class="rate-compare-delta zero" aria-label="No difference in this band">0</span>
+      <figure class="rate-combo-figure">
+        <div class="rate-combo-wrap">
+          <svg class="rate-combo-chart"
+               viewBox="0 0 {{ chart.width }} {{ chart.height }}"
+               role="img"
+               aria-label="{{ graph.metric_label }} rate chart: grouped bars show prefixes in each price band and step lines show cumulative prefixes below each band boundary for new deck {{ uploaded_deck_name }} and current deck {{ active_deck_name }}">
+            <g aria-hidden="true">
+              {% for tick in chart.ticks %}
+                <line class="rate-combo-grid-line"
+                      x1="{{ chart.left }}" x2="{{ chart.width - chart.right }}"
+                      y1="{{ tick.y }}" y2="{{ tick.y }}"></line>
+                <text class="rate-combo-axis-label" x="{{ chart.left - 8 }}"
+                      y="{{ tick.y + 4 }}" text-anchor="end">{{ tick.label }}</text>
+              {% endfor %}
+              <text class="rate-combo-axis-title" x="{{ chart.left - 8 }}"
+                    y="{{ chart.top - 6 }}" text-anchor="end">Prefixes</text>
+              <line class="rate-combo-baseline"
+                    x1="{{ chart.left }}" x2="{{ chart.width - chart.right }}"
+                    y1="{{ chart.baseline }}" y2="{{ chart.baseline }}"></line>
+              {% for bar in chart.bars %}
+                <text class="rate-combo-axis-label" x="{{ bar.center }}"
+                      y="{{ chart.baseline + 17 }}" text-anchor="middle">{{ bar.tick }}</text>
+              {% endfor %}
+              <text class="rate-combo-axis-title"
+                    x="{{ chart.left + chart.plot_width / 2 }}"
+                    y="{{ chart.height - 8 }}" text-anchor="middle">Rate Band</text>
+            </g>
+            <g class="rate-combo-bars">
+              {% for bar in chart.bars %}
+                <rect class="rate-combo-bar new"
+                      x="{{ bar.new_x }}" y="{{ bar.new_y }}"
+                      width="{{ bar.new_width }}" height="{{ bar.new_height }}" rx="2">
+                  <title>New Deck band {{ bar.band_label }}: {{ "{:,}".format(bar.new_count) }} prefixes ({{ "%.1f" | format(bar.new_pct) }}%)</title>
+                </rect>
+                {% if not chart.single %}
+                  <rect class="rate-combo-bar old"
+                        x="{{ bar.old_x }}" y="{{ bar.old_y }}"
+                        width="{{ bar.old_width }}" height="{{ bar.old_height }}" rx="2">
+                    <title>Current Deck band {{ bar.band_label }}: {{ "{:,}".format(bar.old_count) }} prefixes ({{ "%.1f" | format(bar.old_pct) }}%)</title>
+                  </rect>
+                {% endif %}
+              {% endfor %}
+            </g>
+            <g class="rate-combo-lines">
+              <path class="rate-combo-line new" d="{{ chart.new_path }}"></path>
+              {% if not chart.single %}
+                <path class="rate-combo-line old" d="{{ chart.old_path }}"></path>
               {% endif %}
-            </div>
-          </div>
-        {% endfor %}
-      </div>
-
-      <p class="settings-meta rate-compare-scale-note">
-        Both series share one count scale. The right column shows Uploaded Deck &minus; Active Deck for each band.
-      </p>
+              {% for point in chart.new_points %}
+                <circle class="rate-combo-marker new" cx="{{ point.cx }}" cy="{{ point.cy }}" r="3.2">
+                  <title>New Deck cumulative {{ point.cumulative_label }}: {{ "{:,}".format(point.new_cumulative) }} prefixes ({{ "%.1f" | format(point.new_cumulative_pct) }}%)</title>
+                </circle>
+              {% endfor %}
+              {% if not chart.single %}
+                {% for point in chart.old_points %}
+                  <circle class="rate-combo-marker old" cx="{{ point.cx }}" cy="{{ point.cy }}" r="4.8">
+                    <title>Current Deck cumulative {{ point.cumulative_label }}: {{ "{:,}".format(point.old_cumulative) }} prefixes ({{ "%.1f" | format(point.old_cumulative_pct) }}%)</title>
+                  </circle>
+                {% endfor %}
+              {% endif %}
+            </g>
+          </svg>
+        </div>
+        <figcaption class="settings-meta combo-chart-caption">
+          Bars show prefixes in each rate band. Solid green line = New Deck cumulative;
+          dashed gold line = Current Deck cumulative. Hover bars or markers for exact counts,
+          or use the table below.
+        </figcaption>
+      </figure>
 
       <p class="settings-meta">
         {% if graph.all_equal %}All plotted rates are the same value.
         {% else %}Band width: {{ graph.step }}.{% endif %}
-        {% if graph.truncated %}The final bar groups {{ graph.overflow_count }} rate(s) at or above its lower boundary
-        (Uploaded Deck {{ graph.overflow_new }}, Active Deck {{ graph.overflow_old }});
+        {% if graph.truncated %}The final band groups {{ graph.overflow_count }} rate(s) at or above its lower boundary
+        (New Deck {{ graph.overflow_new }}, Current Deck {{ graph.overflow_old }});
         the summary covers the full decks.{% else %}The last band includes its upper boundary.{% endif %}
         {% if graph.old.invalid or graph.new.invalid %}
-          Invalid or blank rows skipped: Uploaded Deck {{ graph.new.invalid }}, Active Deck {{ graph.old.invalid }}.
+          Invalid or blank rows skipped: New Deck {{ graph.new.invalid }}, Current Deck {{ graph.old.invalid }}.
         {% endif %}
       </p>
 
@@ -192,22 +216,24 @@
             <thead>
               <tr>
                 <th scope="col">Rate band</th>
-                <th scope="col">Uploaded count</th>
-                <th scope="col">Uploaded share</th>
-                <th scope="col">Active count</th>
-                <th scope="col">Active share</th>
-                <th scope="col">Difference (Uploaded &minus; Active)</th>
+                <th scope="col">New Deck Band</th>
+                <th scope="col">New Deck Cumulative</th>
+                <th scope="col">Current Deck Band</th>
+                <th scope="col">Current Deck Cumulative</th>
+                <th scope="col">Band Difference</th>
+                <th scope="col">Cumulative Difference</th>
               </tr>
             </thead>
             <tbody>
               {% for bucket in graph.buckets %}
                 <tr>
                   <td class="mono">{% if bucket.overflow %}{{ bucket.label }}{% else %}{{ bucket.low }} &ndash; {{ bucket.high }}{% if bucket.last %} (inclusive){% endif %}{% endif %}</td>
-                  <td>{{ bucket.new_count }}</td>
-                  <td>{{ "%.1f" | format(bucket.new_pct) }}%</td>
-                  <td>{{ bucket.old_count }}</td>
-                  <td>{{ "%.1f" | format(bucket.old_pct) }}%</td>
+                  <td>{{ bucket.new_count }} <span class="muted">({{ "%.1f" | format(bucket.new_pct) }}%)</span></td>
+                  <td>{{ bucket.new_cumulative }} <span class="muted">({{ "%.1f" | format(bucket.new_cumulative_pct) }}%)</span></td>
+                  <td>{{ bucket.old_count }} <span class="muted">({{ "%.1f" | format(bucket.old_pct) }}%)</span></td>
+                  <td>{{ bucket.old_cumulative }} <span class="muted">({{ "%.1f" | format(bucket.old_cumulative_pct) }}%)</span></td>
                   <td>{% if bucket.diff > 0 %}+{% endif %}{{ bucket.diff }}</td>
+                  <td>{% if bucket.cumulative_diff > 0 %}+{% endif %}{{ bucket.cumulative_diff }}</td>
                 </tr>
               {% endfor %}
             </tbody>
@@ -216,7 +242,7 @@
       </details>
     {% endif %}
   {% elif not graph.count %}
-    <p class="muted">No numeric rates were found in this uploaded deck.</p>
+    <p class="muted">No numeric rates were found in this new deck.</p>
     {% if graph.invalid %}
       <p class="settings-meta">{{ graph.invalid }} invalid or blank row(s) were not plotted.</p>
     {% endif %}
@@ -228,21 +254,62 @@
       <div class="metric"><span class="metric-value mono">{{ graph.median }}</span><span class="metric-label">Median rate</span></div>
     </div>
 
-    <div class="rate-bars" role="img" aria-label="{{ graph.metric_label }} distribution across {{ graph.buckets | length }} price band(s)">
-      {% for bucket in graph.buckets %}
-        <div class="rate-bar-row">
-          <span class="rate-bar-label mono">{{ bucket.label }}</span>
-          <progress class="rate-bar-progress" max="{{ max_bucket_count or 1 }}" value="{{ bucket.count }}"
-                    aria-label="{{ bucket.count }} prefixes in {{ bucket.label }}"></progress>
-          <span class="rate-bar-value"><strong>{{ bucket.count }}</strong><span class="muted">{{ "%.1f" | format(bucket.pct) }}%</span></span>
-        </div>
-      {% endfor %}
-    </div>
+    <figure class="rate-combo-figure">
+      <div class="rate-combo-wrap">
+        <svg class="rate-combo-chart"
+             viewBox="0 0 {{ chart.width }} {{ chart.height }}"
+             role="img"
+             aria-label="{{ graph.metric_label }} rate chart: grouped bars show prefixes in each price band and the step line shows cumulative prefixes below each band boundary for the new deck {{ uploaded_deck_name }}">
+          <g aria-hidden="true">
+            {% for tick in chart.ticks %}
+              <line class="rate-combo-grid-line"
+                    x1="{{ chart.left }}" x2="{{ chart.width - chart.right }}"
+                    y1="{{ tick.y }}" y2="{{ tick.y }}"></line>
+              <text class="rate-combo-axis-label" x="{{ chart.left - 8 }}"
+                    y="{{ tick.y + 4 }}" text-anchor="end">{{ tick.label }}</text>
+            {% endfor %}
+            <text class="rate-combo-axis-title" x="{{ chart.left - 8 }}"
+                  y="{{ chart.top - 6 }}" text-anchor="end">Prefixes</text>
+            <line class="rate-combo-baseline"
+                  x1="{{ chart.left }}" x2="{{ chart.width - chart.right }}"
+                  y1="{{ chart.baseline }}" y2="{{ chart.baseline }}"></line>
+            {% for bar in chart.bars %}
+              <text class="rate-combo-axis-label" x="{{ bar.center }}"
+                    y="{{ chart.baseline + 17 }}" text-anchor="middle">{{ bar.tick }}</text>
+            {% endfor %}
+            <text class="rate-combo-axis-title"
+                  x="{{ chart.left + chart.plot_width / 2 }}"
+                  y="{{ chart.height - 8 }}" text-anchor="middle">Rate Band</text>
+          </g>
+          <g class="rate-combo-bars">
+            {% for bar in chart.bars %}
+              <rect class="rate-combo-bar new"
+                    x="{{ bar.new_x }}" y="{{ bar.new_y }}"
+                    width="{{ bar.new_width }}" height="{{ bar.new_height }}" rx="2">
+                <title>New Deck band {{ bar.band_label }}: {{ "{:,}".format(bar.new_count) }} prefixes ({{ "%.1f" | format(bar.new_pct) }}%)</title>
+              </rect>
+            {% endfor %}
+          </g>
+          <g class="rate-combo-lines">
+            <path class="rate-combo-line new" d="{{ chart.new_path }}"></path>
+            {% for point in chart.new_points %}
+              <circle class="rate-combo-marker new" cx="{{ point.cx }}" cy="{{ point.cy }}" r="3.2">
+                <title>New Deck cumulative {{ point.cumulative_label }}: {{ "{:,}".format(point.new_cumulative) }} prefixes ({{ "%.1f" | format(point.new_cumulative_pct) }}%)</title>
+              </circle>
+            {% endfor %}
+          </g>
+        </svg>
+      </div>
+      <figcaption class="settings-meta combo-chart-caption">
+        Bars show prefixes in each rate band. Solid green line = New Deck cumulative.
+        Hover bars or markers for exact counts, or use the table below.
+      </figcaption>
+    </figure>
 
     <p class="settings-meta">
       {% if graph.all_equal %}All plotted rates are the same value.
       {% else %}Band width: {{ graph.step }}.{% endif %}
-      {% if graph.truncated %}The final bar groups {{ graph.overflow_count }} rate(s) at or above its lower boundary; the lowest/highest summary covers the full deck.{% else %}The last band includes its upper boundary.{% endif %}
+      {% if graph.truncated %}The final band groups {{ graph.overflow_count }} rate(s) at or above its lower boundary; the lowest/highest summary covers the full deck.{% else %}The last band includes its upper boundary.{% endif %}
       {% if graph.invalid %} {{ graph.invalid }} invalid or blank row(s) were not plotted.{% endif %}
     </p>
 
@@ -252,7 +319,7 @@
         <table class="data">
           <caption>{{ graph.metric_label }} price bands</caption>
           <thead>
-            <tr><th scope="col">Rate band</th><th scope="col">Prefixes</th><th scope="col">Share</th></tr>
+            <tr><th scope="col">Rate band</th><th scope="col">Band Prefixes</th><th scope="col">Band Share</th><th scope="col">Cumulative Prefixes</th><th scope="col">Cumulative Share</th></tr>
           </thead>
           <tbody>
             {% for bucket in graph.buckets %}
@@ -260,6 +327,8 @@
                 <td class="mono">{% if bucket.overflow %}{{ bucket.label }}{% else %}{{ bucket.low }} &ndash; {{ bucket.high }}{% if bucket.last %} (inclusive){% endif %}{% endif %}</td>
                 <td>{{ bucket.count }}</td>
                 <td>{{ "%.1f" | format(bucket.pct) }}%</td>
+                <td>{{ bucket.cumulative_count }} <span class="muted">({{ bucket.cumulative_label }})</span></td>
+                <td>{{ "%.1f" | format(bucket.cumulative_pct) }}%</td>
               </tr>
             {% endfor %}
           </tbody>

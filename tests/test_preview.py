@@ -95,3 +95,26 @@ def test_100k_row_preview_page_is_fast(tmp_path):
     assert page["start"] == 49_900
     assert len(page["rows"]) == 100
     assert elapsed < 0.3
+
+
+def test_read_selected_rows_streams_only_requested_indexes(tmp_path):
+    path = _write(tmp_path / "selected.csv", ("prefix", "inter_rate"),
+                  [(f"120{i:04d}", "0.001") for i in range(10)])
+
+    data = preview.read_selected_rows(path, [7, 2, 9, 999])
+
+    assert data["columns"] == ["prefix", "inter_rate"]
+    assert [index for index, _row in data["rows"]] == [2, 7, 9]
+    assert data["rows"][0][1][0] == "1200002"
+    assert preview.read_selected_rows(path, [], limit=10) == {"columns": [], "rows": []}
+
+
+def test_read_page_filters_npa_nxx_and_full_prefix(tmp_path):
+    path = _write(tmp_path / "parts.csv", ("prefix", "inter_rate"),
+                  [("1201200", "1"), ("1201299", "2"), ("1301200", "3")])
+
+    assert preview.read_page(path, npa="201")["total"] == 2
+    nxx = preview.read_page(path, nxx="299")
+    assert nxx["total"] == 1 and nxx["rows"][0][0] == "1201299"
+    full = preview.read_page(path, q="1301200")
+    assert full["total"] == 1 and full["rows"][0][0] == "1301200"
