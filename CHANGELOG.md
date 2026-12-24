@@ -84,6 +84,10 @@
   formatted throughout, Current/New rates align to matching precision, approval warnings show
   friendly titles, affected-row counts and finding links, and single-file source wording no longer
   mentions "separate converted files".
+- **Activate discard placement:** removed the separate Discard Task sidebar card from Activate.
+  Discard Task now sits at the bottom action row of the Ready To Activate and Scheduled
+  Activation cards as a danger-styled link to the existing delete confirmation page, while
+  pending and failed discard states render as inline notices above the activation controls.
 - **Review approval placement and logic:** the Approve deck card now sits full-width at the bottom
   of Review Deck instead of a sticky sidebar, with a two-column desktop interior (warnings and
   low-coverage acknowledgement beside billing confirmation, summary and actions). Removed the

@@ -309,19 +309,38 @@ def test_cancel_rejects_non_pending_and_wrong_status(client):
 
 # --- rollback ---------------------------------------------------------------
 
-def test_uploaded_activate_page_keeps_discard_sidebar(client):
+def test_uploaded_activate_page_places_discard_with_activation_actions(client):
     job_id = _make_job("uploaded")
     _login(client)
 
     html = client.get(f"/jobs/{job_id}/activate").text
 
-    assert 'class="task-two-col"' in html
-    assert 'class="task-two-col no-side"' not in html
-    assert 'id="discard-task"' in html
+    assert 'class="task-two-col no-side"' in html
+    assert 'class="task-side-col"' not in html
+    assert 'id="discard-task"' not in html
     assert "Ready To Activate" in html
     assert "Activate Now" in html and "Schedule Activation" in html
     assert "Schedule For Later" in html
     assert "Deck ID" in html and "#412" in html
+    assert (f'<a class="button danger-button form-actions-danger" '
+            f'href="/jobs/{job_id}/delete">Discard Task</a>') in html
+    actions = html[html.index('form-actions-danger'):]
+    actions = actions[:actions.index("</div>")]
+    assert actions.index("Discard Task") < actions.index("Activate Now") < actions.index("Schedule Activation")
+
+
+def test_scheduled_activate_page_places_discard_with_schedule_actions(client):
+    job_id = _make_job("scheduled")
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/activate").text
+
+    assert 'class="task-two-col no-side"' in html
+    assert 'class="task-side-col"' not in html
+    assert 'id="discard-task"' not in html
+    assert "Scheduled Activation" in html and "Cancel Schedule" in html
+    assert (f'<a class="button danger-button form-actions-danger" '
+            f'href="/jobs/{job_id}/delete">Discard Task</a>') in html
 
 
 def test_active_activate_page_uses_full_width_and_deck_names(client):

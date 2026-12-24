@@ -3,9 +3,25 @@
 {% block tab_content %}
 {% set activation_failed = job.status == 'failed' and job.failure_stage == 'activation' %}
 {% set publish_failed = job.status == 'failed' and job.failure_stage == 'publish' %}
-{% set show_side = discardable or discard_pending or discard_failed %}
-<div class="task-two-col{% if not show_side %} no-side{% endif %}">
+<div class="task-two-col no-side">
   <div class="task-main-col">
+    {% if discard_failed %}
+      <div role="alert" class="callout error" id="discard-failed">
+        <span class="callout-icon" aria-hidden="true">✕</span>
+        <div>
+          <strong>Discard Failed</strong>
+          <p>{{ discard_failed }} &mdash; the deck was kept. <a href="/jobs/{{ job.id }}/delete">Retry Discard Task</a>.</p>
+        </div>
+      </div>
+    {% elif discard_pending %}
+      <div role="status" class="callout info" id="discard-pending">
+        <span class="callout-icon" aria-hidden="true">↻</span>
+        <div>
+          <strong>Discard pending</strong>
+          <p>Discard requested &mdash; waiting for the worker to remove <strong>{{ uploaded_deck_name }}</strong> <span class="mono">#{{ job.switch_deck_id }}</span> and this task.</p>
+        </div>
+      </div>
+    {% endif %}
     {% if job.status == 'approved' %}
       <section class="card" id="publish-progress">
         <div class="card-head">
@@ -120,6 +136,9 @@
             </div>
             <div id="schedule-echo" class="schedule-echo" aria-live="polite">{{ schedule_echo }}</div>
             <div class="form-actions">
+              {% if discardable %}
+                <a class="button danger-button form-actions-danger" href="/jobs/{{ job.id }}/delete">Discard Task</a>
+              {% endif %}
               <button type="submit" class="button secondary"
                       formaction="/jobs/{{ job.id }}/activate-now" formnovalidate>Activate Now</button>
               <button type="submit" class="button primary">Schedule Activation</button>
@@ -192,10 +211,5 @@
       {% endif %}
     {% endif %}
   </div>
-  {% if show_side %}
-    <aside class="task-side-col">
-      {% include "jobs/_discard_card.html" %}
-    </aside>
-  {% endif %}
 </div>
 {% endblock %}

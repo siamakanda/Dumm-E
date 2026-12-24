@@ -351,6 +351,7 @@ def test_uploaded_task_shows_discard_action_and_queues_worker_command(client):
     pending_page = client.get(f"/jobs/{job_id}/schedule?notice=discard_requested").text
     assert "Discard requested" in pending_page
     assert "waiting for the worker" in pending_page
+    assert 'id="discard-pending"' in pending_page
     assert f'href="/jobs/{job_id}/delete"' not in pending_page
     partial = client.get(f"/jobs/{job_id}/partial/status?page_status=uploaded")
     assert partial.status_code == 200
@@ -387,7 +388,9 @@ def test_discard_failed_command_refreshes_page_and_shows_retry(client):
 
     refreshed = client.get(f"/jobs/{job_id}/schedule").text
     assert "Discard Failed" in refreshed and "switch refused" in refreshed
+    assert 'id="discard-failed"' in refreshed
     assert f'href="/jobs/{job_id}/delete"' in refreshed
+    assert 'id="discard-task"' not in refreshed
 
 
 def test_scheduled_task_discard_cancels_pending_schedule_and_queues_command(client):

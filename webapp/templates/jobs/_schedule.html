@@ -73,6 +73,9 @@
       </label>
     {% endif %}
     <div class="form-actions">
+      {% if discardable %}
+        <a class="button danger-button form-actions-danger" href="/jobs/{{ job.id }}/delete">Discard Task</a>
+      {% endif %}
       <button type="submit" class="button primary">{{ "Change Schedule" if job.status == 'scheduled' and job_assignment else "Reschedule Activation" }}</button>
     </div>
   </form>

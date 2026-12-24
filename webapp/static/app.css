@@ -1268,6 +1268,7 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
 .task-side-col { display: grid; gap: 14px; }
 .task-side-col > .card { margin-bottom: 0; }
 .task-main-col .form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 6px; }
+.task-main-col .form-actions-danger { margin-right: auto; }
 .task-reference-tabs { margin-top: 0; }
 .rate-graph-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0 12px; }
 .rate-graph-controls .chips { margin: 0; }
