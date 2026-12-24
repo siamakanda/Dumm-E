@@ -9,7 +9,7 @@ certifi==2026.11.20
 charset-normalizer==3.5.3
 click==8.5.1
 et_xmlfile==2.0.0
-fastapi==0.168.1
+fastapi==0.168.4
 h11==0.16.0
 idna==3.22
 itsdangerous==2.2.0
@@ -23,7 +23,7 @@ pydantic==2.14.4
 pydantic_core==2.50.5
 python-dateutil==4.0.0
 python-dotenv==1.2.4
-python-multipart==0.0.34
+python-multipart==0.0.37
 requests==2.34.2
 starlette==1.10.0
 typing_extensions==4.16.0
