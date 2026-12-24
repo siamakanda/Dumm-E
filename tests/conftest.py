@@ -12,6 +12,10 @@ import diff_runner
 # The dashboard refuses to start without a session secret (missing key = forgeable cookie).
 # Set a deterministic test value before any test module imports webapp.app's module-level app.
 config.WEB_SECRET_KEY = "test-secret-key"
+# CI has no .env: give the mocked-portal CLI tests non-empty portal credentials. Tests that
+# exercise the missing-credentials setup flow monkeypatch these to empty explicitly.
+config.USERNAME = "test-portal-user"
+config.PASSWORD = "test-portal-password"
 
 # Tests compute fixture password hashes at import time, so lower the scrypt cost before any
 # test module imports webapp.security. Production keeps the full cost from security.py.
