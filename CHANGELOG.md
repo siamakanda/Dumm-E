@@ -84,6 +84,11 @@
   formatted throughout, Current/New rates align to matching precision, approval warnings show
   friendly titles, affected-row counts and finding links, and single-file source wording no longer
   mentions "separate converted files".
+- **Discard / delete confirmation redesign:** the confirmation page is now a focused danger-zone
+  card with friendly status badge, resolved trunk name, deck name and ID, formatted row count,
+  current pending schedule, scannable consequence bullets, required acknowledgement checkbox
+  explaining exactly what is deleted, and Back to Task plus solid danger confirm actions. The
+  ambiguous Files count is gone; pending and blocked states use the same card layout.
 - **Upload utility and discard confirmation polish:** missing discard confirmation now re-renders
   the delete/discard confirmation page with the error instead of the Upload utility. The Upload
   utility is single-column and full width, drops "Step 1" workflow labeling, hides merge wording

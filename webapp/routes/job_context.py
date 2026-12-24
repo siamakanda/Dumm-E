@@ -480,6 +480,8 @@ def _delete_context(job_id: int) -> dict:
     try:
         job = _job_or_404(job_id, conn)
         files = jobs.list_files(job_id, conn=conn)
+        trunk = (directory.get_trunk(job["trunk_id"], conn=conn)
+                 if job.get("trunk_id") is not None else None)
         discard_pending = _discard_command(job_id, conn=conn)
     finally:
         conn.close()
@@ -492,10 +494,24 @@ def _delete_context(job_id: int) -> dict:
         action_kind = "discard"
     else:
         action_kind = "blocked"
+    try:
+        own_assignments = [row for row in assignments.list_all()
+                           if row.get("job_id") == job_id]
+    except Exception:  # noqa: BLE001 - page must render even if the queue is locked
+        own_assignments = []
+    active_own = [row for row in own_assignments
+                  if row["status"] in (assignments.PENDING, assignments.RUNNING)]
+    job_assignment = (max(active_own or own_assignments, key=lambda row: row["id"])
+                      if (active_own or own_assignments) else None)
+    deck_name = (job.get("requested_deck_name")
+                 or approvals.deck_name_for(job, trunk)
+                 or (f"Deck #{job['switch_deck_id']}"
+                     if job.get("switch_deck_id") is not None else "—"))
     return {
         "job": job, "files": files, "action_kind": action_kind,
         "deletable": action_kind in ("delete", "discard"),
-        "errors": [],
+        "errors": [], "trunk": trunk, "deck_name": deck_name,
+        "job_assignment": job_assignment,
     }
 
 
