@@ -1795,3 +1795,28 @@ input[type="submit"].danger-solid:hover {
   .compact-field { flex: 1 1 80px; }
   .diff-toolbar .compact-field input { width: 100%; }
 }
+
+
+/* --- compact Country Code / NPA / NXX prefix group ----------------------- */
+
+table.data th.prefix-cc, table.data td.prefix-cc {
+  width: 1%;
+  padding-left: 12px;
+  padding-right: 3px;
+  white-space: nowrap;
+}
+table.data th.prefix-npa, table.data td.prefix-npa {
+  width: 1%;
+  padding-left: 3px;
+  padding-right: 3px;
+  white-space: nowrap;
+}
+table.data th.prefix-nxx, table.data td.prefix-nxx {
+  width: 1%;
+  padding-left: 3px;
+  padding-right: 9px;
+  white-space: nowrap;
+  border-right: 1px solid var(--border);
+}
+.finding-rows-wrap table.data th.prefix-cc,
+.finding-rows-wrap table.data td.prefix-cc { padding-left: 10px; }

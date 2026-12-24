@@ -73,7 +73,8 @@
   Validation Findings cards show first 30 affected rows with an expandable full table and deck
   coverage metrics; Rate Comparison uses Current/New terminology, drops noisy `Terms changed`
   in favor of **No Rate Change**, shows signed **% Change**, and supports NPA, NXX and full
-  prefix search in Review and Preview (backend keys `npa`/`nxx` on diff rows).
+  prefix search in Review and Preview (backend keys `npa`/`nxx` on diff rows); prefix columns
+  are visually compact and grouped so `Country Code NPA NXX` reads like one full prefix.
 - **One-command deployment:** `deploy.sh --pull` now ignores untracked files, pulls as the repo
   owner, backs up SQLite, installs dependencies only when lock files changed, applies migrations
   as the service user, restarts and health-checks, rolls back code on failure, and adds a

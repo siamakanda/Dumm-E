@@ -670,6 +670,8 @@ def test_preview_filters_by_npa_nxx_and_full_prefix(client, tmp_path):
 
     page = client.get(f"/jobs/{job_id}/preview").text
     assert "Country Code" in page and ">NPA<" in page and ">NXX<" in page
+    assert 'class="prefix-cc"' in page and 'class="prefix-npa"' in page
+    assert 'class="prefix-nxx"' in page
     assert ">201<" in page and ">299<" in page
 
     by_npa = client.get(f"/jobs/{job_id}/preview?npa=201").text
