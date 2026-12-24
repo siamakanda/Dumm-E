@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 import config
+import prefixes
 from mapper import TEMPLATE_COLUMNS
 
 RATE_COLUMNS = ("inter_rate", "intra_rate", "indeterminate_rate")
@@ -130,11 +131,18 @@ def _check_prefixes(df: pd.DataFrame, issues: list[Issue]) -> None:
     if unusual_length:
         # Name the scale and show real values. "not 7 digits" alone left the human to guess
         # whether one row or ten thousand were wrong, and which shapes they were.
-        examples = ", ".join(str(value) for value in pd.unique(prefix[unusual])[:3])
+        examples = ", ".join(
+            "-".join(part for part in (
+                prefixes.split_prefix(value)["country_code"],
+                prefixes.split_prefix(value)["npa"],
+                prefixes.split_prefix(value)["nxx"]) if part)
+            for value in pd.unique(prefix[unusual])[:3])
         issues.append(Issue(
             "warn", "prefix_length",
-            f"{len(unusual_length):,} of {len(prefix):,} prefixes are not 7-digit NPANXX "
-            f"(e.g. {examples}) - these upload as-is, so confirm the switch accepts them",
+            f"{len(unusual_length):,} of {len(prefix):,} prefixes do not match "
+            f"Country Code + NPA (3 digits) + NXX (3 digits) after country-code "
+            f"normalization (e.g. {examples}) - these upload as-is, so confirm the switch "
+            f"accepts them",
             unusual_length))
 
     duplicates = prefix.duplicated(keep=False)

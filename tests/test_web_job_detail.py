@@ -110,7 +110,10 @@ def test_understood_shows_extracted_fields_with_provenance(client, tmp_path):
 
     assert page.status_code == 200
     assert "What I Understood" not in page.text
-    assert "Rate Deck Information" in page.text and "Single input form" in page.text
+    assert "Rate Deck Information" in page.text and "Upload Utility" in page.text
+    assert "Single input form" not in page.text
+    assert "Step 1" not in page.text
+    assert "Merge setting" not in page.text and "Merge files" not in page.text
     assert "BTCL Test Carrier" in page.text
     assert "BTCL TNT TRUNK" in page.text
     assert "2027-01-01" in page.text
@@ -233,15 +236,15 @@ def test_ready_job_with_pending_diff_polls_and_shows_progress(client, tmp_path):
 
     job_page = client.get(f"/jobs/{job_id}").text
     assert "Approval is not available yet" in job_page
-    assert "Rate diff is still computing" in job_page
+    assert "Rate comparison is still computing" in job_page
     review = client.get(f"/jobs/{job_id}/review").text
-    assert "Rate diff is still computing" in review
+    assert "Rate comparison is still computing" in review
     assert 'name="deck_type"' not in review
     assert client.get(f"/jobs/{job_id}/diff").status_code == 303
 
     working = client.get(f"/jobs/{job_id}/partial/status")
     assert working.status_code == 200
-    assert "Rate diff computing" in working.text
+    assert "Rate Comparison in progress" in working.text
     assert 'hx-trigger="every 5s [canPoll()]"' in working.text
 
     jobs.save_diff(job_id, {
@@ -270,8 +273,8 @@ def test_ready_job_polling_recovers_when_diff_was_not_yet_started(client, tmp_pa
     _login(client)
 
     page = client.get(f"/jobs/{job_id}/review").text
-    assert "Rate diff is still computing" in page
-    assert "Rate diff against the active deck is unavailable" not in page
+    assert "Rate comparison is still computing" in page
+    assert "Rate comparison against the current deck is unavailable" not in page
     assert "diff_pending=1" in page
 
     jobs.save_diff(job_id, {
@@ -303,6 +306,12 @@ def test_non_editable_job_hides_understood_and_mapping_forms(client):
     page = client.get(f"/jobs/{job_id}/upload").text
     assert "Fields are locked" in page
     assert f'action="/jobs/{job_id}/upload"' not in page
+    assert 'class="task-two-col"' not in page
+    assert 'class="task-side-col"' not in page
+    assert 'id="discard-task"' not in page
+    assert "Upload Utility" in page and "read-only" in page
+    assert "Back to Activate" in page and f'href="/jobs/{job_id}/activate"' in page
+    assert f'href="/jobs/{job_id}/delete">Discard Task</a>' in page
 
     mapping = client.get(f"/jobs/{job_id}/mapping").text
     assert "Mapping is locked" in mapping
@@ -390,10 +399,11 @@ def test_breadcrumb_lists_every_workflow_step_with_always_visible_pages(client, 
         assert label in review
     assert ">Full diff<" not in review
     assert ">Mapping<" not in review  # normal known-layout tasks hide the mapping editor
-    css = (config.ROOT / "webapp/static/app.css").read_text(encoding="utf-8")
+    css_dir = config.ROOT / "webapp/static/css"
+    css = "\n".join(path.read_text(encoding="utf-8") for path in sorted(css_dir.glob("*.css")))
     assert ".breadcrumb ol" in css and "flex-direction: row" in css
     assert "flex-wrap: nowrap" in css and "white-space: nowrap" in css
-    assert "/static/app.css?v=" in html and "/static/app.js?v=" in html
+    assert "/static/css/base.css?v=" in html and "/static/app.js?v=" in html
 
 
 def test_ready_job_page_order_collapses_edit_form_and_puts_facts_last(client, tmp_path):
@@ -557,13 +567,63 @@ def test_preview_shows_summary_findings_and_rows(client, tmp_path):
     assert page.status_code == 200
     assert "Conversion preview" in page.text
     assert "duplicate_prefix" in page.text
-    assert "rows 0, 1" in page.text
-    assert "Show rows" in page.text
+    assert "2 Rows Affected" in page.text
+    assert "Affected Rows" not in page.text
+    assert "Show All" not in page.text
+    assert "Jump to row 1" in page.text
+    assert "View in Review" in page.text
+    assert f'href="/jobs/{job_id}/review#finding-' in page.text
+    assert "First affected rows:" in page.text
     assert f"/jobs/{job_id}/preview?file_id=" in page.text and "row=0" in page.text
     assert "Rows per page" in page.text and "30 rows" in page.text
     assert "Showing rows 1&ndash;" in page.text
+    assert '<td class="mono preview-row-number">1</td>' in page.text
+    assert '<td class="mono preview-row-number">2</td>' in page.text
     assert "1201200" in page.text
     assert "0.001" in page.text
+    converted = _converted_file(job_id)
+    assert "Download CSV" in page.text
+    assert f'href="/jobs/{job_id}/files/{converted["id"]}"' in page.text
+
+
+def test_preview_empty_filter_message_offers_clear_filters(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/preview?q=9999999&npa=999&nxx=999")
+
+    assert page.status_code == 200
+    html = page.text
+    assert "No rows match these filters" in html
+    assert "This converted file contains headers but no data rows" not in html
+    assert "0 rows matching filters" in html
+    assert "Clear Filters" in html
+    assert "clear filters</a>" in html
+
+
+def test_preview_finding_link_preserves_page_size_and_numbers_rows(client, tmp_path):
+    job_id = _make_job(tmp_path, DUP_CSV, "dup.csv")
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/preview?file_id="
+                      f"{_converted_file(job_id)['id']}&page_size=50")
+
+    assert page.status_code == 200
+    html = page.text
+    assert "row=0&amp;page_size=50#preview-row-0" in html
+    assert "page_size=50" in html and "50 rows" in html
+    assert '<option value="50" selected' in html
+
+
+def test_preview_formats_large_row_counts(client, tmp_path):
+    job_id = _make_job(tmp_path, DUP_CSV, "dup.csv")
+    jobs.update_job_fields(job_id, converted_row_count=234258)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/preview")
+
+    assert "234,258" in page.text
+    assert ">234258<" not in page.text
 
 
 def test_preview_preserves_decimal_text(client, tmp_path):
@@ -593,6 +653,11 @@ def test_preview_paginates_30_by_default(client, tmp_path):
     assert "1002030" in second.text
     assert "page_size=30" in first.text
     assert '<option value="30" selected' in first.text
+    assert "page=5#preview-rows" in first.text
+    assert "page=2#preview-rows" in first.text
+    assert "&larr;" not in first.text
+    assert 'id="preview-page-input"' in first.text
+    assert 'max="5"' in first.text
 
 
 def test_preview_page_size_selector_caps_at_100(client, tmp_path):
@@ -625,11 +690,13 @@ def test_preview_row_jump_opens_page_and_highlights_row(client, tmp_path):
     job_id = _make_job(tmp_path, "\n".join(lines) + "\n", "many.csv")
     _login(client)
 
-    page = client.get(f"/jobs/{job_id}/preview?row=35")
+    page = client.get(f"/jobs/{job_id}/preview?row=35&page_size=50")
 
     assert page.status_code == 200
-    assert "Page 2 of 5" in page.text
-    assert 'id="preview-row-35" class="preview-target-row"' in page.text
+    assert "Page 1 of 3" in page.text
+    assert 'id="preview-row-35" class="preview-target-row" aria-current="true"' in page.text
+    assert '<td class="mono preview-row-number">36</td>' in page.text
+    assert "Highlighted row 36 of 150" in page.text
     assert "1002035" in page.text
 
 
@@ -656,6 +723,30 @@ def test_preview_file_selector_for_multiple_converted_files(client, tmp_path):
 
     scoped = client.get(f"/jobs/{job_id}/preview?file_id={second_id}")
     assert "1201300" in scoped.text
+
+
+def test_preview_filters_by_npa_nxx_and_full_prefix(client, tmp_path):
+    csv_text = (
+        "Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date\n"
+        "1201200,0.001,0.001,12,6,2027-01-01\n"
+        "1201299,0.002,0.002,12,6,2027-01-01\n"
+        "1301200,0.003,0.003,12,6,2027-01-01\n"
+    )
+    job_id = _make_job(tmp_path, csv_text, "split.csv")
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/preview").text
+    assert "Country Code" in page and ">NPA<" in page and ">NXX<" in page
+    assert 'class="prefix-cc"' in page and 'class="prefix-npa"' in page
+    assert 'class="prefix-nxx"' in page
+    assert ">201<" in page and ">299<" in page
+
+    by_npa = client.get(f"/jobs/{job_id}/preview?npa=201").text
+    assert 'title="1201200"' in by_npa and 'title="1301200"' not in by_npa
+    by_nxx = client.get(f"/jobs/{job_id}/preview?nxx=299").text
+    assert 'title="1201299"' in by_nxx and 'title="1201200"' not in by_nxx
+    by_full = client.get(f"/jobs/{job_id}/preview?q=1301200").text
+    assert 'title="1301200"' in by_full and 'title="1201200"' not in by_full
 
 
 def test_preview_before_conversion_says_so(client, tmp_path):

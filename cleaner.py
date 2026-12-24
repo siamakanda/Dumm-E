@@ -111,7 +111,7 @@ def _guess_delimiter(text: str) -> str:
     for candidate in (",", ";", "\t"):
         try:
             reader = csv.reader(io.StringIO(text), delimiter=candidate)
-            rows = [row for _, row in zip(range(20), reader) if row]
+            rows = [row for _, row in zip(range(20), reader, strict=False) if row]
         except csv.Error:
             continue
         if not rows or any(len(row) < 2 for row in rows):

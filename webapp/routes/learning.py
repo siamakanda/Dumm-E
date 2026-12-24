@@ -8,13 +8,9 @@ import admin_audit
 import db
 import directory
 import learning
-from webapp.deps import csrf_protect, render
+from webapp.deps import actor, csrf_protect, render
 
 router = APIRouter()
-
-
-def _actor(request: Request) -> str:
-    return request.session.get("user") or "operator"
 
 
 def _safe_next(value, default: str = "/learning") -> str:
@@ -53,7 +49,7 @@ def toggle_profile(request: Request, profile_id: int,
     if not learning.set_profile_active(profile_id):
         raise HTTPException(status_code=404, detail="Profile not found")
     profile = learning.get_profile(profile_id) or {}
-    admin_audit.emit("learning_profile_toggled", actor=_actor(request),
+    admin_audit.emit("learning_profile_toggled", actor=actor(request),
                      target_type="header_profile", target_id=profile_id,
                      active=bool(profile.get("active")))
     return RedirectResponse(_safe_next(next), status_code=303)
@@ -66,7 +62,7 @@ def toggle_alias(request: Request, alias_id: int,
     if not learning.set_alias_active(alias_id):
         raise HTTPException(status_code=404, detail="Alias not found")
     row = learning.get_alias(alias_id) or {}
-    admin_audit.emit("learning_alias_toggled", actor=_actor(request),
+    admin_audit.emit("learning_alias_toggled", actor=actor(request),
                      target_type="trunk_alias", target_id=alias_id,
                      active=bool(row.get("active")))
     return RedirectResponse(_safe_next(next), status_code=303)
@@ -79,7 +75,7 @@ def toggle_global_alias(request: Request, alias_id: int,
     if not learning.set_global_alias_active(alias_id):
         raise HTTPException(status_code=404, detail="Global alias not found")
     row = learning.get_global_alias(alias_id) or {}
-    admin_audit.emit("learning_global_alias_toggled", actor=_actor(request),
+    admin_audit.emit("learning_global_alias_toggled", actor=actor(request),
                      target_type="global_column_alias", target_id=alias_id,
                      active=bool(row.get("active")), target=row.get("target"))
     return RedirectResponse(_safe_next(next), status_code=303)
@@ -89,7 +85,7 @@ def toggle_global_alias(request: Request, alias_id: int,
              dependencies=[Depends(csrf_protect)])
 def keep_global_alias(request: Request, alias_id: int,
                       next: str = Form("")) -> RedirectResponse:
-    user = _actor(request)
+    user = actor(request)
     if not learning.mark_global_alias_reviewed(alias_id, actor=user):
         raise HTTPException(status_code=404, detail="Global alias not found")
     admin_audit.emit("learning_global_alias_kept", actor=user,
@@ -101,7 +97,7 @@ def keep_global_alias(request: Request, alias_id: int,
              dependencies=[Depends(csrf_protect)])
 def keep_profile(request: Request, profile_id: int,
                  next: str = Form("")) -> RedirectResponse:
-    user = _actor(request)
+    user = actor(request)
     if not learning.mark_profile_reviewed(profile_id, actor=user):
         raise HTTPException(status_code=404, detail="Profile not found")
     admin_audit.emit("learning_profile_kept", actor=user,
@@ -113,7 +109,7 @@ def keep_profile(request: Request, profile_id: int,
              dependencies=[Depends(csrf_protect)])
 def keep_alias(request: Request, alias_id: int,
                next: str = Form("")) -> RedirectResponse:
-    user = _actor(request)
+    user = actor(request)
     if not learning.mark_alias_reviewed(alias_id, actor=user):
         raise HTTPException(status_code=404, detail="Alias not found")
     admin_audit.emit("learning_alias_kept", actor=user, target_type="trunk_alias",

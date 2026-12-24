@@ -46,10 +46,10 @@ def checklist(job: dict, findings: list[dict], diff_summary: dict | None, *,
             and bool(job.get("converted_row_count")))
         if state in ("queued", "running") or pending_new_diff:
             blockers.append(
-                "Rate diff is still computing - approval will unlock when it finishes.")
+                "Rate comparison is still computing - approval will unlock when it finishes.")
         else:
             blockers.append(
-                "Rate diff against the active deck is unavailable - approval is blocked.")
+                "Rate comparison against the current deck is unavailable - approval is blocked.")
     if not job.get("billing_cycle_confirmed"):
         blockers.append("Confirm the billing cycle on the Understood tab.")
     if trunk is None:

@@ -39,7 +39,8 @@ ruff check .
 `requirements.txt` contains direct runtime packages with exact pins for the supported Python
 versions. `requirements.lock` is the fully pinned production dependency closure for Python 3.14;
 refresh it whenever `requirements.txt` or the production Python version changes.
-`requirements-dev.txt` adds pytest, ruff and httpx for the offline test suite. The suite never
+`requirements-dev.txt` adds pytest, pytest-xdist, pytest-cov, ruff, mypy and httpx2 for the
+offline test suite. The suite never
 contacts the live portal; `tests/conftest.py` redirects persistent paths to a temporary directory.
 Dependabot checks pip and GitHub Actions updates weekly/monthly.
 
@@ -91,10 +92,10 @@ Normal workflow:
 
 1. **Upload a Deck** — choose trunk, optional billing cycle and effective date; upload starts
    processing once. Later input edits require explicit Reprocess.
-2. **Review Deck** (`/jobs/{id}/review`) — validation findings, inline rate diff with filters and
-   pagination, warnings and **Approve & Publish**. Reference tabs are Rate Chart (uploaded deck
-   vs active-deck comparison when the diff is available), Preview, mapping (only when needed),
-   Files and History.
+2. **Review Deck** (`/jobs/{id}/review`) — validation findings, inline Rate Comparison with filters and
+   pagination, warnings and **Approve & Start Publishing**. Reference tabs are Rate Chart (uploaded deck
+   vs active-deck comparison when the diff is available, with combined band-count bars and cumulative coverage lines),
+   Preview, mapping (only when needed), Files and History.
 3. **Activate** (`/jobs/{id}/activate`) — publishing progress and verification after approval,
    Retry publish on failure, then **Activate now** or schedule a UTC date/time. Also shows the
    current schedule with change/cancel, live deck and rollback, or reschedule after an activation
@@ -124,7 +125,9 @@ prefix,destination,inter_rate,intra_rate,indeterminate_rate,connect_fee,init_dur
 Validation errors block upload: header mismatch, missing columns, empty deck, bad/duplicate prefix,
 bad/empty/non-numeric rate, invalid init/increment, connect fee or grace time, formula injection,
 and unparseable effective date. Warnings (non-NANPA-looking prefix, missing/partial/past date,
-high rate, Full-vs-Delta) are shown and must be acknowledged interactively.
+high rate, low deck coverage) are shown and must be acknowledged interactively before approval;
+approving always publishes the deck as a full replacement and queues creation, upload and
+verification on the switch. Activation is chosen on the Activate step.
 
 ## CLI
 
@@ -172,8 +175,22 @@ systemctl --user status dumm-e-worker.service
 
 `deploy/` contains hardened system units for the production VPS (`dumm-e-web.service`,
 `dumm-e-worker.service`, `dumm-e-backup.service` + timer) plus nginx and logrotate configuration.
-`./deploy.sh` restarts the services, waits for `/healthz` and runs `--status`;
-`./deploy.sh --install-units` renders the units and enables them as root.
+
+Production routine update (single command):
+
+```bash
+sudo /opt/dumm-e/deploy.sh --pull
+```
+
+It ignores untracked files, requires tracked files to be clean, pulls `main` as the service user,
+backs up the SQLite database, installs `requirements.lock` only when requirements changed, applies
+migrations as the service user, restarts both services, waits for `/healthz`, runs `--status`,
+and reverts the code revision and restarts the previous release if deployment fails. The
+pre-deploy database backup is kept for manual restore.
+
+Other modes: `./deploy.sh` deploys the current checkout, `./deploy.sh --status` prints a read-only
+production health report, `--test` runs the test suite before restarting, `--no-restart` skips the
+backup/migration/restart phase, and `--install-units` renders the units and enables them as root.
 
 Worker health has two layers:
 
@@ -259,20 +276,28 @@ See [docs/portal-api.md](docs/portal-api.md) for portal contract notes and
 ## Tests
 
 ```bash
-python -m pytest -q
-ruff check .
+python -m pytest -q -n auto
+python -m ruff check .
+python -m mypy
+python scripts/check_lock.py
 ```
 
-The suite is offline: portal access is mocked, runtime paths are redirected to `tmp_path`, and
-tests cover conversion, validation, rate diffs, job workflow, publish/activation/rollback, portal
-contract health, notifications, backups, retention, multi-user auth/roles, security and UI routes.
+Add `--cov --cov-report=term` to pytest for a coverage report.
+
+`pytest-xdist` is in `requirements-dev.txt`; `-n auto` runs the suite across local CPUs
+(omit it for a single-process run). The suite is offline: portal access is mocked, runtime paths
+are redirected to `tmp_path`, and tests cover conversion, validation, rate diffs, job workflow,
+publish/activation/rollback, portal contract health, notifications, backups, retention,
+multi-user auth/roles, security and UI routes.
 
 ## Repository layout
 
 ```
 dumm_e.py, *.py      CLI, conversion, worker, persistence and web support modules
+cli_*.py             CLI maintenance commands, status checks and interactive control panel
+jsonl_log.py         shared structured JSONL log rotation, locking and reading
 webapp/              FastAPI routes, auth/security, Jinja templates, vendored HTMX/CSS/JS
-migrations/          numbered SQL migrations (001–014)
+migrations/          numbered SQL migrations (001–016)
 deploy/              hardened systemd units, nginx and logrotate examples
 docs/                screenshots and portal API notes
 tests/               offline pytest suite and carrier fixtures

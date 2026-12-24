@@ -11,7 +11,7 @@ import config
 import dumm_e
 from webapp import security
 from webapp.app import create_app
-from webapp.routes.auth import _client_ip
+from webapp.net import client_ip
 
 
 def test_password_hash_roundtrip_and_rejection():
@@ -100,19 +100,19 @@ def test_client_ip_prefers_real_ip_over_spoofable_forwarded_for():
         "X-Forwarded-For": "1.2.3.4, 203.0.113.9",
     })
 
-    assert _client_ip(request) == "203.0.113.9"
+    assert client_ip(request) == "203.0.113.9"
 
 
 def test_client_ip_uses_the_rightmost_forwarded_entry_not_the_client_supplied_one():
     request = _FakeRequest({"X-Forwarded-For": "1.2.3.4, 203.0.113.9"})
 
-    assert _client_ip(request) == "203.0.113.9"
+    assert client_ip(request) == "203.0.113.9"
 
 
 def test_client_ip_falls_back_to_the_socket_peer_for_missing_or_garbage_headers():
-    assert _client_ip(_FakeRequest({})) == "testclient"
-    assert _client_ip(_FakeRequest({"X-Forwarded-For": "not-an-ip, 203.0.113.9"})) == "203.0.113.9"
-    assert _client_ip(_FakeRequest({"X-Real-IP": "boom",
+    assert client_ip(_FakeRequest({})) == "testclient"
+    assert client_ip(_FakeRequest({"X-Forwarded-For": "not-an-ip, 203.0.113.9"})) == "203.0.113.9"
+    assert client_ip(_FakeRequest({"X-Real-IP": "boom",
                                     "X-Forwarded-For": "garbage"})) == "testclient"
 
 

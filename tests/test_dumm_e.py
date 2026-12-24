@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
 import config
+import cli_panel
 import dumm_e
 import assignments
 import state
@@ -621,7 +622,7 @@ def test_menu_removes_the_worker(monkeypatch):
 
 def test_menu_tests_the_worker(monkeypatch):
     called = []
-    monkeypatch.setattr(dumm_e, "_test_worker", lambda: called.append(True) or 0)
+    monkeypatch.setattr(cli_panel, "_test_worker", lambda: called.append(True) or 0)
 
     assert dumm_e._menu(MenuAsk(["Worker Settings", "Test Worker", "Quit"])) == 0
     assert called == [True]
@@ -692,7 +693,7 @@ def test_trunk_status_flags_a_deck_that_was_deleted(monkeypatch, capsys):
         def list_decks(self):
             return [{"deck_id": 240, "name": "BTCL TNT 12/10/2026", "status": "enabled"}]
 
-    monkeypatch.setattr(dumm_e, "Portal", lambda: _Portal())
+    monkeypatch.setattr(cli_panel, "Portal", lambda: _Portal())
 
     dumm_e._trunk_status()
 
@@ -718,7 +719,7 @@ def test_trunk_status_marks_a_disabled_deck(monkeypatch, capsys):
         def list_decks(self):
             return [{"deck_id": 5, "name": "D", "status": "disabled"}]
 
-    monkeypatch.setattr(dumm_e, "Portal", lambda: _Portal())
+    monkeypatch.setattr(cli_panel, "Portal", lambda: _Portal())
 
     dumm_e._trunk_status()
 
@@ -739,7 +740,7 @@ def test_trunk_status_says_when_there_are_no_trunks(monkeypatch, capsys):
         def list_decks(self):
             return []
 
-    monkeypatch.setattr(dumm_e, "Portal", lambda: _Portal())
+    monkeypatch.setattr(cli_panel, "Portal", lambda: _Portal())
 
     dumm_e._trunk_status()
 
@@ -753,7 +754,7 @@ def test_menu_notes_line_up_with_every_menu_row(monkeypatch):
     aligned = [notes.get(action[0], "") for _, action in dumm_e.MENU]
 
     assert len(aligned) == len(dumm_e.MENU)
-    by_label = dict(zip((label for label, _ in dumm_e.MENU), aligned))
+    by_label = dict(zip((label for label, _ in dumm_e.MENU), aligned, strict=True))
     assert by_label["Convert & Upload Ratedeck"] == "Inbox: 1 file(s)"
     assert by_label["Scheduled Assignments"] == "2 Pending"
     assert by_label["Worker Settings"] == "W"
@@ -764,7 +765,7 @@ def test_menu_notes_line_up_with_every_menu_row(monkeypatch):
 
 def test_menu_panel_renders_every_row_without_crashing(monkeypatch):
     """The real crash: 9 menu rows but only 8 notes raised IndexError mid-panel."""
-    monkeypatch.setattr(dumm_e, "_gather_state", lambda: {
+    monkeypatch.setattr(cli_panel, "_gather_state", lambda: {
         "files": 1, "pending": 0, "decks": 14, "worker_text": "", "last_trunk": None})
 
     assert dumm_e._menu(MenuAsk(["Quit"])) == 0
@@ -772,7 +773,7 @@ def test_menu_panel_renders_every_row_without_crashing(monkeypatch):
 
 def test_short_notes_list_does_not_crash_the_selector():
     """Belt and braces: a caller passing too few notes must degrade, not raise."""
-    chosen = dumm_e.ask_choice(
+    chosen = cli_panel.ask_choice(
         _NotesAsk(notes=["only one"]),
         "Options",
         ["a", "b", "c"],
@@ -846,7 +847,7 @@ def test_menu_without_a_terminal_exits_cleanly(capsys):
 def test_run_due_now_asks_before_touching_the_switch(monkeypatch):
     assignments.schedule(deck_id=199, deck_name="D", trunk_id=10,
                          trunk_name="T", run_at="2000-01-01T00:00:00Z")
-    monkeypatch.setattr(dumm_e, "Portal",
+    monkeypatch.setattr(cli_panel, "Portal",
                         lambda: (_ for _ in ()).throw(AssertionError("no portal")))
 
     assert dumm_e._run_due_now(lambda _q: "n") == 0
@@ -856,7 +857,7 @@ def test_choose_files_dispatches_the_named_file(monkeypatch, tmp_path):
     deck = tmp_path / "rates.csv"
     deck.write_text("x", encoding="utf-8")
     seen = {}
-    monkeypatch.setattr(dumm_e, "_native_pick", lambda: (False, None))
+    monkeypatch.setattr(cli_panel, "_native_pick", lambda: (False, None))
     monkeypatch.setattr(dumm_e, "_dispatch",
                         lambda args, _ask: seen.update(files=args.files) or 0)
 
@@ -868,7 +869,7 @@ def test_choose_files_uses_a_native_picker_when_available(monkeypatch, tmp_path)
     deck = tmp_path / "rates.csv"
     deck.write_text("x", encoding="utf-8")
     seen = {}
-    monkeypatch.setattr(dumm_e, "_native_pick", lambda: (True, deck))
+    monkeypatch.setattr(cli_panel, "_native_pick", lambda: (True, deck))
     monkeypatch.setattr(dumm_e, "_dispatch",
                         lambda args, _ask: seen.update(files=args.files) or 0)
 
@@ -880,7 +881,7 @@ def test_choose_files_uses_a_native_picker_when_available(monkeypatch, tmp_path)
 
 
 def test_choose_files_cancel_in_the_native_picker_does_nothing(monkeypatch):
-    monkeypatch.setattr(dumm_e, "_native_pick", lambda: (True, None))
+    monkeypatch.setattr(cli_panel, "_native_pick", lambda: (True, None))
 
     def no_ask(_question):
         raise AssertionError("cancel must not fall back to typing a path")
@@ -1644,7 +1645,7 @@ def test_export_run_log_prints_the_written_paths(capsys):
 
 def test_perform_dispatches_the_export_action(monkeypatch):
     calls = []
-    monkeypatch.setattr(dumm_e, "_export_run_log", lambda: calls.append(True))
+    monkeypatch.setattr(cli_panel, "_export_run_log", lambda: calls.append(True))
 
     assert dumm_e._perform(("assignments", "export"), lambda _q: "") is True
     assert calls == [True]
