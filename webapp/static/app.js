@@ -567,6 +567,19 @@ document.addEventListener("change", function (event) {
   }
 });
 
+// Move keyboard focus to a row highlighted from a finding link without disturbing anchor scroll.
+document.addEventListener("DOMContentLoaded", function () {
+  var target = document.querySelector("[data-preview-target='1']");
+  if (!target || typeof target.focus !== "function") {
+    return;
+  }
+  try {
+    target.focus({ preventScroll: true });
+  } catch (_err) {
+    target.focus();
+  }
+});
+
 // Show a browser-local hint next to UTC schedule timestamps (progressive enhancement).
 function applyLocalTimes(root) {
   var scope = root && root.querySelectorAll ? root : document;

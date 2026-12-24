@@ -557,13 +557,59 @@ def test_preview_shows_summary_findings_and_rows(client, tmp_path):
     assert page.status_code == 200
     assert "Conversion preview" in page.text
     assert "duplicate_prefix" in page.text
-    assert "rows 0, 1" in page.text
-    assert "Show rows" in page.text
+    assert "2 Rows Affected" in page.text
+    assert "Affected Rows" in page.text and "Country Code" in page.text
+    assert "Jump to row 1" in page.text
     assert f"/jobs/{job_id}/preview?file_id=" in page.text and "row=0" in page.text
     assert "Rows per page" in page.text and "30 rows" in page.text
     assert "Showing rows 1&ndash;" in page.text
+    assert '<td class="mono preview-row-number">1</td>' in page.text
+    assert '<td class="mono preview-row-number">2</td>' in page.text
     assert "1201200" in page.text
     assert "0.001" in page.text
+    converted = _converted_file(job_id)
+    assert "Download CSV" in page.text
+    assert f'href="/jobs/{job_id}/files/{converted["id"]}"' in page.text
+
+
+def test_preview_empty_filter_message_offers_clear_filters(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/preview?q=9999999&npa=999&nxx=999")
+
+    assert page.status_code == 200
+    html = page.text
+    assert "No rows match these filters" in html
+    assert "This converted file contains headers but no data rows" not in html
+    assert "0 rows matching filters" in html
+    assert "Clear Filters" in html
+    assert "clear filters</a>" in html
+
+
+def test_preview_finding_link_preserves_page_size_and_numbers_rows(client, tmp_path):
+    job_id = _make_job(tmp_path, DUP_CSV, "dup.csv")
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/preview?file_id="
+                      f"{_converted_file(job_id)['id']}&page_size=50")
+
+    assert page.status_code == 200
+    html = page.text
+    assert "row=0&amp;page_size=50#preview-row-0" in html
+    assert "page_size=50" in html and "50 rows" in html
+    assert '<option value="50" selected' in html
+
+
+def test_preview_formats_large_row_counts(client, tmp_path):
+    job_id = _make_job(tmp_path, DUP_CSV, "dup.csv")
+    jobs.update_job_fields(job_id, converted_row_count=234258)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/preview")
+
+    assert "234,258" in page.text
+    assert ">234258<" not in page.text
 
 
 def test_preview_preserves_decimal_text(client, tmp_path):
@@ -593,6 +639,11 @@ def test_preview_paginates_30_by_default(client, tmp_path):
     assert "1002030" in second.text
     assert "page_size=30" in first.text
     assert '<option value="30" selected' in first.text
+    assert "page=5#preview-rows" in first.text
+    assert "page=2#preview-rows" in first.text
+    assert "&larr;" not in first.text
+    assert 'id="preview-page-input"' in first.text
+    assert 'max="5"' in first.text
 
 
 def test_preview_page_size_selector_caps_at_100(client, tmp_path):
@@ -625,11 +676,13 @@ def test_preview_row_jump_opens_page_and_highlights_row(client, tmp_path):
     job_id = _make_job(tmp_path, "\n".join(lines) + "\n", "many.csv")
     _login(client)
 
-    page = client.get(f"/jobs/{job_id}/preview?row=35")
+    page = client.get(f"/jobs/{job_id}/preview?row=35&page_size=50")
 
     assert page.status_code == 200
-    assert "Page 2 of 5" in page.text
-    assert 'id="preview-row-35" class="preview-target-row"' in page.text
+    assert "Page 1 of 3" in page.text
+    assert 'id="preview-row-35" class="preview-target-row" aria-current="true"' in page.text
+    assert '<td class="mono preview-row-number">36</td>' in page.text
+    assert "Highlighted row 36 of 150" in page.text
     assert "1002035" in page.text
 
 

@@ -16,16 +16,16 @@
   </div>
   <div class="preview-stats">
     <div class="metric">
-      <span class="metric-value">{{ job.converted_row_count if job.converted_row_count is not none else "—" }}</span>
+      <span class="metric-value">{{ "{:,}".format(job.converted_row_count) if job.converted_row_count is not none else "—" }}</span>
       <span class="metric-label">Rows converted</span>
     </div>
     <div class="metric">
-      <span class="metric-value">{{ converted | length }}</span>
+      <span class="metric-value">{{ "{:,}".format(converted | length) }}</span>
       <span class="metric-label">Converted files</span>
     </div>
     <div class="metric">
       <span class="metric-value mono">{{ job.billing_cycle or "—" }}</span>
-      <span class="metric-label">Billing Cycle</span>
+      <span class="metric-label">Billing cycle</span>
     </div>
     <div class="metric">
       <span class="metric-value mono">{{ job.effective_date or "Not provided" }}</span>
@@ -41,31 +41,99 @@
       <p class="card-sub">Validation issues found while converting the deck.</p>
     </div>
     {% if findings %}
-      <span class="pill {{ 'fail' if error_findings else 'warn' }}">{{ findings | length }} finding{{ "" if findings | length == 1 else "s" }}</span>
+      <span class="pill {{ 'fail' if error_findings else 'warn' }}">{{ "{:,}".format(findings | length) }} finding{{ "" if findings | length == 1 else "s" }}</span>
     {% else %}
       <span class="pill ok">No findings</span>
     {% endif %}
   </div>
   {% if findings %}
-    <ul class="findings preview-findings">
+    <div class="finding-list">
       {% for f in findings %}
-        <li class="finding finding-{{ f.severity }} preview-finding">
-          <div class="preview-finding-main">
-            <span class="badge severity-{{ 'error' if f.severity == 'error' else 'warn' }}">{{ 'error' if f.severity == 'error' else 'warn' }}</span>
-            <div>
-              <strong>{{ f.code }}</strong>: {{ f.message }}
-              {% if f.rows %}
-                <span class="finding-refs muted">rows {{ f.rows[:10] | join(', ') }}{% if f.rows | length > 10 %}, &hellip;{% endif %}</span>
+        {% set table = finding_tables.get(f.id) %}
+        <article class="finding-card finding-{{ f.severity }}" id="finding-{{ f.id }}">
+          <div class="finding-card-head">
+            <div class="finding-card-title">
+              <span class="badge severity-{{ 'error' if f.severity == 'error' else 'warn' }}">{{ 'error' if f.severity == 'error' else 'warn' }}</span>
+              <div>
+                <strong>{{ f.code }}</strong>
+                <p>{{ f.message }}</p>
+              </div>
+            </div>
+            {% if f.rows %}
+              <div class="finding-card-meta">
+                <span class="pill {{ 'fail' if f.severity == 'error' else 'warn' }}">{{ "{:,}".format(f.rows | length) }} Row{{ "" if f.rows | length == 1 else "s" }} Affected</span>
+                {% if selected or f.file_id %}
+                  <a class="text-link"
+                     href="/jobs/{{ job.id }}/preview?file_id={{ f.file_id or selected.id }}&amp;row={{ f.rows[0] }}&amp;page_size={{ preview.page_size if preview else 30 }}#preview-row-{{ f.rows[0] }}">Jump to row {{ "{:,}".format(f.rows[0] + 1) }}</a>
+                {% endif %}
+              </div>
+            {% endif %}
+          </div>
+          {% if table %}
+            <div class="finding-rows-block">
+              <div class="finding-rows-caption">
+                Affected Rows &mdash; first {{ [30, table.rows | length] | min }} of {{ "{:,}".format(table.total) }}
+              </div>
+              <div class="table-wrap finding-rows-wrap">
+                <table class="data rate-rows-table">
+                  <caption class="sr-only">First affected rows for {{ f.code }}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">#</th>
+                      {% for column in table.columns %}
+                        {% if column == "prefix" %}{{ prefix_headers() }}{% else %}<th scope="col">{{ column }}</th>{% endif %}
+                      {% endfor %}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for row_index, row in table.rows[:30] %}
+                      <tr>
+                        <td class="mono preview-row-number">{{ row_index + 1 }}</td>
+                        {{ rate_row_cells(row, table.columns) }}
+                      </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+              {% if table.rows | length > 30 %}
+                <details class="advanced-panel finding-all-rows">
+                  <summary>Show All {{ "{:,}".format(table.rows | length) }} Affected Rows</summary>
+                  <div class="table-wrap finding-rows-wrap">
+                    <table class="data rate-rows-table">
+                      <caption class="sr-only">All affected rows for {{ f.code }}</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">#</th>
+                          {% for column in table.columns %}
+                            {% if column == "prefix" %}{{ prefix_headers() }}{% else %}<th scope="col">{{ column }}</th>{% endif %}
+                          {% endfor %}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {% for row_index, row in table.rows %}
+                          <tr>
+                            <td class="mono preview-row-number">{{ row_index + 1 }}</td>
+                            {{ rate_row_cells(row, table.columns) }}
+                          </tr>
+                        {% endfor %}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              {% endif %}
+              {% if table.truncated %}
+                <p class="muted small-note">Showing the first {{ "{:,}".format(table.rows | length) }} of {{ "{:,}".format(table.total) }} affected rows. Open Preview for the complete deck.</p>
               {% endif %}
             </div>
-          </div>
-          {% if f.rows %}
-            <a class="button-link preview-finding-link"
-               href="/jobs/{{ job.id }}/preview?file_id={{ f.file_id }}&amp;row={{ f.rows[0] }}#preview-row-{{ f.rows[0] }}">Show rows</a>
+          {% elif f.rows %}
+            <p class="muted small-note preview-finding-fallback">
+              {{ "{:,}".format(f.rows | length) }} row{{ "" if f.rows | length == 1 else "s" }} affected:
+              <span class="mono">{% for r in f.rows[:10] %}{{ r + 1 }}{% if not loop.last %}, {% endif %}{% endfor %}{% if f.rows | length > 10 %}, &hellip;{% endif %}</span>
+            </p>
           {% endif %}
-        </li>
+        </article>
       {% endfor %}
-    </ul>
+    </div>
   {% else %}
     <p class="check-line"><span aria-hidden="true">✓</span> Rate format, currency and duplicates passed.</p>
   {% endif %}
@@ -78,14 +146,19 @@
       {% if selected and preview %}
         <p class="card-sub">
           <span class="mono">{{ selected.original_name or selected.path }}</span>
-          &middot; {{ preview.total }} row{{ "" if preview.total == 1 else "s" }}
+          &middot; {{ "{:,}".format(preview.total) }} row{{ "" if preview.total == 1 else "s" }}{% if preview_filtered %} matching filters{% endif %}
         </p>
       {% else %}
         <p class="card-sub">Inspect converted deck rows page by page.</p>
       {% endif %}
     </div>
     {% if preview %}
-      <span class="pill">{{ preview.total }} row{{ "" if preview.total == 1 else "s" }}</span>
+      <div class="preview-card-actions">
+        {% if selected %}
+          <a class="button secondary compact" href="/jobs/{{ job.id }}/files/{{ selected.id }}">Download CSV</a>
+        {% endif %}
+        <span class="pill">{{ "{:,}".format(preview.total) }} row{{ "" if preview.total == 1 else "s" }}</span>
+      </div>
     {% endif %}
   </div>
 
@@ -126,9 +199,13 @@
       </label>
       <button type="submit" class="button secondary compact">Apply</button>
       {% if preview_q or preview_npa or preview_nxx %}
-        <a class="text-link" href="/jobs/{{ job.id }}/preview{% if converted | length > 1 and selected %}?file_id={{ selected.id }}{% endif %}">Clear Filters</a>
+        <a class="text-link" href="/jobs/{{ job.id }}/preview{% if selected %}?file_id={{ selected.id }}&amp;page_size={{ preview.page_size }}{% endif %}">Clear Filters</a>
       {% endif %}
     </form>
+
+    {% if target_visible %}
+      <p class="preview-jump-note" role="status">Highlighted row {{ "{:,}".format(target_row + 1) }} of {{ "{:,}".format(preview.total) }}.</p>
+    {% endif %}
 
     <div class="table-wrap preview-table-wrap">
       <table class="data preview">
@@ -144,16 +221,21 @@
         <tbody>
           {% for row in preview.rows %}
             {% set row_index = preview.start + loop.index0 %}
-            <tr id="preview-row-{{ row_index }}"{% if target_row is not none and target_row == row_index %} class="preview-target-row"{% endif %}>
-              <td class="mono preview-row-number">{{ row_index }}</td>
+            <tr id="preview-row-{{ row_index }}"{% if target_row is not none and target_row == row_index %} class="preview-target-row" aria-current="true" tabindex="-1" data-preview-target="1"{% endif %}>
+              <td class="mono preview-row-number">{{ row_index + 1 }}</td>
               {{ rate_row_cells(row, preview.columns) }}
             </tr>
           {% else %}
             <tr>
               <td colspan="{{ preview.columns | length + 3 }}" class="empty-cell">
                 <div class="empty-state">
-                  <strong>No converted rows</strong>
-                  <span class="muted">This converted file contains headers but no data rows.</span>
+                  {% if preview_filtered %}
+                    <strong>No rows match these filters</strong>
+                    <span class="muted">Try another prefix, NPA or NXX, or <a href="/jobs/{{ job.id }}/preview{% if selected %}?file_id={{ selected.id }}&amp;page_size={{ preview.page_size }}{% endif %}">clear filters</a>.</span>
+                  {% else %}
+                    <strong>No converted rows</strong>
+                    <span class="muted">This converted file contains headers but no data rows.</span>
+                  {% endif %}
                 </div>
               </td>
             </tr>
@@ -163,25 +245,42 @@
       <div class="table-footer preview-footer">
         <span class="table-count">
           {% if preview.rows %}
-            Showing rows {{ preview.start + 1 }}&ndash;{{ preview.start + preview.rows | length }} of {{ preview.total }}
-            &middot; Page {{ preview.page }} of {{ preview.pages }}
+            Showing rows {{ "{:,}".format(preview.start + 1) }}&ndash;{{ "{:,}".format(preview.start + preview.rows | length) }} of {{ "{:,}".format(preview.total) }}{% if preview_filtered %} matching rows{% endif %}
           {% else %}
-            0 rows &middot; Page {{ preview.page }} of {{ preview.pages }}
+            0 rows{% if preview_filtered %} matching filters{% endif %}
           {% endif %}
         </span>
-        <nav class="pager" aria-label="Preview pagination">
-          {% if preview.page > 1 %}
-            <a class="button-link" href="/jobs/{{ job.id }}/preview?file_id={{ selected.id }}&amp;page_size={{ preview.page_size }}{% if preview_q %}&amp;q={{ preview_q | urlencode }}{% endif %}{% if preview_npa %}&amp;npa={{ preview_npa }}{% endif %}{% if preview_nxx %}&amp;nxx={{ preview_nxx }}{% endif %}&amp;page={{ preview.page - 1 }}">Previous</a>
-          {% else %}
-            <span class="button-link is-disabled" aria-disabled="true">Previous</span>
+        <div class="preview-footer-actions">
+          <nav class="pager" aria-label="Preview pagination">
+            {% if preview.page > 1 %}
+              <a class="button-link" href="/jobs/{{ job.id }}/preview?file_id={{ selected.id }}&amp;page_size={{ preview.page_size }}{% if preview_q %}&amp;q={{ preview_q | urlencode }}{% endif %}{% if preview_npa %}&amp;npa={{ preview_npa }}{% endif %}{% if preview_nxx %}&amp;nxx={{ preview_nxx }}{% endif %}&amp;page=1#preview-rows">First</a>
+              <a class="button-link" href="/jobs/{{ job.id }}/preview?file_id={{ selected.id }}&amp;page_size={{ preview.page_size }}{% if preview_q %}&amp;q={{ preview_q | urlencode }}{% endif %}{% if preview_npa %}&amp;npa={{ preview_npa }}{% endif %}{% if preview_nxx %}&amp;nxx={{ preview_nxx }}{% endif %}&amp;page={{ preview.page - 1 }}#preview-rows">Previous</a>
+            {% else %}
+              <span class="button-link is-disabled" aria-disabled="true">First</span>
+              <span class="button-link is-disabled" aria-disabled="true">Previous</span>
+            {% endif %}
+            <span class="page-pill" aria-current="page">Page {{ "{:,}".format(preview.page) }} of {{ "{:,}".format(preview.pages) }}</span>
+            {% if preview.page < preview.pages %}
+              <a class="button-link" href="/jobs/{{ job.id }}/preview?file_id={{ selected.id }}&amp;page_size={{ preview.page_size }}{% if preview_q %}&amp;q={{ preview_q | urlencode }}{% endif %}{% if preview_npa %}&amp;npa={{ preview_npa }}{% endif %}{% if preview_nxx %}&amp;nxx={{ preview_nxx }}{% endif %}&amp;page={{ preview.page + 1 }}#preview-rows">Next</a>
+              <a class="button-link" href="/jobs/{{ job.id }}/preview?file_id={{ selected.id }}&amp;page_size={{ preview.page_size }}{% if preview_q %}&amp;q={{ preview_q | urlencode }}{% endif %}{% if preview_npa %}&amp;npa={{ preview_npa }}{% endif %}{% if preview_nxx %}&amp;nxx={{ preview_nxx }}{% endif %}&amp;page={{ preview.pages }}#preview-rows">Last</a>
+            {% else %}
+              <span class="button-link is-disabled" aria-disabled="true">Next</span>
+              <span class="button-link is-disabled" aria-disabled="true">Last</span>
+            {% endif %}
+          </nav>
+          {% if preview.pages > 1 %}
+            <form method="get" action="/jobs/{{ job.id }}/preview#preview-rows" class="preview-page-jump">
+              {% if selected %}<input type="hidden" name="file_id" value="{{ selected.id }}">{% endif %}
+              <input type="hidden" name="page_size" value="{{ preview.page_size }}">
+              {% if preview_q %}<input type="hidden" name="q" value="{{ preview_q }}">{% endif %}
+              {% if preview_npa %}<input type="hidden" name="npa" value="{{ preview_npa }}">{% endif %}
+              {% if preview_nxx %}<input type="hidden" name="nxx" value="{{ preview_nxx }}">{% endif %}
+              <label class="sr-only" for="preview-page-input">Go to page</label>
+              <input id="preview-page-input" name="page" type="number" min="1" max="{{ preview.pages }}" value="{{ preview.page }}" inputmode="numeric">
+              <button type="submit" class="button secondary compact">Go</button>
+            </form>
           {% endif %}
-          <span class="page-pill">Page {{ preview.page }} of {{ preview.pages }}</span>
-          {% if preview.page < preview.pages %}
-            <a class="button-link" href="/jobs/{{ job.id }}/preview?file_id={{ selected.id }}&amp;page_size={{ preview.page_size }}{% if preview_q %}&amp;q={{ preview_q | urlencode }}{% endif %}{% if preview_npa %}&amp;npa={{ preview_npa }}{% endif %}{% if preview_nxx %}&amp;nxx={{ preview_nxx }}{% endif %}&amp;page={{ preview.page + 1 }}">Next</a>
-          {% else %}
-            <span class="button-link is-disabled" aria-disabled="true">Next</span>
-          {% endif %}
-        </nav>
+        </div>
       </div>
     </div>
   {% elif not converted %}

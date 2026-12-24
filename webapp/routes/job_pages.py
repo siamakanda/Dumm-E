@@ -21,8 +21,8 @@ from mapper import to_template
 from webapp.deps import render
 
 from webapp.routes.job_context import (
-    _attachment_disposition, _context, _discard_command, _job_or_404,
-    _mapping_context, _parse_mapping, _render_activate_page,
+    _affected_row_tables, _attachment_disposition, _context, _discard_command,
+    _job_or_404, _mapping_context, _parse_mapping, _render_activate_page,
     _render_review, _render_rollback_page, _render_understood,
     _schedule_echo, _source_preview, _status_context,
 )
@@ -191,7 +191,7 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
     preview_q = str(request.query_params.get("q") or "").strip()
     preview_npa = "".join(ch for ch in str(request.query_params.get("npa") or "") if ch.isdigit())
     preview_nxx = "".join(ch for ch in str(request.query_params.get("nxx") or "") if ch.isdigit())
-    filtered_preview = bool(preview_q or preview_npa or preview_nxx)
+    preview_filtered = bool(preview_q or preview_npa or preview_nxx)
     page_raw = request.query_params.get("page", "1")
     page = int(page_raw) if page_raw.isdigit() and int(page_raw) > 0 else 1
     row_raw = request.query_params.get("row", "")
@@ -201,7 +201,7 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
     preview_data = None
     if selected and Path(selected["path"]).is_file():
         hint = (job.get("converted_row_count")
-                if len(converted) == 1 and not filtered_preview else None)
+                if len(converted) == 1 and not preview_filtered else None)
         preview_data = preview.read_page(selected["path"], page=page,
                                          page_size=page_size,
                                          total_hint=hint, q=preview_q,
@@ -212,13 +212,20 @@ def job_preview(request: Request, job_id: int) -> HTMLResponse:
                                              page_size=page_size,
                                              total_hint=hint, q=preview_q,
                                              npa=preview_npa, nxx=preview_nxx)
+    target_visible = False
+    if target_row is not None and preview_data:
+        start = preview_data["start"]
+        target_visible = start <= target_row < start + len(preview_data["rows"])
     context.update({
         "converted": converted, "selected": selected, "preview": preview_data,
         "page_size_options": preview.PAGE_SIZE_OPTIONS,
         "preview_q": preview_q,
         "preview_npa": preview_npa,
         "preview_nxx": preview_nxx,
+        "preview_filtered": preview_filtered,
+        "finding_tables": _affected_row_tables(context, job_id),
         "target_row": target_row,
+        "target_visible": target_visible,
         "file_names": {f["id"]: (f["original_name"] or Path(f["path"]).name)
                        for f in files},
     })

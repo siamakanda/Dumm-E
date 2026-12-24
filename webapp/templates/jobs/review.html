@@ -112,7 +112,7 @@
                         <tbody>
                           {% for row_index, row in table.rows[:30] %}
                             <tr>
-                              <td class="mono preview-row-number">{{ row_index }}</td>
+                              <td class="mono preview-row-number">{{ row_index + 1 }}</td>
                               {{ rate_row_cells(row, table.columns) }}
                             </tr>
                           {% endfor %}
@@ -136,7 +136,7 @@
                             <tbody>
                               {% for row_index, row in table.rows %}
                                 <tr>
-                                  <td class="mono preview-row-number">{{ row_index }}</td>
+                                  <td class="mono preview-row-number">{{ row_index + 1 }}</td>
                                   {{ rate_row_cells(row, table.columns) }}
                                 </tr>
                               {% endfor %}
@@ -152,8 +152,8 @@
                 {% else %}
                   <p class="muted small-note">
                     {{ f.rows | length }} row{{ "" if f.rows | length == 1 else "s" }} affected
-                    {% if f.rows | length <= 10 %}: <span class="mono">{{ f.rows | join(", ") }}</span>
-                    {% else %}&middot; first: <span class="mono">{{ f.rows[:5] | join(", ") }}</span> &hellip;{% endif %}
+                    {% if f.rows | length <= 10 %}: <span class="mono">{% for r in f.rows %}{{ r + 1 }}{% if not loop.last %}, {% endif %}{% endfor %}</span>
+                    {% else %}&middot; first: <span class="mono">{% for r in f.rows[:5] %}{{ r + 1 }}{% if not loop.last %}, {% endif %}{% endfor %}</span> &hellip;{% endif %}
                   </p>
                 {% endif %}
               {% endif %}

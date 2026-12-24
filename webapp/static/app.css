@@ -1678,15 +1678,22 @@ input[type="submit"].danger-solid:hover {
 .preview-finding-main { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .preview-finding-main .badge { flex: 0 0 auto; margin-top: 1px; }
 .preview-finding-link { flex: 0 0 auto; min-height: 28px; padding: 4px 9px; font-size: 11px; }
+.preview-card-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .preview-controls { justify-content: flex-start; align-items: flex-end; margin-bottom: 12px; }
 .preview-control { display: grid; gap: 3px; margin: 0; font-size: 10.5px; color: var(--muted); }
 .preview-control select { min-width: 150px; height: 36px; font-size: 12px; }
+.preview-jump-note { margin: -4px 0 10px; padding: 7px 10px; border-left: 3px solid var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--text); font-size: 11px; font-weight: 600; }
+.preview-finding-fallback { margin: 0; padding: 10px 14px 12px; border-top: 1px solid var(--border); }
 .preview-table-wrap { margin-bottom: 0; }
 .preview-table-wrap table.data thead th { z-index: 2; }
 .preview-row-number { color: var(--muted); text-align: right !important; width: 1%; white-space: nowrap; }
 .preview-target-row td { background: color-mix(in srgb, var(--accent-soft) 78%, transparent); }
 .preview-target-row td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.preview-target-row:focus { outline: none; }
 .preview-footer { border-radius: 0 0 var(--radius) var(--radius); }
+.preview-footer-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.preview-page-jump { display: flex; align-items: center; gap: 6px; margin: 0; }
+.preview-page-jump input { width: 72px; height: 30px; padding: 4px 8px; font-size: 11px; }
 .preview-empty { padding: 24px 12px; }
 .preview-empty p { margin: 2px 0 0; }
 .button-link.is-disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
@@ -1695,10 +1702,11 @@ input[type="submit"].danger-solid:hover {
 }
 @media (max-width: 640px) {
   .preview-stats { grid-template-columns: 1fr; }
-  .preview-finding { flex-direction: column; align-items: flex-start; }
+  .preview-card-actions { justify-content: flex-start; }
   .preview-control { width: 100%; }
   .preview-control select { width: 100%; }
   .preview-footer { align-items: flex-start; }
+  .preview-footer-actions { justify-content: flex-start; }
 }
 
 
