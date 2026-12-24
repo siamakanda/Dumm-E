@@ -343,15 +343,26 @@ def test_active_activate_page_uses_full_width_and_deck_names(client):
 
 def test_rollback_panel_renders_for_active_job(client):
     job_id = _make_job("active")
+    deck_ownership.record(203, name="BTCL TNT 01/01/2027", source="test")
     _login(client)
 
     html = client.get(f"/jobs/{job_id}/rollback").text
 
     assert 'id="rollback"' in html
-    assert "restore deck" in html and "#203" in html
+    assert "Restore Previous Deck" in html
+    assert "Current Deck" in html and "Restore To" in html
+    assert "BTCL TNT 02/02/2027" in html and "BTCL TNT 01/01/2027" in html
+    assert "#412" in html and "#203" in html
     assert "BTCL TNT TRUNK" in html
+    assert "What Will Happen" in html and "Live Change" in html
     assert 'name="reason"' in html and 'name="confirm"' in html
     assert 'placeholder="ROLLBACK"' in html
+    assert "Roll Back Reason" in html and "Type ROLLBACK To Confirm" in html
+    assert "Back To Activate" in html
+    assert "Recent Activity" in html and "Task Summary" in html
+    assert "Last Trunk Sync" in html
+    assert "View Full History" in html
+    assert 'role="dialog"' not in html
 
 
 def test_rollback_requires_reason_and_typed_confirmation(client):
@@ -368,6 +379,9 @@ def test_rollback_requires_reason_and_typed_confirmation(client):
     assert wrong_word.status_code == 400 and "Type ROLLBACK" in wrong_word.text
     assert 'value="bad rates"' in wrong_word.text
     assert 'value="rollback"' in wrong_word.text
+    assert "Rollback Not Submitted" in wrong_word.text
+    assert wrong_word.text.index("Rollback Not Submitted") < wrong_word.text.index(
+        'action="/jobs/' + str(job_id) + '/rollback"')
 
     assert commands.list_all() == []
     assert jobs.get_job(job_id)["status"] == "active"
@@ -390,12 +404,27 @@ def test_rollback_enqueues_exactly_one_command(client):
     payload = json.loads(row["payload_json"])
     assert payload == {"job_id": job_id, "reason": "wrong rates"}
     assert jobs.get_job(job_id)["status"] == "active"
-    assert "Rollback requested" in client.get(f"/jobs/{job_id}/rollback").text
+    pending = client.get(f"/jobs/{job_id}/rollback").text
+    assert "Rollback Requested" in pending and "Rollback requested" in pending
+    assert 'action="/jobs/' + str(job_id) + '/rollback"' not in pending
+    assert "View History" in pending
 
     second = client.post(f"/jobs/{job_id}/rollback", data=body)
     assert second.status_code == 409
     assert "already requested" in second.text
     assert len(commands.list_all()) == 1
+
+
+def test_rollback_unavailable_uses_friendly_status(client):
+    job_id = _make_job("uploaded")
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/rollback").text
+
+    assert 'id="rollback-unavailable"' in html
+    assert "Roll Back Unavailable" in html
+    assert "This task is <strong>Awaiting schedule</strong>" in html
+    assert "Open Activate" in html and "View History" in html
 
 
 def test_rollback_rejects_non_active_and_missing_csrf(client):

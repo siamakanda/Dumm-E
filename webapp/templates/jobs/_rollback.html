@@ -1,49 +1,83 @@
-<section class="card safety-dialog" id="rollback" role="dialog" aria-labelledby="rollback-title">
-  <div class="safety-dialog-icon" aria-hidden="true">↺</div>
-  <div class="eyebrow">Confirm live trunk change</div>
-  <h2 id="rollback-title">Restore previous deck?</h2>
-  <p>
-    This will restore deck
-    <strong>{{ ("#" ~ job.previous_deck_id) if job.previous_deck_id is not none else "none" }}</strong>
-    on trunk <strong>{{ trunk.name if trunk else job.trunk_id }}</strong>
-    and move the job to <span class="mono">rolled_back</span>. After the trunk read-back confirms
-    the restore, the worker deletes the rolled-back deck only when Dumm-E created it and no other
-    trunk (outbound or inbound) still references it; otherwise it keeps the deck and records a
-    warning.
-  </p>
-  <div class="deck-compare compact">
+<section class="card rollback-card" id="rollback" aria-labelledby="rollback-title">
+  <div class="card-head rollback-card-head">
+    <div class="rollback-title-row">
+      <span class="safety-dialog-icon" aria-hidden="true">↺</span>
+      <div>
+        <div class="eyebrow">Step 2 &middot; Activate &middot; Roll Back</div>
+        <h2 id="rollback-title">Restore Previous Deck</h2>
+        <p class="card-sub">Review this live trunk change before restoring the previous deck.</p>
+      </div>
+    </div>
+    <span class="pill fail">Live Change</span>
+  </div>
+
+  <div class="deck-compare compact rollback-compare">
     <div class="deck-compare-box current">
-      <span class="diagnostic-label">Current deck</span>
-      <strong class="mono">#{{ job.switch_deck_id if job.switch_deck_id is not none else "—" }}</strong>
-      <span class="muted">{{ job.requested_deck_name or "Active on trunk" }}</span>
+      <span class="diagnostic-label">Current Deck</span>
+      <strong>{{ uploaded_deck_name }}</strong>
+      <span class="mono muted">#{{ job.switch_deck_id if job.switch_deck_id is not none else "—" }} &middot; Verified Live</span>
     </div>
     <span class="deck-arrow" aria-hidden="true">→</span>
     <div class="deck-compare-box scheduled">
-      <span class="diagnostic-label">Restore</span>
-      <strong class="mono">{{ ("#" ~ job.previous_deck_id) if job.previous_deck_id is not none else "None" }}</strong>
-      <span class="muted">Previous live deck</span>
+      <span class="diagnostic-label">Restore To</span>
+      <strong>{{ previous_deck_name or (("Previous Deck #" ~ job.previous_deck_id) if job.previous_deck_id is not none else "No Previous Deck") }}</strong>
+      <span class="mono muted">{% if job.previous_deck_id is not none %}#{{ job.previous_deck_id }} &middot; {% endif %}Previous Live Deck</span>
     </div>
   </div>
+
+  <div role="note" class="callout warning rollback-impact">
+    <span class="callout-icon" aria-hidden="true">⚠</span>
+    <div>
+      <strong>What Will Happen</strong>
+      <ul class="rollback-impact-list">
+        <li>The trunk switches immediately from the current deck to the previous deck on <strong>{{ trunk.name if trunk else job.trunk_id }}</strong>.</li>
+        <li>This task moves to <span class="mono">Rolled Back</span>.</li>
+        <li>The current deck is deleted only when Dumm-E created it and no other trunk references it.</li>
+        <li>Otherwise, the current deck is kept and a warning is recorded.</li>
+      </ul>
+    </div>
+  </div>
+
   {% if rollback_pending %}
-    <p class="callout info" role="status">
+    <div class="callout info rollback-pending-panel" role="status">
       <span class="callout-icon" aria-hidden="true">◷</span>
-      Rollback requested at {{ rollback_pending.requested_at | utc }} &mdash;
-      waiting for the worker.
-    </p>
+      <div>
+        <strong>Rollback Requested</strong>
+        <p>Rollback requested at {{ rollback_pending.requested_at | utc }} &mdash; waiting for the worker to restore the previous deck.</p>
+        <p><a class="text-link" href="/jobs/{{ job.id }}/history">View History</a></p>
+      </div>
+    </div>
+  {% else %}
+    {% if errors %}
+      <div role="alert" class="callout error rollback-errors">
+        <span class="callout-icon" aria-hidden="true">✕</span>
+        <div>
+          <strong>Rollback Not Submitted</strong>
+          <ul>
+            {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+          </ul>
+        </div>
+      </div>
+    {% endif %}
+    <form method="post" action="/jobs/{{ job.id }}/rollback" class="stack rollback-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="rollback-form-grid">
+        <div class="field-group">
+          <label for="rollback-reason">Roll Back Reason</label>
+          <input id="rollback-reason" name="reason" value="{{ rollback_reason }}"
+                 placeholder="Wrong rates, conversion issue, or other rollback reason" required>
+        </div>
+        <div class="field-group">
+          <label for="rollback-confirm">Type ROLLBACK To Confirm</label>
+          <input id="rollback-confirm" name="confirm" value="{{ rollback_confirm }}" required
+                 placeholder="ROLLBACK" autocomplete="off">
+          <span class="helper-text left">This live trunk change requires typed confirmation.</span>
+        </div>
+      </div>
+      <div class="dialog-actions rollback-actions">
+        <a class="button secondary" href="/jobs/{{ job.id }}/activate">Back To Activate</a>
+        <button type="submit" class="button danger-solid">Restore Previous Deck</button>
+      </div>
+    </form>
   {% endif %}
-  <form method="post" action="/jobs/{{ job.id }}/rollback" class="stack">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="field-group">
-      <label for="rollback-reason">Reason</label>
-      <input id="rollback-reason" name="reason" value="{{ rollback_reason }}" required>
-    </div>
-    <div class="field-group">
-      <label for="rollback-confirm">Type ROLLBACK to confirm</label>
-      <input id="rollback-confirm" name="confirm" value="{{ rollback_confirm }}" required placeholder="ROLLBACK">
-    </div>
-    <div class="dialog-actions">
-      <a class="button secondary" href="/jobs/{{ job.id }}">Cancel</a>
-      <button type="submit" class="button danger-solid">Restore previous deck</button>
-    </div>
-  </form>
 </section>

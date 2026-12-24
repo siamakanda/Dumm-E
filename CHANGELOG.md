@@ -54,6 +54,9 @@
   failed/pending details, CPU/uptime tiles and usage thresholds, visible diagnostics summary
   with formatted sizes and status pills, a direct My Account password form, split Notification
   cards for status/recipients/options/outbox, and Title Case settings headings and actions.
+- **Rollback polish:** full-width Roll Back card with deck names for current/restored decks,
+  scannable impact bullets, inline validation errors, pending rollback state without duplicate
+  form, friendly unavailable state, richer recent activity and task summary side panels.
 - **Multi-user accounts:** SQLite `users` table (migration `014_users.sql`), legacy `.env` admin
   seeded only while the table is empty, Settings → Dashboard users card (add/edit username,
   display name and role, enable/disable, reset password, delete with confirmation), roles
