@@ -48,7 +48,7 @@
         <label class="check warning-check">
           <input type="checkbox" name="ack_delta_full" value="1"
                  {% if delta_ack %}checked{% endif %}>
-          <span>I reviewed the low-coverage warning. This deck covers only {{ "%.0f" | format(delta_ack_required.ratio * 100) }}% of the active deck's {{ delta_ack_required.active_prefix_count }} prefixes &mdash; approve as a full replacement anyway.</span>
+          <span>I reviewed the low-coverage warning. This deck covers only {{ "%.0f" | format(delta_ack_required.ratio * 100) }}% of the current deck's {{ delta_ack_required.active_prefix_count }} prefixes &mdash; approve as a full replacement anyway.</span>
         </label>
       </fieldset>
     {% endif %}

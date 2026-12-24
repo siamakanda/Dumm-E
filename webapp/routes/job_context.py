@@ -372,7 +372,7 @@ def _context(job_id: int, *, errors=None, active_tab: str = "understood",
                         if active_deck_id is not None else None)
     deck_name_value = approvals.deck_name_for(job, trunk)
     uploaded_deck_name = (job.get("requested_deck_name") or deck_name_value
-                          or f"Uploaded Deck #{job_id}")
+                          or f"New Deck #{job_id}")
     previous_deck_id = job.get("previous_deck_id")
     previous_deck_name = (deck_ownership.name_for(previous_deck_id)
                           if previous_deck_id is not None else None)

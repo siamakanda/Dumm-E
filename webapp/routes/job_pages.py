@@ -238,21 +238,21 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
     uploaded_deck_name = (context.get("uploaded_deck_name")
                           or context["job"].get("requested_deck_name")
                           or context.get("deck_name")
-                          or f"Uploaded Deck #{job_id}")
+                          or f"New Deck #{job_id}")
     trunk_name = (context["trunk"]["name"] if context.get("trunk")
                   else context["job"].get("trunk_id") or "this trunk")
     active_deck_id = summary.get("active_deck_id") if summary else None
     active_deck_name = None
     if active_deck_id is not None:
         active_deck_name = (deck_ownership.name_for(active_deck_id)
-                            or f"Active Deck #{active_deck_id}")
+                            or f"Current Deck #{active_deck_id}")
     comparison = None
     compare_note = None
     selected = None
 
     if context.get("diff_detail_pruned_at"):
         compare_note = (
-            "Per-prefix diff detail aged out, so the active deck comparison is not available; "
+            "Per-prefix diff detail aged out, so the current deck comparison is not available; "
             f"showing {uploaded_deck_name} only.")
     elif summary is None:
         if context.get("diff_pending"):
@@ -261,15 +261,15 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
                 f"completes. Showing {uploaded_deck_name} only for now.")
         elif (context.get("diff_progress") or {}).get("state") == "failed":
             compare_note = (
-                "The active deck diff could not be computed; "
+                "The current deck comparison could not be computed; "
                 f"showing {uploaded_deck_name} only.")
         else:
             compare_note = (
-                "No active deck diff is available yet; "
+                "No current deck comparison is available yet; "
                 f"showing {uploaded_deck_name} only.")
     elif active_deck_id is None:
         compare_note = (
-            f"No active deck is assigned to {trunk_name} (or its rates are unavailable), so "
+            f"No current deck is assigned to {trunk_name} (or its rates are unavailable), so "
             "there is nothing to compare against; "
             f"showing {uploaded_deck_name} only.")
     else:
@@ -284,7 +284,7 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
             })
         else:
             compare_note = (
-                "The active deck diff has no per-prefix rows; "
+                "The current deck comparison has no per-prefix rows; "
                 f"showing {uploaded_deck_name} only.")
 
     if comparison is not None:
@@ -299,11 +299,11 @@ def job_graph(request: Request, job_id: int) -> HTMLResponse:
         elif selected is not None:
             graph = {"metric": metric, "metric_label": metric_label,
                      "count": 0, "invalid": 0, "buckets": [],
-                     "error": "uploaded deck file is missing on disk"}
+                     "error": "new deck file is missing on disk"}
         else:
             graph = {"metric": metric, "metric_label": metric_label,
                      "count": 0, "invalid": 0, "buckets": [],
-                     "error": "no uploaded deck is available yet"}
+                     "error": "no new deck is available yet"}
 
     buckets = graph.get("buckets", [])
     if comparison is not None:

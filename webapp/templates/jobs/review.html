@@ -64,7 +64,7 @@
       </div>
       {% if summary and not review_unavailable and coverage.active_prefix_count %}
         <div class="findings-overview">
-          <div class="metric"><span class="metric-value">{{ "{:,}".format(coverage.prefix_count) }}</span><span class="metric-label">Uploaded Deck Prefixes</span></div>
+          <div class="metric"><span class="metric-value">{{ "{:,}".format(coverage.prefix_count) }}</span><span class="metric-label">New Deck Prefixes</span></div>
           <div class="metric"><span class="metric-value">{{ "{:,}".format(coverage.active_prefix_count) }}</span><span class="metric-label">Current Deck Prefixes</span></div>
           <div class="metric"><span class="metric-value">{% if coverage.difference > 0 %}+{% endif %}{{ "{:,}".format(coverage.difference) }}</span><span class="metric-label">Prefix Difference</span></div>
           <div class="metric"><span class="metric-value">{{ "%.1f" | format(coverage.pct) }}%</span><span class="metric-label">Deck Size Coverage</span></div>
@@ -170,7 +170,7 @@
         <span class="callout-icon" aria-hidden="true">⚠</span>
         <div>
           <strong>Delta may be replacing a full deck</strong>
-          <p>This deck covers only {{ "%.0f" | format(delta_warning.ratio * 100) }}% of the active deck's {{ delta_warning.active_prefix_count }} live prefixes ({{ delta_warning.prefix_count }} here). Choose Delta to retain unmatched rates.</p>
+          <p>This deck covers only {{ "%.0f" | format(delta_warning.ratio * 100) }}% of the current deck's {{ delta_warning.active_prefix_count }} live prefixes ({{ delta_warning.prefix_count }} here). Choose Delta to retain unmatched rates.</p>
         </div>
       </div>
     {% endif %}
@@ -213,7 +213,7 @@
             <h2>Rate Comparison</h2>
             {% if summary %}
               <p class="card-sub">
-                Current Deck: <strong>{{ active_deck_name or ("Active Deck #" ~ summary.active_deck_id) if summary.active_deck_id is not none else "None assigned" }}</strong>
+                Current Deck: <strong>{{ active_deck_name or ("Current Deck #" ~ summary.active_deck_id) if summary.active_deck_id is not none else "None assigned" }}</strong>
                 {% if trunk %}on <strong>{{ trunk.name }}</strong>{% endif %}
                 &middot; New Deck: <strong>{{ uploaded_deck_name }}</strong>
                 &middot; compared {{ summary.computed_at | utc }}

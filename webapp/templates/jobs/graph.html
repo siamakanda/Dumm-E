@@ -14,7 +14,7 @@
       {% else %}
         <h2>Rate Chart — {{ uploaded_deck_name }}</h2>
         <p class="card-sub">
-          Prefix distribution and cumulative coverage by price band for the uploaded deck
+          Prefix distribution and cumulative coverage by price band for the new deck
           {% if selected %}&mdash; <span class="mono">{{ selected.original_name or selected.path }}</span>{% endif %}.
         </p>
       {% endif %}
@@ -73,22 +73,22 @@
     </div>
   {% elif comparison %}
     {% if not graph.new.count and not graph.old.count %}
-      <p class="muted">No numeric rates were found in the uploaded deck or active deck.</p>
+      <p class="muted">No numeric rates were found in the new deck or current deck.</p>
       {% if graph.old.invalid or graph.new.invalid %}
         <p class="settings-meta">
-          Invalid or blank rows skipped: Uploaded Deck {{ graph.new.invalid }},
-          Active Deck {{ graph.old.invalid }}.
+          Invalid or blank rows skipped: New Deck {{ graph.new.invalid }},
+          Current Deck {{ graph.old.invalid }}.
         </p>
       {% endif %}
     {% else %}
       <div class="rate-compare-legend" aria-label="Legend">
         <span class="rate-compare-legend-item">
           <span class="rate-compare-swatch new" aria-hidden="true"></span>
-          <strong>Uploaded Deck</strong> — {{ uploaded_deck_name }}
+          <strong>New Deck</strong> — {{ uploaded_deck_name }}
         </span>
         <span class="rate-compare-legend-item">
           <span class="rate-compare-swatch old" aria-hidden="true"></span>
-          <strong>Active Deck</strong> — {{ active_deck_name }}
+          <strong>Current Deck</strong> — {{ active_deck_name }}
         </span>
       </div>
 
@@ -98,8 +98,8 @@
           <thead>
             <tr>
               <th scope="col">Summary</th>
-              <th scope="col">Uploaded Deck</th>
-              <th scope="col">Active Deck</th>
+              <th scope="col">New Deck</th>
+              <th scope="col">Current Deck</th>
             </tr>
           </thead>
           <tbody>
@@ -132,7 +132,7 @@
           <svg class="rate-combo-chart"
                viewBox="0 0 {{ chart.width }} {{ chart.height }}"
                role="img"
-               aria-label="{{ graph.metric_label }} rate chart: grouped bars show prefixes in each price band and step lines show cumulative prefixes below each band boundary for {{ uploaded_deck_name }} and {{ active_deck_name }}">
+               aria-label="{{ graph.metric_label }} rate chart: grouped bars show prefixes in each price band and step lines show cumulative prefixes below each band boundary for new deck {{ uploaded_deck_name }} and current deck {{ active_deck_name }}">
             <g aria-hidden="true">
               {% for tick in chart.ticks %}
                 <line class="rate-combo-grid-line"
@@ -159,13 +159,13 @@
                 <rect class="rate-combo-bar new"
                       x="{{ bar.new_x }}" y="{{ bar.new_y }}"
                       width="{{ bar.new_width }}" height="{{ bar.new_height }}" rx="2">
-                  <title>Uploaded Deck band {{ bar.band_label }}: {{ "{:,}".format(bar.new_count) }} prefixes ({{ "%.1f" | format(bar.new_pct) }}%)</title>
+                  <title>New Deck band {{ bar.band_label }}: {{ "{:,}".format(bar.new_count) }} prefixes ({{ "%.1f" | format(bar.new_pct) }}%)</title>
                 </rect>
                 {% if not chart.single %}
                   <rect class="rate-combo-bar old"
                         x="{{ bar.old_x }}" y="{{ bar.old_y }}"
                         width="{{ bar.old_width }}" height="{{ bar.old_height }}" rx="2">
-                    <title>Active Deck band {{ bar.band_label }}: {{ "{:,}".format(bar.old_count) }} prefixes ({{ "%.1f" | format(bar.old_pct) }}%)</title>
+                    <title>Current Deck band {{ bar.band_label }}: {{ "{:,}".format(bar.old_count) }} prefixes ({{ "%.1f" | format(bar.old_pct) }}%)</title>
                   </rect>
                 {% endif %}
               {% endfor %}
@@ -177,13 +177,13 @@
               {% endif %}
               {% for point in chart.new_points %}
                 <circle class="rate-combo-marker new" cx="{{ point.cx }}" cy="{{ point.cy }}" r="3.2">
-                  <title>Uploaded Deck cumulative {{ point.cumulative_label }}: {{ "{:,}".format(point.new_cumulative) }} prefixes ({{ "%.1f" | format(point.new_cumulative_pct) }}%)</title>
+                  <title>New Deck cumulative {{ point.cumulative_label }}: {{ "{:,}".format(point.new_cumulative) }} prefixes ({{ "%.1f" | format(point.new_cumulative_pct) }}%)</title>
                 </circle>
               {% endfor %}
               {% if not chart.single %}
                 {% for point in chart.old_points %}
-                  <circle class="rate-combo-marker old" cx="{{ point.cx }}" cy="{{ point.cy }}" r="3.2">
-                    <title>Active Deck cumulative {{ point.cumulative_label }}: {{ "{:,}".format(point.old_cumulative) }} prefixes ({{ "%.1f" | format(point.old_cumulative_pct) }}%)</title>
+                  <circle class="rate-combo-marker old" cx="{{ point.cx }}" cy="{{ point.cy }}" r="4.8">
+                    <title>Current Deck cumulative {{ point.cumulative_label }}: {{ "{:,}".format(point.old_cumulative) }} prefixes ({{ "%.1f" | format(point.old_cumulative_pct) }}%)</title>
                   </circle>
                 {% endfor %}
               {% endif %}
@@ -191,8 +191,9 @@
           </svg>
         </div>
         <figcaption class="settings-meta combo-chart-caption">
-          Bars show prefixes in each rate band; step lines show cumulative prefixes below each band boundary.
-          Hover bars or markers for exact counts, or use the table below.
+          Bars show prefixes in each rate band. Solid green line = New Deck cumulative;
+          dashed gold line = Current Deck cumulative. Hover bars or markers for exact counts,
+          or use the table below.
         </figcaption>
       </figure>
 
@@ -200,10 +201,10 @@
         {% if graph.all_equal %}All plotted rates are the same value.
         {% else %}Band width: {{ graph.step }}.{% endif %}
         {% if graph.truncated %}The final band groups {{ graph.overflow_count }} rate(s) at or above its lower boundary
-        (Uploaded Deck {{ graph.overflow_new }}, Active Deck {{ graph.overflow_old }});
+        (New Deck {{ graph.overflow_new }}, Current Deck {{ graph.overflow_old }});
         the summary covers the full decks.{% else %}The last band includes its upper boundary.{% endif %}
         {% if graph.old.invalid or graph.new.invalid %}
-          Invalid or blank rows skipped: Uploaded Deck {{ graph.new.invalid }}, Active Deck {{ graph.old.invalid }}.
+          Invalid or blank rows skipped: New Deck {{ graph.new.invalid }}, Current Deck {{ graph.old.invalid }}.
         {% endif %}
       </p>
 
@@ -215,10 +216,10 @@
             <thead>
               <tr>
                 <th scope="col">Rate band</th>
-                <th scope="col">Uploaded Band</th>
-                <th scope="col">Uploaded Cumulative</th>
-                <th scope="col">Active Band</th>
-                <th scope="col">Active Cumulative</th>
+                <th scope="col">New Deck Band</th>
+                <th scope="col">New Deck Cumulative</th>
+                <th scope="col">Current Deck Band</th>
+                <th scope="col">Current Deck Cumulative</th>
                 <th scope="col">Band Difference</th>
                 <th scope="col">Cumulative Difference</th>
               </tr>
@@ -241,7 +242,7 @@
       </details>
     {% endif %}
   {% elif not graph.count %}
-    <p class="muted">No numeric rates were found in this uploaded deck.</p>
+    <p class="muted">No numeric rates were found in this new deck.</p>
     {% if graph.invalid %}
       <p class="settings-meta">{{ graph.invalid }} invalid or blank row(s) were not plotted.</p>
     {% endif %}
@@ -258,7 +259,7 @@
         <svg class="rate-combo-chart"
              viewBox="0 0 {{ chart.width }} {{ chart.height }}"
              role="img"
-             aria-label="{{ graph.metric_label }} rate chart: grouped bars show prefixes in each price band and the step line shows cumulative prefixes below each band boundary for {{ uploaded_deck_name }}">
+             aria-label="{{ graph.metric_label }} rate chart: grouped bars show prefixes in each price band and the step line shows cumulative prefixes below each band boundary for the new deck {{ uploaded_deck_name }}">
           <g aria-hidden="true">
             {% for tick in chart.ticks %}
               <line class="rate-combo-grid-line"
@@ -285,7 +286,7 @@
               <rect class="rate-combo-bar new"
                     x="{{ bar.new_x }}" y="{{ bar.new_y }}"
                     width="{{ bar.new_width }}" height="{{ bar.new_height }}" rx="2">
-                <title>Uploaded Deck band {{ bar.band_label }}: {{ "{:,}".format(bar.new_count) }} prefixes ({{ "%.1f" | format(bar.new_pct) }}%)</title>
+                <title>New Deck band {{ bar.band_label }}: {{ "{:,}".format(bar.new_count) }} prefixes ({{ "%.1f" | format(bar.new_pct) }}%)</title>
               </rect>
             {% endfor %}
           </g>
@@ -293,14 +294,14 @@
             <path class="rate-combo-line new" d="{{ chart.new_path }}"></path>
             {% for point in chart.new_points %}
               <circle class="rate-combo-marker new" cx="{{ point.cx }}" cy="{{ point.cy }}" r="3.2">
-                <title>Uploaded Deck cumulative {{ point.cumulative_label }}: {{ "{:,}".format(point.new_cumulative) }} prefixes ({{ "%.1f" | format(point.new_cumulative_pct) }}%)</title>
+                <title>New Deck cumulative {{ point.cumulative_label }}: {{ "{:,}".format(point.new_cumulative) }} prefixes ({{ "%.1f" | format(point.new_cumulative_pct) }}%)</title>
               </circle>
             {% endfor %}
           </g>
         </svg>
       </div>
       <figcaption class="settings-meta combo-chart-caption">
-        Bars show prefixes in each rate band; the step line shows cumulative prefixes below each band boundary.
+        Bars show prefixes in each rate band. Solid green line = New Deck cumulative.
         Hover bars or markers for exact counts, or use the table below.
       </figcaption>
     </figure>

@@ -298,7 +298,7 @@ function dateFromFilename(name) {
   var confirmNote = " The cycle you submit with the upload is treated as confirmed;" +
     " leave blank to resolve it from the file instead.";
   var sourceLabels = {
-    job: "From Active Deck",
+    job: "From Current Deck",
     job_history: "From Trunk History",
     portal: "From Portal Deck",
     carried: "Carried Forward",

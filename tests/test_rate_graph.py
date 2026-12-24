@@ -150,7 +150,7 @@ def test_graph_tab_renders_bars_summary_and_metric_switch(client, tmp_path):
     assert page.status_code == 200
     html = page.text
     assert 'id="rate-graph"' in html
-    assert "Rate Chart — Uploaded Deck #" in html
+    assert "Rate Chart — New Deck #" in html
     assert "Rate Chart" in html and "Preview" in html
     assert "Prefix distribution by rate" not in html
     assert ">Full diff<" not in html
@@ -182,7 +182,7 @@ def test_graph_requires_auth_and_is_unavailable_without_converted_file(client):
     _login(client)
     page = client.get(f"/jobs/{job_id}/graph")
     assert page.status_code == 200
-    assert "no uploaded deck is available yet" in page.text
+    assert "no new deck is available yet" in page.text
 
 
 def _save_comparison_diff(job_id, *, active_deck_id=203):
@@ -301,21 +301,27 @@ def test_graph_compares_uploaded_deck_with_active_deck(client, tmp_path):
     html = page.text
     assert "Rate Chart — BTCL TNT 12/27/2026 vs BTCL TNT 12/16/2026" in html
     assert "Rate comparison" not in html
-    assert "uploaded deck vs active deck #203" not in html
+    assert "new deck vs current deck #203" not in html
     assert 'class="rate-combo-chart"' in html
     assert html.count('class="rate-combo-bar new"') == 12
     assert html.count('class="rate-combo-bar old"') == 12
     assert 'class="rate-combo-line new"' in html and 'class="rate-combo-line old"' in html
     assert html.count('class="rate-combo-marker new"') == 12
     assert html.count('class="rate-combo-marker old"') == 12
-    assert "Uploaded Deck" in html and "Active Deck" in html
+    assert "New Deck" in html and "Current Deck" in html
+    assert "Uploaded Deck" not in html and "Active Deck" not in html
     assert ">NEW<" not in html and ">OLD<" not in html
     assert "0.0070" in html and "0.0050" in html
     assert "Band Difference" in html and "Cumulative Difference" in html
-    assert "Uploaded Cumulative" in html and "Active Cumulative" in html
+    assert "New Deck Cumulative" in html and "Current Deck Cumulative" in html
     assert "Bars show prefixes in each rate band" in html
-    assert "Uploaded Deck cumulative Below 0.0025: 2 prefixes (66.7%)" in html
-    assert "Active Deck cumulative Below 0.0025: 1 prefixes (33.3%)" in html
+    assert "Solid green line = New Deck cumulative" in html
+    assert "dashed gold line = Current Deck cumulative" in html
+    assert "New Deck cumulative Below 0.0025: 2 prefixes (66.7%)" in html
+    assert "Current Deck cumulative Below 0.0025: 1 prefixes (33.3%)" in html
+    css = (pathlib.Path(__file__).parent.parent / "webapp/static/app.css").read_text(encoding="utf-8")
+    assert "stroke-dasharray: 7 5" in css
+    assert ".rate-combo-marker.old { fill: none;" in css
     assert "Show as table" in html
     assert 'id="graph-file"' not in html
     assert "converted deck" not in html
@@ -361,8 +367,8 @@ def test_graph_comparison_reports_skipped_invalid_rates(client, tmp_path):
     page = client.get(f"/jobs/{job_id}/graph")
 
     assert page.status_code == 200
-    assert "Invalid or blank rows skipped: Uploaded Deck 1, Active Deck 1." in page.text
-    assert "Rate Chart — Uploaded Deck #" in page.text and "vs Active Deck #203" in page.text
+    assert "Invalid or blank rows skipped: New Deck 1, Current Deck 1." in page.text
+    assert "Rate Chart — New Deck #" in page.text and "vs Current Deck #203" in page.text
     assert re.search(
         r"Prefixes plotted</th>\s*<td>1</td>\s*<td>1</td>", page.text)
     assert page.text.count('class="rate-combo-bar old"') == 10
@@ -377,7 +383,7 @@ def test_graph_falls_back_to_uploaded_deck_when_comparison_is_unavailable(
 
     page = client.get(f"/jobs/{job_id}/graph")
     assert page.status_code == 200
-    assert "No active deck is assigned to this trunk" in page.text
+    assert "No current deck is assigned to this trunk" in page.text
     assert 'class="rate-combo-bar old"' not in page.text
     assert 'class="rate-combo-line old"' not in page.text
     assert 'class="rate-combo-bar new"' in page.text
@@ -455,11 +461,11 @@ def test_graph_combined_chart_shows_band_bars_and_cumulative_lines(client, tmp_p
     assert 'class="rate-combo-line new"' in html and 'class="rate-combo-line old"' in html
     assert html.count('class="rate-combo-bar new"') == 12
     assert html.count('class="rate-combo-bar old"') == 12
-    assert "Uploaded Cumulative" in html and "Active Cumulative" in html
+    assert "New Deck Cumulative" in html and "Current Deck Cumulative" in html
     assert "Cumulative Difference" in html
-    assert "Uploaded Deck cumulative Below 0.0025: 2 prefixes (66.7%)" in html
-    assert "Active Deck cumulative Below 0.0025: 1 prefixes (33.3%)" in html
-    assert "Uploaded Deck cumulative Up To 0.0070 (Inclusive): 3 prefixes (100.0%)" in html
+    assert "New Deck cumulative Below 0.0025: 2 prefixes (66.7%)" in html
+    assert "Current Deck cumulative Below 0.0025: 1 prefixes (33.3%)" in html
+    assert "New Deck cumulative Up To 0.0070 (Inclusive): 3 prefixes (100.0%)" in html
     assert "Band Counts" not in html and "rate-graph-view" not in html
 
 
@@ -477,5 +483,5 @@ def test_single_deck_combined_chart_contains_full_cumulative_total(client, tmp_p
     assert 'class="rate-combo-line new"' in html
     assert 'class="rate-combo-bar old"' not in html
     assert "Cumulative Prefixes" in html and "Cumulative Share" in html
-    assert "Uploaded Deck cumulative All Rates (≥ 0.0038): 4 prefixes (100.0%)" in html
+    assert "New Deck cumulative All Rates (≥ 0.0038): 4 prefixes (100.0%)" in html
     assert "Show as table" in html

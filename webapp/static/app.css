@@ -1842,11 +1842,11 @@ table.data th.prefix-nxx, table.data td.prefix-nxx {
 .rate-combo-bar.new { fill: #22b14c; fill-opacity: 0.82; stroke: #0e5c24; }
 .rate-combo-bar.old { fill: #fff200; fill-opacity: 0.9; stroke: #6b6200; }
 .rate-combo-line { fill: none; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
-.rate-combo-line.new { stroke: #0e7a2e; }
-.rate-combo-line.old { stroke: #8a7600; }
+.rate-combo-line.new { stroke: #0e7a2e; stroke-width: 2.4; }
+.rate-combo-line.old { stroke: #8a7600; stroke-width: 2.8; stroke-dasharray: 7 5; }
 .rate-combo-marker { stroke-width: 1.4; }
 .rate-combo-marker.new { fill: #22b14c; stroke: #0e5c24; }
-.rate-combo-marker.old { fill: #fff200; stroke: #6b6200; }
+.rate-combo-marker.old { fill: none; stroke: #8a7600; stroke-width: 2.0; }
 .rate-combo-bar:hover { stroke-width: 2; }
 .rate-combo-marker:hover { stroke-width: 2.3; }
 .combo-chart-caption { margin-top: 6px; }

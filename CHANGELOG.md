@@ -76,9 +76,10 @@
   prefix search in Review and Preview (backend keys `npa`/`nxx` on diff rows); prefix columns
   are visually compact and grouped so `Country Code NPA NXX` reads like one full prefix.
 - **Rate Chart combined distribution + cumulative chart:** one SVG chart fuses grouped per-band
-  bars with Uploaded/Active cumulative step lines on the same prefix-count scale, with native
-  tooltips for Band and Cumulative values, Below/Up To/All Rates boundaries, and cumulative
-  columns in the accessible table.
+  bars with **New Deck** / **Current Deck** cumulative coverage on the same prefix-count scale;
+  New Deck uses a solid green cumulative line and Current Deck a dashed gold line with hollow
+  ring markers so overlapping curves stay visible. Native tooltips expose Band and Cumulative
+  values, Below/Up To/All Rates boundaries, and the accessible table carries cumulative columns.
 - **One-command deployment:** `deploy.sh --pull` now ignores untracked files, pulls as the repo
   owner, backs up SQLite, installs dependencies only when lock files changed, applies migrations
   as the service user, restarts and health-checks, rolls back code on failure, and adds a
