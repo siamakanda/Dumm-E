@@ -79,9 +79,9 @@ def _describe(trunk: dict, carriers: dict, decks: dict) -> tuple[str, str]:
 
 def _pick_from_menu(trunks: list[dict], carriers: dict, decks: dict, ask: "Ask") -> dict:
     last = state.get("last_trunk")
-    labels, notes = zip(*(_describe(t, carriers, decks) for t in trunks))
+    labels, notes = zip(*(_describe(t, carriers, decks) for t in trunks), strict=True)
     labels = [f"{label} *" if label.endswith(f"{t['name']}") and last == t["name"] else label
-              for label, t in zip(labels, trunks)]
+              for label, t in zip(labels, trunks, strict=True)]
 
     if callable(getattr(ask, "select", None)):
         if len(trunks) > 15:
@@ -89,16 +89,16 @@ def _pick_from_menu(trunks: list[dict], carriers: dict, decks: dict, ask: "Ask")
             _show_count(len(trunks), last)
             query = _filter_query(ask)
             if query:
-                kept = [(t, label, note) for t, label, note in zip(trunks, labels, notes)
+                kept = [(t, label, note) for t, label, note in zip(trunks, labels, notes, strict=True)
                         if query in str(t["name"]).lower()
                         or query in str(carriers.get(t.get("carrier_id"), "")).lower()]
                 if kept:
-                    trunks, labels, notes = (list(col) for col in zip(*kept))
+                    trunks, labels, notes = (list(col) for col in zip(*kept, strict=True))
                     if len(trunks) == 1:
                         return trunks[0]
                 else:
                     console.warn(f"no trunk matches '{query}' - showing all")
-        options = [f"{label}  ({note})" for label, note in zip(labels, notes)]
+        options = [f"{label}  ({note})" for label, note in zip(labels, notes, strict=True)]
         # No box and numbered rows: a border costs four columns, and these names need the room.
         chosen = ask_choice(ask, "pick a trunk", options, numbered=True, boxed=False)
         if chosen in options:
@@ -110,7 +110,7 @@ def _pick_from_menu(trunks: list[dict], carriers: dict, decks: dict, ask: "Ask")
     width = max(len(label) for label in labels)
 
     console.section("Select the trunk")
-    for number, (label, note) in enumerate(zip(labels, notes), start=1):
+    for number, (label, note) in enumerate(zip(labels, notes, strict=True), start=1):
         console.item(number, label, note, width=width)
 
     choice = str(ask("pick a number")).strip()

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from contextlib import contextmanager
 from pathlib import Path
 
 import config
@@ -16,15 +15,6 @@ import db
 import operations
 
 
-@contextmanager
-def _conn(conn):
-    owned = conn is None
-    active = conn or db.connect()
-    try:
-        yield active
-    finally:
-        if owned:
-            active.close()
 
 
 def record(deck_id, *, name=None, job_id=None, source=None, conn=None) -> bool:
@@ -34,7 +24,7 @@ def record(deck_id, *, name=None, job_id=None, source=None, conn=None) -> bool:
     except (TypeError, ValueError):
         return False
     try:
-        with _conn(conn) as active, active:
+        with db.session(conn) as active, active:
             active.execute(
                 "INSERT INTO owned_decks (deck_id, name, job_id, source, created_at)"
                 " VALUES (?, ?, ?, ?, ?)"
@@ -55,7 +45,7 @@ def is_owned(deck_id) -> bool:
     except (TypeError, ValueError):
         return False
     try:
-        with _conn(None) as active:
+        with db.session(None) as active:
             row = active.execute(
                 "SELECT 1 FROM owned_decks WHERE deck_id=?", (target,)).fetchone()
         if row is not None:
@@ -75,7 +65,7 @@ def forget(deck_id, *, conn=None) -> bool:
     except (TypeError, ValueError):
         return False
     try:
-        with _conn(conn) as active, active:
+        with db.session(conn) as active, active:
             cur = active.execute("DELETE FROM owned_decks WHERE deck_id=?", (target,))
             return cur.rowcount == 1
     except (sqlite3.Error, OSError):
@@ -84,7 +74,7 @@ def forget(deck_id, *, conn=None) -> bool:
 
 def list_owned(*, conn=None) -> list[dict]:
     try:
-        with _conn(conn) as active:
+        with db.session(conn) as active:
             rows = active.execute(
                 "SELECT * FROM owned_decks ORDER BY deck_id").fetchall()
             return [dict(row) for row in rows]
@@ -99,7 +89,7 @@ def name_for(deck_id, *, conn=None) -> str | None:
     except (TypeError, ValueError):
         return None
     try:
-        with _conn(conn) as active:
+        with db.session(conn) as active:
             row = active.execute(
                 "SELECT name FROM owned_decks WHERE deck_id=?", (target,)).fetchone()
         return str(row[0]) if row and row[0] else None

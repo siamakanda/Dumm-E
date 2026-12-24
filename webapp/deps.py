@@ -2,15 +2,61 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+import commands
 import health
 import web_log
 from webapp import security
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+
+def actor(request: Request) -> str:
+    """The signed-in username recorded on audit/log entries (fallback for background calls)."""
+    return request.session.get("user") or "operator"
+
+
+
+def require_admin(request: Request) -> None:
+    """Raise 403 unless the signed-in session has the admin role."""
+    if request.session.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin role required")
+
+
+
+def notice_for(request: Request, notices: dict[str, str]) -> str | None:
+    """Resolve a ``?notice=<code>`` flash code against a route's notice table."""
+    return notices.get(str(request.query_params.get("notice") or ""))
+
+
+
+def parse_page(params) -> int:
+    """1-based page number from a query-params mapping; malformed values fall back to 1."""
+    raw = params.get("page", "1")
+    return int(raw) if raw.isdigit() and int(raw) > 0 else 1
+
+
+
+def latest_sync() -> dict | None:
+    """The newest queued/completed trunk-sync command, with its JSON result decoded."""
+    try:
+        rows = [row for row in commands.list_all() if row["kind"] == "sync_trunks"]
+    except Exception:  # noqa: BLE001 - the dashboard must still render if the queue is locked
+        return None
+    if not rows:
+        return None
+    row = dict(rows[-1])
+    raw_result = row.get("result_json")
+    try:
+        row["result"] = json.loads(raw_result) if isinstance(raw_result, str) and raw_result else None
+    except ValueError:
+        row["result"] = None
+    return row
 
 
 async def csrf_protect(request: Request) -> None:
@@ -23,16 +69,19 @@ async def csrf_protect(request: Request) -> None:
         content_type = request.headers.get("content-type", "")
         if "form" in content_type:
             form = await request.form()
-            provided = form.get("csrf_token")
+            token = form.get("csrf_token")
+            provided = token if isinstance(token, str) else None
     if not security.valid_csrf(expected, provided):
         web_log.emit_request("csrf_rejected", request, level="warn", status=403,
                              reason="CSRF validation failed")
         raise HTTPException(status_code=403, detail="CSRF validation failed")
 
 
+
 def worker_badge(level: str) -> str:
     return {"ok": "Worker OK", "warn": "Worker stale", "fail": "Worker down"}.get(
         level, "Worker unknown")
+
 
 
 def _short_utc_time(stamp) -> str | None:
@@ -51,6 +100,7 @@ _UTC_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
+
 def _utc_now_context() -> dict:
     """Server-rendered initial UTC clock values; app.js keeps the clock ticking."""
     moment = dt.datetime.now(dt.timezone.utc)
@@ -61,6 +111,7 @@ def _utc_now_context() -> dict:
         "utc_now_label": label,
         "utc_now_epoch_ms": int(moment.timestamp() * 1000),
     }
+
 
 
 def render(request: Request, name: str, context: dict | None = None,

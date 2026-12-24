@@ -2,9 +2,8 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 import admin_audit
@@ -18,7 +17,8 @@ import timing
 import web_log
 import worker_log
 from webapp import security
-from webapp.deps import csrf_protect, render
+from webapp.net import client_ip
+from webapp.deps import csrf_protect, latest_sync, notice_for, render, require_admin
 
 router = APIRouter()
 
@@ -49,21 +49,6 @@ def activity_partial(request: Request) -> HTMLResponse:
     return render(request, "_activity.html")
 
 
-def _latest_sync() -> dict | None:
-    try:
-        rows = [row for row in commands_queue.list_all() if row["kind"] == "sync_trunks"]
-    except Exception:  # noqa: BLE001
-        return None
-    if not rows:
-        return None
-    row = dict(rows[-1])
-    try:
-        row["result"] = json.loads(row.get("result_json")) if row.get("result_json") else None
-    except ValueError:
-        row["result"] = None
-    return row
-
-
 def _backup_summary() -> dict:
     try:
         latest = backup.latest_backup()
@@ -72,15 +57,6 @@ def _backup_summary() -> dict:
                 "when": moment.strftime("%d %b · %H:%M UTC"), "name": latest.name}
     except Exception:  # noqa: BLE001
         return {"ok": False, "label": "No backup found", "when": None, "name": None}
-
-
-def _require_admin(request: Request) -> None:
-    if request.session.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Admin role required")
-
-
-def _notice(request: Request) -> str | None:
-    return _NOTICES.get(str(request.query_params.get("notice") or ""))
 
 
 def _overview_context() -> dict:
@@ -98,14 +74,14 @@ def _overview_context() -> dict:
         notifications = {"channel": "none", "enabled": False, "pending": 0,
                          "sent": 0, "failed": 0, "last_error": None,
                          "last_sent_at": None, "last_failed_at": None}
-    return {"info": info, "trunks": trunks, "latest_sync": _latest_sync(),
+    return {"info": info, "trunks": trunks, "latest_sync": latest_sync(),
             "backup_summary": _backup_summary(), "notifications": notifications}
 
 
 @router.get("/settings", response_class=HTMLResponse)
 def settings_overview(request: Request) -> HTMLResponse:
     context = _overview_context()
-    notice = _notice(request)
+    notice = notice_for(request, _NOTICES)
     if notice:
         context["notice"] = notice
     return render(request, "settings/overview.html", context)
@@ -144,7 +120,7 @@ def _diagnostics_context() -> dict:
 
 
 @router.get("/settings/diagnostics", response_class=HTMLResponse,
-            dependencies=[Depends(_require_admin)])
+            dependencies=[Depends(require_admin)])
 def settings_diagnostics(request: Request) -> HTMLResponse:
     return render(request, "settings/diagnostics.html", _diagnostics_context())
 
@@ -152,7 +128,7 @@ def settings_diagnostics(request: Request) -> HTMLResponse:
 def _render_account(request: Request, *, errors: list[str] | None = None,
                     status_code: int = 200) -> HTMLResponse:
     context: dict = {"password_errors": list(errors or [])}
-    notice = _notice(request)
+    notice = notice_for(request, _NOTICES)
     if notice:
         context["notice"] = notice
     return render(request, "settings/account.html", context, status_code=status_code)
@@ -174,10 +150,8 @@ async def change_password(request: Request, current_password: str = Form(""),
 
     Persists the new scrypt hash in SQLite; ``.env`` is never rewritten and stays the fallback.
     """
-    from webapp.routes.auth import _client_ip
-
     actor = request.session.get("user") or "operator"
-    ip = _client_ip(request)
+    ip = client_ip(request)
     if security.password_throttle.is_blocked(ip):
         web_log.emit_request("password_change_throttled", request, level="warn",
                              status=429, reason="too many failed attempts")

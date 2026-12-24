@@ -30,14 +30,14 @@ def test_fresh_database_migrates_the_dashboard_tables(tmp_path):
             "commands", "job_diff_summary", "job_diff_rows",
             "job_validation_findings", "trunk_alias", "header_profile",
             "global_column_alias", "owned_decks", "portal_health", "notifications",
-            "email_recipients", "users"} <= tables
+            "email_recipients", "users", "assignments"} <= tables
     assert {"column_map_json", "transforms_json", "effective_date_source",
             "activate_now", "planned_run_at", "activation_mode", "activation_replace",
             "failure_stage", "archived_at"} <= job_columns
     assert {"reviewed_at", "reviewed_by"} <= profile_columns
     assert {"reviewed_at", "reviewed_by"} <= alias_columns
     assert "default_billing_cycle_source" in trunk_columns
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    assert versions == list(range(1, 17))
 
 
 def test_migrations_are_idempotent_on_reconnect(tmp_path):
@@ -51,14 +51,14 @@ def test_migrations_are_idempotent_on_reconnect(tmp_path):
     finally:
         second.close()
 
-    assert versions == 15
+    assert versions == 16
 
 
 def test_pragmas_are_enabled(tmp_path):
     conn = db.connect(tmp_path / "dashboard.db")
     try:
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == db.BUSY_TIMEOUT_MS
         mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
         assert mode.lower() == "wal"
     finally:
@@ -86,15 +86,15 @@ def test_schema_setup_runs_once_per_database_path(tmp_path, monkeypatch):
     assert len(calls) == 2
 
 
-def test_assignments_schema_setup_runs_once_per_database_path(tmp_path, monkeypatch):
+def test_assignments_connect_shares_the_single_migration_pass(tmp_path, monkeypatch):
     calls = []
-    original = assignments._migrate
+    original = db.migrate
 
     def counted(conn):
         calls.append(1)
         original(conn)
 
-    monkeypatch.setattr(assignments, "_migrate", counted)
+    monkeypatch.setattr(db, "migrate", counted)
     target = tmp_path / "queue.db"
     first = assignments.connect(target)
     first.close()
@@ -169,7 +169,7 @@ def test_migration_recovers_a_partially_applied_install(tmp_path):
     finally:
         raw.close()
 
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    assert versions == list(range(1, 17))
     assert columns.count("column_map_json") == 1
     assert columns.count("activate_now") == 1
     assert "header_profile" in tables and "owned_decks" in tables
@@ -205,7 +205,7 @@ def test_concurrent_migrations_serialize_on_one_database(tmp_path):
         check.close()
 
     assert errors == []
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    assert versions == list(range(1, 17))
 
 
 def test_statements_handles_multiple_per_line_and_inline_comments():

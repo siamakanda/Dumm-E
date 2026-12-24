@@ -250,12 +250,31 @@ def test_bare_npanxx_prefix_gets_country_code(tmp_path):
     assert row[0] == "1201555"
 
 
-def test_normalize_prefix_leaves_other_lengths_untouched():
+def test_normalize_prefix_adds_country_code_to_every_numeric_prefix():
     series = pd.Series(["201555", "1201555", "44201234", "2015555", "abcd"])
 
     out = normalize_prefix(series).tolist()
 
-    assert out == ["1201555", "1201555", "44201234", "2015555", "abcd"]
+    assert out == ["1201555", "1201555", "144201234", "12015555", "abcd"]
+
+
+def test_prefix_parts_split_standard_and_malformed_prefixes():
+    import prefixes
+
+    standard = prefixes.split_prefix("1201200")
+    assert standard["country_code"] == "1" and standard["npa"] == "201"
+    assert standard["nxx"] == "200" and standard["valid"] is True
+
+    long = prefixes.split_prefix("12079995")
+    assert (long["country_code"], long["npa"], long["nxx"]) == ("1", "207", "9995")
+    assert long["valid"] is False
+
+    short = prefixes.split_prefix("1204")
+    assert (short["country_code"], short["npa"], short["nxx"]) == ("1", "204", "")
+    assert short["valid"] is False
+
+    bare = prefixes.split_prefix("201555")
+    assert bare["normalized"] == "1201555" and bare["valid"] is False
 
 
 def test_explicit_none_defaults_fall_back():

@@ -298,7 +298,7 @@ function dateFromFilename(name) {
   var confirmNote = " The cycle you submit with the upload is treated as confirmed;" +
     " leave blank to resolve it from the file instead.";
   var sourceLabels = {
-    job: "From Active Deck",
+    job: "From Current Deck",
     job_history: "From Trunk History",
     portal: "From Portal Deck",
     carried: "Carried Forward",
@@ -564,6 +564,49 @@ document.addEventListener("change", function (event) {
     form.requestSubmit();
   } else {
     form.submit();
+  }
+});
+
+// Move keyboard focus to a row highlighted from a finding link without disturbing anchor scroll.
+document.addEventListener("DOMContentLoaded", function () {
+  var target = document.querySelector("[data-preview-target='1']");
+  if (!target || typeof target.focus !== "function") {
+    return;
+  }
+  try {
+    target.focus({ preventScroll: true });
+  } catch (_err) {
+    target.focus();
+  }
+});
+
+// Destructive confirmation: keep the danger button disabled until the checkbox is ticked.
+// The server still enforces confirmation if JavaScript is unavailable.
+document.addEventListener("DOMContentLoaded", function () {
+  var buttons = document.querySelectorAll("[data-confirm-submit]");
+  for (var i = 0; i < buttons.length; i += 1) {
+    (function (button) {
+      var form = button.form;
+      if (!form) {
+        return;
+      }
+      var checkbox = form.querySelector('input[name="confirm_discard"]');
+      if (!checkbox) {
+        return;
+      }
+      var hint = form.querySelector("[data-confirm-hint]");
+      function sync() {
+        var enabled = checkbox.checked;
+        button.disabled = !enabled;
+        if (hint) {
+          hint.hidden = enabled;
+          hint.textContent = enabled ? "" :
+            "Tick the confirmation box to enable " + button.textContent.trim() + ".";
+        }
+      }
+      checkbox.addEventListener("change", sync);
+      sync();
+    })(buttons[i]);
   }
 });
 

@@ -43,9 +43,12 @@
   uploaded deck only with a note when no active deck exists, the diff is pending/failed, or diff
   detail aged out. Rates are streamed from the converted CSV (or diff rows) with Decimal parsing;
   no chart library or pandas load is added.
-- **Preview polish:** summary cards, findings styling, sticky converted-rows table, default 30
-  rows per page with a 30/50/100 selector (server cap 100), preserved paging controls and
-  highlighted target rows from finding links.
+- **Preview polish:** summary cards, compact finding summaries with affected-row counts,
+  first-row samples, jump-to-row links and Review deep links (full affected-row tables stay in
+  Review Deck), formatted counts, downloadable converted CSV, 1-based row numbering, sticky
+  converted-rows table with default 30 rows per page (30/50/100 selector, server cap 100),
+  First/Last and go-to-page navigation with `#preview-rows` anchors, filter-aware empty states,
+  preserved page size on finding jumps, and accessible highlighted target rows.
 - **Activate polish:** title-case state cards and actions, full-width layout when no discard
   sidebar is present, deck names in pending-schedule warnings/live/discard cards, clearer
   immediate-vs-scheduled activation copy, grouped current-schedule panel with relative time and
@@ -64,10 +67,78 @@
   and the upload form shows a source badge plus dynamic First X/T-second helper text
   (migration `015_trunk_billing_cycle_source.sql`).
 - **Review diff race fix:** a ready job whose diff has not recorded progress yet now shows
-  "Rate diff is still computing" instead of a false unavailable blocker, polling carries an
+  "Rate comparison is still computing" instead of a false unavailable blocker, polling carries an
   explicit pending marker so completion refreshes the page, Open Diff appears only for genuinely
   unavailable diffs, and findings summarize affected row counts with first examples instead of
   dumping raw row JSON.
+- **Review comparison polish:** prefix normalization adds USA country code `1` when missing;
+  Review, Preview and affected-row tables split prefixes into Country Code / NPA / NXX;
+  Validation Findings cards show first 30 affected rows with an expandable full table and deck
+  coverage metrics; Rate Comparison uses Current/New terminology, drops noisy `Terms changed`
+  in favor of **No Rate Change**, shows signed **% Change**, and supports NPA, NXX and full
+  prefix search in Review and Preview (backend keys `npa`/`nxx` on diff rows); prefix columns
+  are visually compact and grouped so `Country Code NPA NXX` reads like one full prefix.
+- **Review Deck polish:** zero-change comparisons show a "No per-prefix rate changes" callout and
+  collapse all unchanged rows behind a disclosure; the Comparison Result filter adds
+  **Changes Only**, paging adds First/Last and go-to-page with `#review-diff` anchors, counts are
+  formatted throughout, Current/New rates align to matching precision, approval warnings show
+  friendly titles, affected-row counts and finding links, and single-file source wording no longer
+  mentions "separate converted files".
+- **Pending discard / rollback polling fix:** uploaded tasks with a pending discard command and
+  active tasks with a pending rollback now render the Progress Status polling card, show dedicated
+  Discarding task / Rolling back deck hero states, and automatically redirect or refresh when the
+  worker finishes. Activation controls are hidden while a discard is pending, and duplicate
+  inline discard notices were removed.
+- **Discard confirmation clarity:** the confirmation page now states the concrete deck outcome
+  (Dumm-E-owned decks may be removed; non-owned decks stay on the switch), uses state-aware
+  headings/leads, shows local time and a countdown for the current schedule, reassures that the
+  live deck is unchanged, links the checkbox to consequences, and progressively disables the
+  danger button until confirmation while keeping safer mobile button order.
+- **Discard / delete confirmation redesign:** the confirmation page is now a focused danger-zone
+  card with friendly status badge, resolved trunk name, deck name and ID, formatted row count,
+  current pending schedule, scannable consequence bullets, required acknowledgement checkbox
+  explaining exactly what is deleted, and Back to Task plus solid danger confirm actions. The
+  ambiguous Files count is gone; pending and blocked states use the same card layout.
+- **Upload utility and discard confirmation polish:** missing discard confirmation now re-renders
+  the delete/discard confirmation page with the error instead of the Upload utility. The Upload
+  utility is single-column and full width, drops "Step 1" workflow labeling, hides merge wording
+  for single-file tasks, links back to Activate for post-review states, shows discard pending or
+  failed notices inline and places Discard Task in a bottom action row. The status card now shows
+  local time inline after the UTC run time instead of a separate dash placeholder.
+- **Scheduled Activation danger footer:** Discard Task moved below the Edit Schedule disclosure into
+  a separated danger footer with explanatory copy, keeping Cancel Schedule beside the current
+  schedule and Save Schedule inside the editor.
+- **Schedule editing and status card:** Scheduled Activation now shows the current schedule with
+  **Cancel Schedule** and **Discard Task** actions plus an **Edit Schedule** disclosure that
+  reveals the date/time editor on demand (errors and activation failures open it inline), and
+  saves with **Save Schedule**. The Progress Status card is now a compact status hero with icon,
+  state pill, auto-update indicator, scheduled run time/local time/countdown facts and styled
+  progress bars for publishing, conversion and comparison states, including partial polling.
+- **Scheduled activation polish:** a job's own pending schedule no longer appears as
+  "Another Schedule Is Pending" or requires the replace checkbox; rescheduling the same job
+  replaces its own pending assignment while another job's schedule still requires confirmation.
+  Change Schedule now reports "Activation rescheduled", labels distinguish new date/time, rows
+  are comma-formatted, and helper copy separates Cancel Schedule from Discard Task.
+- **Activate discard placement:** removed the separate Discard Task sidebar card from Activate.
+  Discard Task now sits at the bottom action row of the Ready To Activate and Scheduled
+  Activation cards as a danger-styled link to the existing delete confirmation page, while
+  pending and failed discard states render as inline notices above the activation controls.
+- **Review approval placement and logic:** the Approve deck card now sits full-width at the bottom
+  of Review Deck instead of a sticky sidebar, with a two-column desktop interior (warnings and
+  low-coverage acknowledgement beside billing confirmation, summary and actions). Removed the
+  unimplemented Delta deck-type choice so approvals always record a full replacement; warning and
+  low-coverage checkboxes are required; low-coverage copy explains that prefixes absent from the
+  deck will not be included; billing/LRN wording is factual and deduplicated; and the action is
+  labeled **Approve & Start Publishing** with accurate asynchronous-publishing copy.
+- **Rate Chart combined distribution + cumulative chart:** one SVG chart fuses grouped per-band
+  bars with **New Deck** / **Current Deck** cumulative coverage on the same prefix-count scale;
+  New Deck uses a solid green cumulative line and Current Deck a dashed gold line with hollow
+  ring markers so overlapping curves stay visible. Native tooltips expose Band and Cumulative
+  values, Below/Up To/All Rates boundaries, and the accessible table carries cumulative columns.
+- **One-command deployment:** `deploy.sh --pull` now ignores untracked files, pulls as the repo
+  owner, backs up SQLite, installs dependencies only when lock files changed, applies migrations
+  as the service user, restarts and health-checks, rolls back code on failure, and adds a
+  read-only `--status` production report.
 - **Multi-user accounts:** SQLite `users` table (migration `014_users.sql`), legacy `.env` admin
   seeded only while the table is empty, Settings → Dashboard users card (add/edit username,
   display name and role, enable/disable, reset password, delete with confirmation), roles

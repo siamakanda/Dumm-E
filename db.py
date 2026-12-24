@@ -1,11 +1,11 @@
-"""SQLite store for dashboard jobs/commands (DASHBOARD_PLAN).
+"""SQLite store for dashboard jobs/commands and the shared assignment queue (DASHBOARD_PLAN).
 
-Shares ``data/dumm_e.db`` with ``assignments.py``. That module tracks its own schema with
-``PRAGMA user_version``; this module keeps a numbered ``schema_migrations`` table instead so the
-two migrations never fight over the single per-file version integer.
+Everything using ``data/dumm_e.db`` opens it through this module, which applies every numbered
+``migrations/*.sql`` script once and records it in ``schema_migrations``.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import re
 import sqlite3
@@ -25,7 +25,11 @@ _ALTER_ADD_COLUMN = re.compile(
     re.IGNORECASE)
 
 
-def _file_key(target: Path) -> tuple[str, int]:
+BUSY_TIMEOUT_MS = 30000
+
+
+def file_key(target: Path) -> tuple[str, int]:
+    """Identify an open file path + inode so a replaced database is re-initialised."""
     try:
         inode = target.stat().st_ino
     except OSError:
@@ -38,21 +42,40 @@ def now_utc() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime(config.UTC_FORMAT)
 
 
+def open_sqlite(target: Path, *, foreign_keys: bool = True) -> sqlite3.Connection:
+    """Open the shared SQLite file with the common pragmas (WAL + busy timeout)."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(target, timeout=BUSY_TIMEOUT_MS / 1000)
+    conn.row_factory = sqlite3.Row
+    conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+    if foreign_keys:
+        conn.execute("PRAGMA foreign_keys=ON")
+    mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+    if str(mode).lower() != "wal":
+        conn.execute("PRAGMA journal_mode=WAL")
+    return conn
+
+
+@contextlib.contextmanager
+def session(conn: sqlite3.Connection | None = None, *, connect_fn=None):
+    """Yield ``conn`` if given, else a fresh connection that is closed afterwards."""
+    owned = conn is None
+    active = conn or (connect_fn or connect)()
+    try:
+        yield active
+    finally:
+        if owned:
+            active.close()
+
+
 def connect(path: str | Path | None = None) -> sqlite3.Connection:
     """Open the store and bring its schema up to date."""
     target = Path(path) if path is not None else Path(config.ASSIGNMENTS_DB)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(target, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=5000")
-    conn.execute("PRAGMA foreign_keys=ON")
-    key = _file_key(target)
+    conn = open_sqlite(target)
+    key = file_key(target)
     if key not in _INITIALIZED:
         with _INIT_LOCK:
             if key not in _INITIALIZED:
-                mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
-                if str(mode).lower() != "wal":
-                    conn.execute("PRAGMA journal_mode=WAL")
                 migrate(conn)
                 _INITIALIZED.add(key)
     return conn

@@ -116,9 +116,10 @@ def test_pages_include_loading_bar_and_job_progress(client):
     assert 'hx-trigger="every 5s [canPoll()]"' in system
     root = pathlib.Path(__file__).parent.parent
     mapping = (root / "webapp/templates/jobs/mapping.html").read_text(encoding="utf-8")
-    schedule = (root / "webapp/templates/jobs/_schedule.html").read_text(encoding="utf-8")
+    schedule_form = (root / "webapp/templates/jobs/_schedule_form.html").read_text(
+        encoding="utf-8")
     assert 'data-quiet-request="true"' in mapping
-    assert 'data-quiet-request="true"' in schedule
+    assert 'data-quiet-request="true"' in schedule_form
 
     job_id = jobs.create_job(status="received")
     jobs.set_job_progress(job_id, "running", stage="converting", position=1, total=2)

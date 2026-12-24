@@ -150,14 +150,18 @@ def test_graph_tab_renders_bars_summary_and_metric_switch(client, tmp_path):
     assert page.status_code == 200
     html = page.text
     assert 'id="rate-graph"' in html
-    assert "Rate Chart — Uploaded Deck #" in html
+    assert "Rate Chart — New Deck #" in html
     assert "Rate Chart" in html and "Preview" in html
     assert "Prefix distribution by rate" not in html
     assert ">Full diff<" not in html
     assert "4" in html  # prefixes plotted
     assert "0.0010" in html and "0.0100" in html
-    assert html.count('class="rate-bar-row"') == 15
-    assert html.count('class="rate-bar-progress"') == 15
+    assert html.count('class="rate-combo-bar new"') == 15
+    assert html.count('class="rate-combo-marker new"') == 15
+    assert 'class="rate-combo-line new"' in html
+    assert 'class="rate-combo-bar old"' not in html
+    assert 'class="rate-combo-line old"' not in html
+    assert "Cumulative Prefixes" in html and "Cumulative Share" in html
     assert "≥ 0.0038" in html
     assert 'id="graph-step"' in html
     assert '<option value="0.0005"' in html
@@ -178,7 +182,7 @@ def test_graph_requires_auth_and_is_unavailable_without_converted_file(client):
     _login(client)
     page = client.get(f"/jobs/{job_id}/graph")
     assert page.status_code == 200
-    assert "no uploaded deck is available yet" in page.text
+    assert "no new deck is available yet" in page.text
 
 
 def _save_comparison_diff(job_id, *, active_deck_id=203):
@@ -297,25 +301,31 @@ def test_graph_compares_uploaded_deck_with_active_deck(client, tmp_path):
     html = page.text
     assert "Rate Chart — BTCL TNT 12/27/2026 vs BTCL TNT 12/16/2026" in html
     assert "Rate comparison" not in html
-    assert "uploaded deck vs active deck #203" not in html
-    assert 'class="rate-compare-bars"' in html
-    assert html.count('class="rate-compare-row"') == 12
-    assert html.count('class="rate-compare-progress old"') == 12
-    assert html.count('class="rate-compare-progress new"') == 12
-    assert html.count('class="rate-compare-delta up"') == 2
-    assert html.count('class="rate-compare-delta down"') == 2
-    assert html.count('class="rate-compare-delta zero"') == 8
-    assert "Uploaded Deck" in html and "Active Deck" in html
+    assert "new deck vs current deck #203" not in html
+    assert 'class="rate-combo-chart"' in html
+    assert html.count('class="rate-combo-bar new"') == 12
+    assert html.count('class="rate-combo-bar old"') == 12
+    assert 'class="rate-combo-line new"' in html and 'class="rate-combo-line old"' in html
+    assert html.count('class="rate-combo-marker new"') == 12
+    assert html.count('class="rate-combo-marker old"') == 12
+    assert "New Deck" in html and "Current Deck" in html
+    assert "Uploaded Deck" not in html and "Active Deck" not in html
     assert ">NEW<" not in html and ">OLD<" not in html
     assert "0.0070" in html and "0.0050" in html
-    assert "Difference (Uploaded &minus; Active)" in html
-    assert "Uploaded &minus; Active" in html
-    assert "Both series share one count scale" in html
-    assert 'aria-label="Uploaded Deck BTCL TNT 12/27/2026: 1 prefixes in 0.0020 – 0.0025' in html
-    assert 'aria-label="Active Deck BTCL TNT 12/16/2026: 1 prefixes in 0.0010 – 0.0015' in html
+    assert "Band Difference" in html and "Cumulative Difference" in html
+    assert "New Deck Cumulative" in html and "Current Deck Cumulative" in html
+    assert "Bars show prefixes in each rate band" in html
+    assert "Solid green line = New Deck cumulative" in html
+    assert "dashed gold line = Current Deck cumulative" in html
+    assert "New Deck cumulative Below 0.0025: 2 prefixes (66.7%)" in html
+    assert "Current Deck cumulative Below 0.0025: 1 prefixes (33.3%)" in html
+    css_dir = pathlib.Path(__file__).parent.parent / "webapp/static/css"
+    css = "\n".join(path.read_text(encoding="utf-8") for path in sorted(css_dir.glob("*.css")))
+    assert "stroke-dasharray: 7 5" in css
+    assert ".rate-combo-marker.old { fill: none;" in css
     assert "Show as table" in html
     assert 'id="graph-file"' not in html
-    assert "converted deck" not in html.split("Prefix counts by price band", 1)[1][:120]
+    assert "converted deck" not in html
 
     intra = client.get(f"/jobs/{job_id}/graph?metric=intra")
     assert intra.status_code == 200
@@ -336,10 +346,9 @@ def test_graph_comparison_respects_manual_band_width(client, tmp_path):
     assert "0.0000 &ndash; 0.0020" in page.text
     assert "0.0060 &ndash; 0.0080 (inclusive)" in page.text
     assert '<option value="0.002" selected' in page.text
-    assert page.text.count('class="rate-compare-row"') == 4
-    assert page.text.count('class="rate-compare-progress old"') == 4
-    assert page.text.count('class="rate-compare-progress new"') == 4
-    assert 'class="rate-compare-delta up"' in page.text
+    assert page.text.count('class="rate-combo-bar old"') == 4
+    assert page.text.count('class="rate-combo-bar new"') == 4
+    assert page.text.count('class="rate-combo-marker new"') == 4
 
 
 def test_graph_comparison_reports_skipped_invalid_rates(client, tmp_path):
@@ -359,13 +368,12 @@ def test_graph_comparison_reports_skipped_invalid_rates(client, tmp_path):
     page = client.get(f"/jobs/{job_id}/graph")
 
     assert page.status_code == 200
-    assert "Invalid or blank rows skipped: Uploaded Deck 1, Active Deck 1." in page.text
-    assert "Rate Chart — Uploaded Deck #" in page.text and "vs Active Deck #203" in page.text
+    assert "Invalid or blank rows skipped: New Deck 1, Current Deck 1." in page.text
+    assert "Rate Chart — New Deck #" in page.text and "vs Current Deck #203" in page.text
     assert re.search(
         r"Prefixes plotted</th>\s*<td>1</td>\s*<td>1</td>", page.text)
-    assert page.text.count('class="rate-compare-row"') == 10
-    assert page.text.count('class="rate-compare-progress old"') == 10
-    assert page.text.count('class="rate-compare-progress new"') == 10
+    assert page.text.count('class="rate-combo-bar old"') == 10
+    assert page.text.count('class="rate-combo-bar new"') == 10
 
 
 def test_graph_falls_back_to_uploaded_deck_when_comparison_is_unavailable(
@@ -376,10 +384,11 @@ def test_graph_falls_back_to_uploaded_deck_when_comparison_is_unavailable(
 
     page = client.get(f"/jobs/{job_id}/graph")
     assert page.status_code == 200
-    assert "No active deck is assigned to this trunk" in page.text
-    assert 'class="rate-compare-bars"' not in page.text
-    assert 'class="rate-compare-row"' not in page.text
-    assert 'class="rate-bar-row"' in page.text
+    assert "No current deck is assigned to this trunk" in page.text
+    assert 'class="rate-combo-bar old"' not in page.text
+    assert 'class="rate-combo-line old"' not in page.text
+    assert 'class="rate-combo-bar new"' in page.text
+    assert 'class="rate-combo-line new"' in page.text
 
 
 def test_graph_explains_pending_diff_and_aged_out_detail(client, tmp_path):
@@ -387,7 +396,7 @@ def test_graph_explains_pending_diff_and_aged_out_detail(client, tmp_path):
     _login(client)
     pending = client.get(f"/jobs/{pending_id}/graph")
     assert "rate diff is still being computed" in pending.text
-    assert 'class="rate-compare-bars"' not in pending.text
+    assert 'class="rate-combo-bar old"' not in pending.text
 
     pruned_id = _job_with_converted(tmp_path, status="active")
     _save_comparison_diff(pruned_id)
@@ -398,5 +407,82 @@ def test_graph_explains_pending_diff_and_aged_out_detail(client, tmp_path):
     pruned = client.get(f"/jobs/{pruned_id}/graph")
     assert pruned.status_code == 200
     assert "Per-prefix diff detail aged out" in pruned.text
-    assert 'class="rate-compare-bars"' not in pruned.text
-    assert 'class="rate-bar-row"' in pruned.text
+    assert 'class="rate-combo-bar old"' not in pruned.text
+    assert 'class="rate-combo-bar new"' in pruned.text
+
+
+def test_compare_histograms_cumulative_totals_run_from_top_to_bottom():
+    old_values = [Decimal("0.001")] * 4 + [Decimal("0.003")] * 2
+    new_values = [Decimal("0.001")] * 6 + [Decimal("0.002")]
+    result = rate_graph.compare_histograms(
+        old_values, new_values, step=Decimal("0.002"))
+
+    first, last = result["buckets"]
+    assert first["new_cumulative"] == 6 and first["old_cumulative"] == 4
+    assert first["cumulative_diff"] == 2
+    assert first["new_cumulative_pct"] == 85.7
+    assert first["old_cumulative_pct"] == 66.7
+    assert first["cumulative_label"] == "Below 0.0020"
+    assert last["new_cumulative"] == 7 and last["old_cumulative"] == 6
+    assert last["cumulative_diff"] == 1
+    assert last["new_cumulative_pct"] == 100.0
+    assert last["old_cumulative_pct"] == 100.0
+    assert last["cumulative_label"] == "Up To 0.0040 (Inclusive)"
+
+
+def test_single_histogram_cumulative_reaches_total_at_overflow_bucket():
+    result = rate_graph.histogram([
+        Decimal("0.0001"), Decimal("0.0005"), Decimal("0.001"),
+        Decimal("0.0014"), Decimal("0.0015"), Decimal("0.002"), Decimal("0.01"),
+    ])
+    buckets = result["buckets"]
+    running = [bucket["cumulative_count"] for bucket in buckets]
+    assert running == sorted(running)
+    assert running[-1] == 7 == result["count"]
+    assert buckets[-1]["cumulative_pct"] == 100.0
+    assert buckets[-1]["cumulative_label"] == "All Rates (≥ 0.0028)"
+    assert all(bucket["cumulative_pct"] <= 100.0 for bucket in buckets)
+    assert all(bucket["cumulative_count"] == bucket["count"]
+               for bucket in buckets[:1])
+
+
+def test_graph_combined_chart_shows_band_bars_and_cumulative_lines(client, tmp_path):
+    job_id = _job_with_converted(tmp_path)
+    jobs.update_job_fields(job_id, requested_deck_name="BTCL TNT 12/27/2026")
+    deck_ownership.record(203, name="BTCL TNT 12/16/2026", source="test")
+    _save_comparison_diff(job_id)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/graph")
+
+    assert page.status_code == 200
+    html = page.text
+    assert "Prefix distribution and cumulative coverage by price band" in html
+    assert 'class="rate-combo-chart"' in html
+    assert 'class="rate-combo-line new"' in html and 'class="rate-combo-line old"' in html
+    assert html.count('class="rate-combo-bar new"') == 12
+    assert html.count('class="rate-combo-bar old"') == 12
+    assert "New Deck Cumulative" in html and "Current Deck Cumulative" in html
+    assert "Cumulative Difference" in html
+    assert "New Deck cumulative Below 0.0025: 2 prefixes (66.7%)" in html
+    assert "Current Deck cumulative Below 0.0025: 1 prefixes (33.3%)" in html
+    assert "New Deck cumulative Up To 0.0070 (Inclusive): 3 prefixes (100.0%)" in html
+    assert "Band Counts" not in html and "rate-graph-view" not in html
+
+
+def test_single_deck_combined_chart_contains_full_cumulative_total(client, tmp_path):
+    job_id = _job_with_converted(tmp_path)
+    _login(client)
+
+    page = client.get(f"/jobs/{job_id}/graph")
+
+    assert page.status_code == 200
+    html = page.text
+    assert "Prefix distribution and cumulative coverage by price band" in html
+    assert html.count('class="rate-combo-bar new"') == 15
+    assert html.count('class="rate-combo-marker new"') == 15
+    assert 'class="rate-combo-line new"' in html
+    assert 'class="rate-combo-bar old"' not in html
+    assert "Cumulative Prefixes" in html and "Cumulative Share" in html
+    assert "New Deck cumulative All Rates (≥ 0.0038): 4 prefixes (100.0%)" in html
+    assert "Show as table" in html

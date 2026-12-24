@@ -336,7 +336,8 @@ def test_connect_migrates_an_old_schema(tmp_path):
     connection = assignments.connect(target)
     try:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(assignments)")}
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        versions = [row[0] for row in connection.execute(
+            "SELECT version FROM schema_migrations ORDER BY version")]
     finally:
         connection.close()
 
@@ -344,14 +345,13 @@ def test_connect_migrates_an_old_schema(tmp_path):
     assert "previous_captured" in columns
     assert "rolled_back_at" in columns
     assert "job_id" in columns
-    assert version == assignments.SCHEMA_VERSION
+    assert versions == list(range(1, 17))
 
 
-# --- connect() must not write when the schema is already current -----------
+# --- connect() must not rerun migrations once the database is current -----------
 #
-# connect() runs on every queue read, including every control-panel repaint. Writing
-# PRAGMA user_version is a real transaction with an fsync (~75 ms here against a 0.15 ms
-# SELECT), so an unconditional write made every keypress pay a disk sync.
+# connect() runs on every queue read, including every control-panel repaint. Migration
+# statements run only on the first connection per database file in this process.
 
 class _RecordingConnection:
     """Forwards to a real connection, recording every statement it executes."""
@@ -372,13 +372,14 @@ class _RecordingConnection:
         return getattr(self._conn, name)
 
 
-def test_connect_does_not_rewrite_the_version_when_current(tmp_path, monkeypatch):
+def test_connect_does_not_rerun_migrations_when_current(tmp_path, monkeypatch):
     target = tmp_path / "queue.db"
     first = assignments.connect(target)
     try:
-        assert first.execute("PRAGMA user_version").fetchone()[0] == assignments.SCHEMA_VERSION
+        versions = first.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
     finally:
         first.close()
+    assert versions == 16
 
     log = []
     real_connect = sqlite3.connect
@@ -387,8 +388,8 @@ def test_connect_does_not_rewrite_the_version_when_current(tmp_path, monkeypatch
                         lambda *a, **k: _RecordingConnection(real_connect(*a, **k), log))
     second = assignments.connect(target)
     try:
-        settings = [s for s in log if s.strip().startswith("PRAGMA user_version =")]
-        assert settings == [], f"connect() rewrote the schema version: {settings}"
+        migrations = [s for s in log if "schema_migrations" in s or "ALTER TABLE" in s]
+        assert migrations == [], f"connect() reran migrations: {migrations}"
     finally:
         second.close()
 
@@ -412,12 +413,13 @@ def test_an_old_schema_is_still_upgraded(tmp_path):
     conn = assignments.connect(target)
     try:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(assignments)")}
-        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        versions = [row[0] for row in conn.execute(
+            "SELECT version FROM schema_migrations ORDER BY version")]
     finally:
         conn.close()
 
     assert {"previous_captured", "rolled_back_at"} <= columns
-    assert version == assignments.SCHEMA_VERSION
+    assert versions == list(range(1, 17))
 
 
 # --- moving a queued job to a new time ------------------------------------

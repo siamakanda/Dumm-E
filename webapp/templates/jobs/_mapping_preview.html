@@ -1,3 +1,4 @@
+{% from "_macros.html" import prefix_headers, rate_row_cells %}
 {% if preview_error %}
   <p role="alert" class="error">{{ preview_error }}</p>
 {% elif preview_rows %}
@@ -7,14 +8,16 @@
       <thead>
         <tr>
           <th scope="col">#</th>
-          {% for column in preview_columns %}<th scope="col">{{ column }}</th>{% endfor %}
+          {% for column in preview_columns %}
+            {% if column == "prefix" %}{{ prefix_headers() }}{% else %}<th scope="col">{{ column }}</th>{% endif %}
+          {% endfor %}
         </tr>
       </thead>
       <tbody>
         {% for row in preview_rows %}
           <tr>
             <td class="mono">{{ loop.index0 }}</td>
-            {% for cell in row %}<td class="mono">{{ cell }}</td>{% endfor %}
+            {{ rate_row_cells(row, preview_columns) }}
           </tr>
         {% endfor %}
       </tbody>

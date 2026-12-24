@@ -109,11 +109,9 @@ def _make_job(tmp_path, csv_text=GOOD_CSV, *, confirmed=1, diff_error=False,
     return job_id
 
 
-def _approve(client, job_id, *, deck_type="full", extra=None):
+def _approve(client, job_id, *, extra=None):
     page = client.get(f"/jobs/{job_id}/review")
     data = {"csrf_token": _token(page.text)}
-    if deck_type is not None:
-        data["deck_type"] = deck_type
     if extra:
         data.update(extra)
     return client.post(f"/jobs/{job_id}/approve", data=data)
@@ -133,21 +131,69 @@ def test_approve_panel_renders_on_review_page(client, tmp_path):
 
     assert "Approve deck" in html
     assert "Review &amp; approve" not in html
-    assert 'value="full"' in html and 'value="delta"' in html
-    assert "Full replacement" in html and "Delta (partial changes)" in html
+    assert 'name="deck_type"' not in html
+    assert "Full replacement" not in html
+    assert "Delta (partial changes)" not in html
     assert "Create deck" in html and "BTCL TNT 01/01/2027" in html
     assert "BTCL TNT TRUNK" in html
-    assert "2 rows, LRN billing ON" in html
-    assert "Approve &amp; Publish" in html
+    assert "Billing cycle" in html and "LRN billing ON" in html
+    assert "with 2 rows." in html
+    assert "Confirm 12/6 billing" not in html
+    assert "Approve &amp; Start Publishing" in html
+    assert "Approval publishes and verifies" not in html
+    assert "Approving queues deck creation, upload and verification" in html
     assert 'name="activation"' not in html
     assert 'name="activate_date"' not in html
     assert "Activate immediately" not in html
-    assert "Activation is chosen on the next steps" in html
     assert "Reject" in html
+    assert 'class="review-layout"' in html
+    assert 'class="review-layout has-side"' not in html
+    assert 'class="review-side"' not in html
+    assert html.index('id="review-diff"') < html.index('id="approve"')
 
     shell = client.get(f"/jobs/{job_id}").text
-    assert 'name="deck_type"' in shell
+    assert 'name="deck_type"' not in shell
     assert f'href="/jobs/{job_id}/review" aria-current="page"' in shell
+
+
+def test_approve_warning_card_is_friendly_and_links_to_finding(client, tmp_path):
+    job_id = _make_job(tmp_path, WARN_CSV)
+    finding = next(f for f in jobs.list_findings(job_id)
+                   if f["severity"] == "warn")
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/review").text
+
+    assert f'id="ack-{finding["id"]}"' in html
+    assert re.search(rf'name="ack_{finding["id"]}"[^>]*required', html)
+    assert "Warnings to acknowledge" in html
+    assert "Prefix length" in html
+    assert "1 Row Affected" in html
+    assert f'href="/jobs/{job_id}/review#finding-{finding["id"]}"' in html
+    assert "View finding" in html
+    assert "warn prefix_length:" not in html
+
+
+def test_review_single_file_omits_separate_converted_files_phrase(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/review").text
+
+    assert "1 file" in html
+    assert "separate converted files" not in html
+
+
+def test_approve_summary_formats_large_row_counts(client, tmp_path):
+    job_id = _make_job(tmp_path)
+    jobs.update_job_fields(job_id, converted_row_count=29544)
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/review").text
+
+    assert "29,544 rows." in html
+    assert "LRN billing ON" in html
+    assert "29544 rows" not in html
 
 
 def test_approve_panel_hidden_when_not_ready(client):
@@ -194,7 +240,7 @@ def test_approve_full_saves_fields_and_audit(client, tmp_path):
     job_id = _make_job(tmp_path)
     _login(client)
 
-    response = _approve(client, job_id, deck_type="full")
+    response = _approve(client, job_id)
 
     assert response.status_code == 303
     job = jobs.get_job(job_id)
@@ -239,23 +285,16 @@ def test_approve_immediate_blocked_when_another_activation_is_pending(client, tm
     assert job["status"] == "ready_for_review" and not job["activate_now"]
 
 
-def test_approve_delta_is_recorded(client, tmp_path):
+def test_approve_records_full_replacement_and_ignores_legacy_delta(client, tmp_path):
     job_id = _make_job(tmp_path)
     _login(client)
 
-    assert _approve(client, job_id, deck_type="delta").status_code == 303
-    assert jobs.get_job(job_id)["deck_type"] == "delta"
+    response = _approve(client, job_id, extra={"deck_type": "delta"})
 
-
-def test_approve_requires_a_deck_type(client, tmp_path):
-    job_id = _make_job(tmp_path)
-    _login(client)
-
-    response = _approve(client, job_id, deck_type=None)
-
-    assert response.status_code == 400
-    assert "Choose a deck type" in response.text
-    assert jobs.get_job(job_id)["status"] == "ready_for_review"
+    assert response.status_code == 303
+    job = jobs.get_job(job_id)
+    assert job["status"] == "approved"
+    assert job["deck_type"] == "full"
 
 
 def test_approve_blocked_by_validation_errors(client, tmp_path):
@@ -288,17 +327,19 @@ def test_approve_requires_every_warning_acknowledged(client, tmp_path):
     assert finding["acknowledged_by"] == "admin" and finding["acknowledged_at"]
 
 
-def test_approve_error_preserves_selected_deck_type(client, tmp_path):
+def test_approve_error_keeps_approval_form_available(client, tmp_path):
     job_id = _make_job(tmp_path, WARN_CSV, confirmed=1)
     warning_ids = _warning_ids(job_id)
     assert warning_ids
     _login(client)
 
-    response = _approve(client, job_id, deck_type="delta")
+    response = _approve(client, job_id)
 
     assert response.status_code == 400
     assert "Acknowledge all" in response.text
-    assert re.search(r'name="deck_type" value="delta"[^>]*checked', response.text)
+    assert "Approve deck" in response.text
+    assert f'name="ack_{warning_ids[0]}"' in response.text
+    assert 'name="deck_type"' not in response.text
 
     assert "Approve deck" in client.get(
         f"/jobs/{job_id}/review").text
@@ -317,20 +358,41 @@ def test_blocked_review_hides_approve_controls(client, tmp_path):
     assert 'id="approve"' not in html
 
 
-def test_review_summarizes_many_finding_rows_instead_of_raw_json(client, tmp_path):
+def test_review_shows_affected_rows_table_instead_of_raw_json(client, tmp_path):
     job_id = _make_job(tmp_path)
     jobs.replace_findings(job_id, [{
         "file_id": None, "severity": "warn", "code": "prefix_length",
-        "message": "56 prefixes are not 7-digit NPANXX",
-        "rows": list(range(56)),
+        "message": "2 prefixes do not match standard NPA/NXX",
+        "rows": [0, 1],
     }])
     _login(client)
 
     html = client.get(f"/jobs/{job_id}/review").text
 
-    assert "56 rows affected" in html
-    assert "first:" in html and "0, 1, 2, 3, 4" in html
-    assert "[0, 793, 1584" not in html
+    assert "2 Rows Affected" in html
+    assert "Affected Rows" in html and "Country Code" in html
+    assert ">NPA<" in html and ">NXX<" in html
+    assert "1" in html and "201" in html and "200" in html
+    assert "[0, 1]" not in html
+
+
+def test_review_shows_first_30_affected_rows_then_expands_all(client, tmp_path):
+    lines = ["Prefix,Inter Rate,Intra Rate,Min Dur,Inc Dur,Effective Date"]
+    for index in range(40):
+        lines.append(f"12012{index:02d},0.001,0.001,12,6,2027-01-01")
+    job_id = _make_job(tmp_path, "\n".join(lines) + "\n")
+    jobs.replace_findings(job_id, [{
+        "file_id": None, "severity": "warn", "code": "prefix_length",
+        "message": "40 prefixes need review", "rows": list(range(40)),
+    }])
+    _login(client)
+
+    html = client.get(f"/jobs/{job_id}/review").text
+
+    assert "40 Rows Affected" in html
+    assert "Affected Rows" in html and "first 30 of 40" in html
+    assert "Show All 40 Affected Rows" in html
+    assert html.count('class="mono preview-row-number"') == 70
 
 
 def test_approve_requires_billing_cycle_confirmation(client, tmp_path):
@@ -351,7 +413,7 @@ def test_approve_blocked_when_diff_is_unavailable(client, tmp_path):
     _login(client)
 
     review = client.get(f"/jobs/{job_id}/review").text
-    assert "Rate diff against the active deck is unavailable" in review
+    assert "Rate comparison against the current deck is unavailable" in review
     assert 'name="deck_type"' not in review
     response = _approve(client, job_id)
     assert response.status_code == 400
@@ -366,8 +428,8 @@ def test_approve_blocked_when_diff_has_not_been_computed(client, tmp_path):
     response = _approve(client, job_id)
 
     assert response.status_code == 400
-    assert "Rate diff is still computing" in response.text
-    assert "Open Diff" not in response.text
+    assert "Rate comparison is still computing" in response.text
+    assert "Open Rate Comparison" not in response.text
 
 
 def test_approve_requires_delta_warning_acknowledgement(client, tmp_path):
@@ -382,10 +444,16 @@ def test_approve_requires_delta_warning_acknowledgement(client, tmp_path):
     _login(client)
 
     page = client.get(f"/jobs/{job_id}/review")
-    assert 'name="ack_delta_full"' in page.text
+    assert re.search(r'name="ack_delta_full"[^>]*required', page.text)
+    assert "Low coverage" in page.text
+    assert "Prefixes not in this deck will not be included in the new deck." in page.text
+    assert "approve as a full replacement anyway" not in page.text
+    low = client.get(f"/jobs/{job_id}/review").text
+    assert "Low deck coverage" in low
+    assert "Choose Delta to retain unmatched rates" not in low
     blocked = _approve(client, job_id)
     assert blocked.status_code == 400
-    assert "Full-vs-Delta warning" in blocked.text
+    assert "Acknowledge the low-coverage warning before approving." in blocked.text
     assert jobs.get_job(job_id)["status"] == "ready_for_review"
 
     acked = _approve(client, job_id, extra={"ack_delta_full": "1"})
@@ -506,8 +574,12 @@ def test_review_page_embeds_findings_and_compact_rate_diff(client, tmp_path):
 
     html = client.get(f"/jobs/{job_id}/review").text
 
-    assert "Validation findings" in html
-    assert "Rate diff" in html and "1201200" in html
-    assert "Approve deck" in html and "Approve &amp; Publish" in html
-    assert 'class="review-layout has-side"' in html
+    assert "Validation Findings" in html
+    assert "Rate Comparison" in html
+    assert "120" in html and "200" in html  # prefix split into CC/NPA/NXX
+    assert "Current Inter Rate" in html and "New Inter Rate" in html and "% Change" in html
+    assert "Approve deck" in html and "Approve &amp; Start Publishing" in html
+    assert 'class="review-layout"' in html
+    assert 'class="review-layout has-side"' not in html
+    assert html.index('id="review-diff"') < html.index('id="approve"')
     assert f'href="/jobs/{job_id}/review?change=new"' in html or 'name="change"' in html
