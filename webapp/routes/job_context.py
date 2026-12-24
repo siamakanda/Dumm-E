@@ -503,15 +503,23 @@ def _delete_context(job_id: int) -> dict:
                   if row["status"] in (assignments.PENDING, assignments.RUNNING)]
     job_assignment = (max(active_own or own_assignments, key=lambda row: row["id"])
                       if (active_own or own_assignments) else None)
+    job_assignment_relative = (
+        _relative_utc(job_assignment.get("run_at"))
+        if job_assignment and job_assignment.get("run_at") else None)
     deck_name = (job.get("requested_deck_name")
                  or approvals.deck_name_for(job, trunk)
                  or (f"Deck #{job['switch_deck_id']}"
                      if job.get("switch_deck_id") is not None else "—"))
+    deck_owned = bool(
+        job.get("switch_deck_id") is not None
+        and deck_ownership.is_owned(job["switch_deck_id"]))
     return {
         "job": job, "files": files, "action_kind": action_kind,
         "deletable": action_kind in ("delete", "discard"),
         "errors": [], "trunk": trunk, "deck_name": deck_name,
         "job_assignment": job_assignment,
+        "job_assignment_relative": job_assignment_relative,
+        "deck_owned": deck_owned,
     }
 
 

@@ -580,6 +580,36 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 });
 
+// Destructive confirmation: keep the danger button disabled until the checkbox is ticked.
+// The server still enforces confirmation if JavaScript is unavailable.
+document.addEventListener("DOMContentLoaded", function () {
+  var buttons = document.querySelectorAll("[data-confirm-submit]");
+  for (var i = 0; i < buttons.length; i += 1) {
+    (function (button) {
+      var form = button.form;
+      if (!form) {
+        return;
+      }
+      var checkbox = form.querySelector('input[name="confirm_discard"]');
+      if (!checkbox) {
+        return;
+      }
+      var hint = form.querySelector("[data-confirm-hint]");
+      function sync() {
+        var enabled = checkbox.checked;
+        button.disabled = !enabled;
+        if (hint) {
+          hint.hidden = enabled;
+          hint.textContent = enabled ? "" :
+            "Tick the confirmation box to enable " + button.textContent.trim() + ".";
+        }
+      }
+      checkbox.addEventListener("change", sync);
+      sync();
+    })(buttons[i]);
+  }
+});
+
 // Show a browser-local hint next to UTC schedule timestamps (progressive enhancement).
 function applyLocalTimes(root) {
   var scope = root && root.querySelectorAll ? root : document;

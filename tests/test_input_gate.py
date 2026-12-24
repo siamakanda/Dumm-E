@@ -13,6 +13,7 @@ import assignments
 import commands
 import config
 import daemon
+import deck_ownership
 import directory
 import job_runner
 import jobs
@@ -204,8 +205,10 @@ def test_discard_draft_deletes_job_and_files_and_requires_confirmation(client, t
                                   data={"csrf_token": token})
     assert missing_confirm.status_code == 400
     assert "Tick the confirmation box" in missing_confirm.text
-    assert f"Delete Rate Activation Task #{job_id}" in missing_confirm.text
+    assert f"Delete Task #{job_id}" in missing_confirm.text
     assert 'name="confirm_discard"' in missing_confirm.text
+    assert 'role="alert"' in missing_confirm.text
+    assert 'aria-describedby="delete-consequences"' in missing_confirm.text
     assert "Rate Deck Information utility" not in missing_confirm.text
     assert jobs.get_job(job_id) is not None
 
@@ -254,12 +257,13 @@ def test_delete_page_confirms_and_blocks_switch_linked_tasks(client, tmp_path):
 
     page = client.get(f"/jobs/{job_id}/delete")
     assert page.status_code == 200
-    assert f"Delete Rate Activation Task #{job_id}" in page.text
+    assert f"Delete Task #{job_id}" in page.text
     assert 'name="confirm_discard"' in page.text
     assert "What will happen" in page.text
     assert "The switch deck and trunk assignment are not touched." in page.text
     assert "I understand this will permanently delete task" in page.text
     assert "Back to Task" in page.text
+    assert 'data-confirm-submit' in page.text
 
     blocked = client.get(f"/jobs/{approved}/delete")
     assert blocked.status_code == 200
@@ -343,14 +347,18 @@ def test_uploaded_task_shows_discard_action_and_queues_worker_command(client):
         f"/jobs/{job_id}/upload").text
     delete_page = client.get(f"/jobs/{job_id}/delete")
     assert delete_page.status_code == 200
-    assert f"Discard Rate Activation Task #{job_id}" in delete_page.text
+    assert f"Discard Uploaded Deck and Task #{job_id}" in delete_page.text
     assert re.search(r'name="confirm_discard"[^>]*required', delete_page.text)
+    assert 'aria-describedby="discard-consequences"' in delete_page.text
+    assert 'data-confirm-submit' in delete_page.text
     assert "BTCL TNT TRUNK" in delete_page.text
     assert "BTCL TNT 12/20/2026" in delete_page.text and "#271" in delete_page.text
     assert "29,544" in delete_page.text
     assert "Files</dt>" not in delete_page.text
     assert "What will happen" in delete_page.text
     assert "The pending activation schedule" not in delete_page.text
+    assert "Deck <strong>#271</strong> was not created by Dumm-E" in delete_page.text
+    assert "The trunk's current live deck is not switched or changed." in delete_page.text
     assert "I understand this will discard the uploaded deck and permanently delete task" in delete_page.text
     assert "Back to Task" in delete_page.text and f'href="/jobs/{job_id}"' in delete_page.text
     token = _token(delete_page.text)
@@ -358,8 +366,9 @@ def test_uploaded_task_shows_discard_action_and_queues_worker_command(client):
     missing = client.post(f"/jobs/{job_id}/discard", data={"csrf_token": token})
     assert missing.status_code == 400
     assert "Tick the confirmation box" in missing.text
-    assert f"Discard Rate Activation Task #{job_id}" in missing.text
+    assert f"Discard Uploaded Deck and Task #{job_id}" in missing.text
     assert 'name="confirm_discard"' in missing.text
+    assert 'class="callout error safety-errors"' in missing.text
     assert "Rate Deck Information utility" not in missing.text
 
     queued = client.post(f"/jobs/{job_id}/discard", data={
@@ -420,14 +429,20 @@ def test_scheduled_discard_page_shows_schedule_and_cancellation_consequence(clie
     assignments.schedule(
         job_id=job_id, deck_id=412, deck_name="BTCL TNT 12/20/2026",
         trunk_id=87, trunk_name="BTCL TNT TRUNK", run_at="2099-01-01T00:00:00Z")
+    deck_ownership.record(412, name="BTCL TNT 12/20/2026", job_id=job_id, source="test")
     _login(client)
 
     html = client.get(f"/jobs/{job_id}/delete").text
 
-    assert "Discard Rate Activation Task #" in html
+    assert f"Discard Scheduled Task #{job_id}" in html
     assert "Scheduled" in html
     assert "Current schedule" in html and "2099-01-01T00:00:00Z" in html
+    assert 'data-local-utc="2099-01-01T00:00:00Z"' in html
+    assert "in " in html
     assert "The pending activation schedule for this task is cancelled." in html
+    assert "Dumm-E created deck <strong>#412</strong>" in html
+    assert "If the switch refuses deletion, the task stays so you can retry." in html
+    assert "The trunk's current live deck is not switched or changed." in html
     assert "Pending" in html
     assert "29,544" in html
 

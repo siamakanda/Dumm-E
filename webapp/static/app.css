@@ -1489,10 +1489,13 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
 .safety-consequences > strong { display: block; margin-bottom: 5px; font-size: 11.5px; }
 .safety-bullets { margin: 0; padding-left: 18px; color: var(--text); font-size: 12px; line-height: 1.5; }
 .safety-bullets li + li { margin-top: 3px; }
-.safety-form { gap: 12px; }
+.safety-form { gap: 10px; }
 .safety-confirm { align-items: flex-start; padding: 11px 13px; border: 1px solid var(--danger-border); border-radius: var(--radius-sm); background: var(--danger-soft); font-size: 12px; line-height: 1.45; }
-.safety-actions { padding-top: 2px; }
+.safety-enable-hint { margin: -2px 0 0; color: var(--danger); }
+.safety-actions { justify-content: space-between; padding-top: 2px; }
 .safety-actions .button { min-width: 124px; }
+.safety-errors { margin: 0 0 14px; }
+.safety-errors ul { margin: 4px 0 0; padding-left: 18px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }
 .button.danger-solid, button.danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; }
 .button.danger-solid:hover, button.danger-solid:hover { background: color-mix(in srgb, var(--danger) 86%, black); border-color: var(--danger); color: #fff; }
@@ -1634,7 +1637,7 @@ table.data td.row-increase, table.data td.row-decrease { background: transparent
   .action-card { flex-direction: column; align-items: flex-start; }
   .safety-dialog { padding: 20px 16px; }
   .safety-page > h1 { font-size: 21px; }
-  .dialog-actions { flex-direction: column-reverse; }
+  .dialog-actions { flex-direction: column; }
   .dialog-actions .button { width: 100%; }
   .schedule-tabs { padding: 0 14px; }
   .schedule-filters { padding: 10px 14px; }

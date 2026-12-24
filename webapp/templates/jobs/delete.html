@@ -4,6 +4,7 @@
 {% block content %}
 {% set is_discard = action_kind == 'discard' %}
 {% set is_delete = action_kind == 'delete' %}
+{% set is_scheduled_discard = is_discard and job.status == 'scheduled' %}
 {% set action_word = "Discard" if (is_discard or action_kind == 'pending') else "Delete" %}
 <div class="safety-page">
   <nav class="breadcrumb" aria-label="Breadcrumb">
@@ -14,14 +15,23 @@
     </ol>
   </nav>
   <div class="eyebrow">Task #{{ job.id }} &middot; {{ "Danger zone" if (is_delete or is_discard) else "Task action" }}</div>
-  <h1>{{ action_word }} Rate Activation Task #{{ job.id }} {{ status_badge(job.status) }}</h1>
+  <h1>
+    {% if is_scheduled_discard %}Discard Scheduled Task #{{ job.id }}
+    {% elif is_discard %}Discard Uploaded Deck and Task #{{ job.id }}
+    {% elif is_delete %}Delete Task #{{ job.id }}
+    {% else %}{{ action_word }} Task #{{ job.id }}{% endif %}
+    {{ status_badge(job.status) }}
+  </h1>
 
   <section class="card safety-dialog">
     <div class="safety-dialog-head">
       <div class="safety-dialog-icon" aria-hidden="true">{{ "✕" if is_delete else "↺" }}</div>
       <div class="safety-dialog-copy">
-        {% if is_discard %}
-          <strong class="safety-lead">Remove this uploaded deck and task</strong>
+        {% if is_scheduled_discard %}
+          <strong class="safety-lead">Discard this scheduled task</strong>
+          <p class="muted small-note">The deck is uploaded and verified but has not been activated on a trunk. Review what will happen before confirming.</p>
+        {% elif is_discard %}
+          <strong class="safety-lead">Discard this uploaded deck and task</strong>
           <p class="muted small-note">The deck has not been activated on a trunk. Review what will happen before confirming.</p>
         {% elif is_delete %}
           <strong class="safety-lead">Delete this local task</strong>
@@ -37,8 +47,12 @@
     </div>
 
     {% if errors %}
-      <div role="alert" class="error">
-        <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+      <div role="alert" class="callout error safety-errors">
+        <span class="callout-icon" aria-hidden="true">⚠</span>
+        <div>
+          <strong>Action not completed</strong>
+          <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+        </div>
       </div>
     {% endif %}
 
@@ -62,14 +76,15 @@
       {% if job_assignment and job_assignment.status in ('pending', 'running') %}
         <dt>Current schedule</dt>
         <dd>
-          <span class="mono">{{ job_assignment.run_at }}</span>
+          <span class="mono">{{ job_assignment.run_at }} <span class="local-time-hint" data-local-utc="{{ job_assignment.run_at }}"></span></span>
+          {% if job_assignment_relative %}<span class="muted"> &middot; {{ job_assignment_relative }}</span>{% endif %}
           <span class="pill {{ 'warn' if job_assignment.status == 'pending' else 'activity-busy' }}">{{ job_assignment.status | capitalize }}</span>
         </dd>
       {% endif %}
     </dl>
 
     {% if is_delete %}
-      <div class="safety-consequences">
+      <div class="safety-consequences" id="delete-consequences">
         <strong>What will happen</strong>
         <ul class="safety-bullets">
           <li>The local task, its events, findings and archived files are deleted.</li>
@@ -77,15 +92,22 @@
         </ul>
       </div>
     {% elif is_discard %}
-      <div class="safety-consequences">
+      <div class="safety-consequences" id="discard-consequences">
         <strong>What will happen</strong>
         <ul class="safety-bullets">
-          {% if job.status == 'scheduled' %}
+          {% if is_scheduled_discard %}
             <li>The pending activation schedule for this task is cancelled.</li>
           {% endif %}
-          <li>Uploaded deck <strong>#{{ job.switch_deck_id }}</strong> is removed from the switch only when Dumm-E created it and no trunk references it.</li>
-          <li>If the switch refuses deletion, the task stays so you can retry.</li>
+          {% if deck_owned %}
+            <li>Dumm-E created deck <strong>#{{ job.switch_deck_id }}</strong>. The worker will remove it from the switch unless another trunk still references it.</li>
+            <li>If the switch refuses deletion, the task stays so you can retry.</li>
+          {% elif job.switch_deck_id is not none %}
+            <li>Deck <strong>#{{ job.switch_deck_id }}</strong> was not created by Dumm-E, so it will stay on the switch. Only the local task is removed.</li>
+          {% else %}
+            <li>No switch deck is recorded for this task; only the local task is removed.</li>
+          {% endif %}
           <li>The local task, history, findings and converted files are deleted.</li>
+          <li>The trunk's current live deck is not switched or changed.</li>
         </ul>
       </div>
     {% endif %}
@@ -94,7 +116,9 @@
       <form method="post" action="/jobs/{{ job.id }}/discard" class="stack safety-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label class="check safety-confirm">
-          <input type="checkbox" name="confirm_discard" value="1" required>
+          <input type="checkbox" name="confirm_discard" value="1" required
+                 aria-describedby="{{ 'discard-consequences' if is_discard else 'delete-consequences' }}"
+                 {% if errors %}autofocus{% endif %}>
           <span>
             {% if is_discard %}
               I understand this will discard the uploaded deck and permanently delete task #{{ job.id }}.
@@ -103,9 +127,10 @@
             {% endif %}
           </span>
         </label>
+        <p class="muted small-note safety-enable-hint" data-confirm-hint hidden></p>
         <div class="dialog-actions safety-actions">
           <a class="button secondary" href="/jobs/{{ job.id }}">Back to Task</a>
-          <button type="submit" class="button danger-solid">{{ "Discard Task" if is_discard else "Delete Task" }}</button>
+          <button type="submit" class="button danger-solid" data-confirm-submit>{{ "Discard Task" if is_discard else "Delete Task" }}</button>
         </div>
       </form>
     {% elif action_kind == 'pending' %}
@@ -113,7 +138,7 @@
         <span class="callout-icon" aria-hidden="true">↻</span>
         <div>
           <strong>Discard requested</strong>
-          <p>Discard requested &mdash; waiting for the worker to remove the uploaded deck from the switch and delete this task.</p>
+          <p>Waiting for the worker to remove the uploaded deck from the switch and delete this task.</p>
         </div>
       </div>
       <div class="dialog-actions safety-actions">

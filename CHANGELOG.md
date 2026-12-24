@@ -84,6 +84,11 @@
   formatted throughout, Current/New rates align to matching precision, approval warnings show
   friendly titles, affected-row counts and finding links, and single-file source wording no longer
   mentions "separate converted files".
+- **Discard confirmation clarity:** the confirmation page now states the concrete deck outcome
+  (Dumm-E-owned decks may be removed; non-owned decks stay on the switch), uses state-aware
+  headings/leads, shows local time and a countdown for the current schedule, reassures that the
+  live deck is unchanged, links the checkbox to consequences, and progressively disables the
+  danger button until confirmation while keeping safer mobile button order.
 - **Discard / delete confirmation redesign:** the confirmation page is now a focused danger-zone
   card with friendly status badge, resolved trunk name, deck name and ID, formatted row count,
   current pending schedule, scannable consequence bullets, required acknowledgement checkbox
