@@ -6,7 +6,7 @@ numpy==2.2.6; python_version < "3.12"
 numpy==2.5.5; python_version >= "3.12"
 openpyxl==3.1.5
 requests==2.34.2
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 # Dashboard web process — Jinja2 templates + HTMX (vendored, no CDN), signed sessions
 fastapi==0.168.4
 uvicorn==0.58.0
